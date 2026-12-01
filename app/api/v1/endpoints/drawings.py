@@ -39,6 +39,43 @@ def compare(first: UploadFile = File(...), second: UploadFile = File(...), page_
     return _run(first, second, page_first, page_second)
 
 
+@router.post("/dxf-title-block", summary="Read a DXF's title block exactly (drawing number, revision, material, customer ...): nothing is guessed, a field the file does not carry is left out, and nothing is saved")
+def dxf_title_block(file: UploadFile = File(...), _user: dict = Depends(require_operator)) -> Dict[str, Any]:
+    from app.services import drawing_dxf
+
+    if not (file.filename or "").lower().endswith(".dxf"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Only a DXF file can be read this way. For a DWG, save it as DXF first; for a PDF, use the drawing reader.")
+    try:
+        out = drawing_dxf.title_block(_read(file))
+    except drawing_dxf.DxfError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    return {**out, "note": "Read straight from the file's own text, not by AI. A field that is not listed was not in the title block."}
+
+
+@router.get("/second-opinion", summary="Is the optional second-opinion drawing reader switched on and installed? (off by default)")
+def second_opinion_status(_user: dict = Depends(require_operator)) -> Dict[str, Any]:
+    from app.services import drawing_second_opinion
+
+    return drawing_second_opinion.status()
+
+
+@router.post("/second-opinion", summary="A second reading of a drawing by the optional offline reader, labelled 'not checked' and never saved; for a DXF it is lined up against the exact title block")
+def second_opinion(file: UploadFile = File(...), _user: dict = Depends(require_operator)) -> Dict[str, Any]:
+    from app.services import drawing_dxf, drawing_second_opinion as so
+
+    data = _read(file)
+    existing = None
+    if (file.filename or "").lower().endswith(".dxf"):
+        try:
+            existing = drawing_dxf.title_block(data)["fields"]
+        except drawing_dxf.DxfError:
+            existing = None
+    try:
+        return so.second_opinion(data, file.filename or "drawing", existing)
+    except so.SecondOpinionUnavailable as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+
+
 @router.post("/compare/overlay.png", summary="Just the overlay picture (red = only on the first, blue = only on the second)")
 def overlay(first: UploadFile = File(...), second: UploadFile = File(...), page_first: int = Form(1, ge=1, le=500),
             page_second: int = Form(1, ge=1, le=500), _user: dict = Depends(require_operator)) -> Response:

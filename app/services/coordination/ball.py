@@ -18,6 +18,8 @@ from typing import Any, Dict, List, Optional
 
 from sqlalchemy.exc import IntegrityError
 
+from app.core.clock import business_today, business_tz
+from app.core.words import days_text
 from app.config import settings
 from app.core.audit import audit_log
 from app.core.database import SessionLocal
@@ -62,7 +64,7 @@ def _local_date(at: Optional[datetime]) -> Optional[str]:
         return None
     from zoneinfo import ZoneInfo
 
-    return at.astimezone(ZoneInfo(settings.BUSINESS_TZ)).date().isoformat()
+    return at.astimezone(business_tz()).date().isoformat()
 
 
 def _say_date(iso: Any) -> str:
@@ -358,7 +360,7 @@ def run() -> Dict[str, int]:
             except Exception:  # noqa: BLE001 - can't tell; chase it
                 pass
             days = _days(r.ball_since)
-            overdue = bool(r.due_at and r.due_at < date.today().isoformat())
+            overdue = bool(r.due_at and r.due_at < business_today().isoformat())
             level = level_for(days, overdue)
             if level > r.escalation_level:
                 todo.append((r.id, level, days))
@@ -390,17 +392,17 @@ def _climb(row_id: int, level: int, days: float) -> bool:
             if level == 1:
                 to = [holder] if holder else [owner] if owner else []
                 title = (f"Still with you: {v['label']} ({n} working day{'s' if n != 1 else ''})" if holder
-                         else f"Time to follow up with {who}: {v['label']} ({n} days)")
+                         else f"Time to follow up with {who}: {v['label']} ({days_text(n)})")
                 body = f"{what}. It has been with {who} for {n} working days."
                 kw = {"severity": "info"}
             elif level == 2:
                 to = [e for e in (owner, holder) if e]
-                title = f"{n} days waiting on {who}: {v['label']}"
+                title = f"{days_text(n)} waiting on {who}: {v['label']}"
                 body = f"{what}. Nothing has moved for {n} working days" + (f" and it was due {_say_date(r.due_at)}." if v["overdue"] else ".")
                 kw = {"severity": "warning"}
             else:
                 to = [e for e in (owner, holder) if e]
-                title = f"Stuck {n} days with {who}: {v['label']}"
+                title = f"Stuck {days_text(n)} with {who}: {v['label']}"
                 body = f"{what}. This has been with {who} for {n} working days. Owner: {v['owner_name'] or 'nobody set'}."
                 kw = {"severity": "critical", "include_leadership": True}
             r.escalation_level, r.last_escalated_at = level, _now()

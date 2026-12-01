@@ -140,6 +140,6 @@ def test_copilot_execute_csv_import_action():
     assert response.status_code == 200
     proposal = response.json()
     assert proposal["status"] == "needs_confirmation"          # a change to master data waits for a click
-    confirmed = client.post(f"/api/v1/assistant/actions/{proposal['action']['id']}", json={"confirm": True}).json()
+    confirmed = client.post(f"/api/v1/assistant/actions/{proposal['action']['id']}", json={"confirm": True, "version": proposal["action"]["version"]}).json()
     assert confirmed["status"] == "DONE"
     assert confirmed["result"]["data"]["status"] == "SUCCESS"

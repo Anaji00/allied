@@ -16,7 +16,11 @@ const noop = () => () => {};
 
 /** False during the server render and hydration, true once in the browser. */
 function useIsClient() {
-  return useSyncExternalStore(noop, () => true, () => false);
+  return useSyncExternalStore(
+    noop,
+    () => true,
+    () => false,
+  );
 }
 
 export function AppShell({ children }: { children: ReactNode }) {

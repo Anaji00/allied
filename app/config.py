@@ -31,17 +31,33 @@ class Settings(BaseSettings):
     # disables AI and every feature reports that plainly instead of guessing.
     AI_PROVIDER: str = "groq"
     AI_LOCAL_ONLY: bool = False               # optional switch: True means no text, image or audio goes to Groq or any hosted AI; only local Ollama is used (default False: Groq stays on)
+    AI_MASKING_ENABLED: bool = True           # customer and vendor names, emails, phones, order and part numbers, money, percentages and payment terms are replaced with placeholders before any text reaches a hosted AI, and put back locally; False only for tests
+    AI_SEND_IMAGES: bool = True               # drawing images cannot be masked; True keeps today's behaviour (a person-checked redacted copy is the safe input), False refuses every image request
     REDACTION_ENFORCED: bool = True           # a drawing goes to a vendor only as a verified redacted copy (or an engineer-attested DWG); False only for tests
     GATES_ENFORCED: bool = True               # Gate 1 / Gate 2 are hard blocks (a manager can override with a reason); False only for tests
     TARIFF_STALE_DAYS: int = 30               # the tariff table is flagged stale when nothing in it was added or confirmed this long
     MARKUP_TIERS: str = "20,30,40"            # default markup percentages offered on a landed cost sheet
-    FREIGHT_VARIANCE_PCT: float = 10.0        # freight that differs from its quote by more than this percent is flagged
+    ALLIED_TAX_PERCENT: str = "6.4"            # Allied's own tax, as a percent added to an item's subtotal on a quote sheet: 6.4 means x1.064, as on the owner's cost sheet (1,441.25 -> 1,533.49); changes rarely
+    NON_US_TARIFF_PERCENT: str = "37.5"        # tariff on the part cost of a NON-US vendor's item; a US vendor has none (changes rarely)
+    MARKUP_MULTIPLIERS: str = "1.8,2.0,2.5"    # the price options offered per item on a quote sheet: total cost x each
+    SAGE_QUOTE_CSV_ENABLED: bool = False        # the staged Sage quote IMPORT file: OFF. A row that loses its Quote flag would post as a real invoice, so it is for Sage's sample company only
+    SAGE_QUOTE_AR_ACCOUNT: str = "<Cash Basis>"  # the Accounts Receivable Account written on every row, exactly as Allied's Sage exports it (a literal, because the company is on cash basis)
+    SAGE_QUOTE_SALES_TAX_ID: str = ""           # the Sales Tax ID on the staged quote (blank: no tax line); only an exempt id (SAGE_QUOTE_EXEMPT_TAX_IDS) may be staged, a taxed customer needs a person
+    SAGE_QUOTE_EXEMPT_TAX_IDS: str = "EXEMPT"   # comma separated Sales Tax IDs that mean "no tax is charged"
+    SAGE_ITEM_MAP: str = '{"PIPE": ["30000", "1"], "FAB-WORK": ["30100", "2"], "FREIGHT": ["40300", "1"]}'   # Sage item ID -> [G/L account, tax type], from Allied's own exported lines; an item not listed cannot be staged
+    SAILING_WEEKDAY: int = 3                   # a non-US vendor's sea shipment leaves only on this weekday (0 Monday ... 3 Thursday); -1 turns the rule off
+    SAILING_CUTOFF_DAYS: int = 0               # days of lead the vendor needs before a sailing day
+    QUOTE_VALID_DAYS: int = 30                 # how long the prices on a customer quote hold
+    QUOTE_APPROVERS: str = ""                  # comma separated emails of the people who choose a price option (Athish, Doug); administrators always may; empty means administrators only
+    FREIGHT_VARIANCE_PCT: float = 10.0        # freight that differs from its quote by more than this percent is flagged (only when FREIGHT_VARIANCE_ENABLED)
+    FREIGHT_VARIANCE_ENABLED: bool = False    # the owner does not want freight-variance flags: off hides the flag and its note everywhere (the code is kept)
+    MANAGER_IDLE_MINUTES: int = 120           # a manager or administrator with no request for this long is signed out (their sessions end; they sign in again); 0 turns it off
     REFRESH_GRACE_SECONDS: float = 600.0      # a refresh token that was just replaced is still honoured this long (a sibling or idle tab); older reuse ends all sessions
     TESSDATA_DIR: Optional[Path] = None       # optional folder holding eng + chi_sim traineddata when Tesseract is installed where it cannot be extended
     NUDGE_SENDERS: str = ""                   # comma separated emails who may send nudges and milestone blasts (admins always may); empty = admins only
     NUDGE_PER_RECIPIENT_PER_HOUR: int = 3     # nudges one sender may send to one person per hour
     NUDGE_RATE_PER_HOUR: int = 10             # nudge requests one sender may make per hour
-    LANDED_CURRENCIES: str = "USD,CAD,EUR,GBP,CNY,MXN"   # currency codes a landed cost sheet may use
+    LANDED_CURRENCIES: str = "USD"   # currency codes a landed cost sheet may use: US dollars only (the owner's decision); old sheets stay readable
     FORWARDER_DOMAINS: str = ""               # comma separated email domains of the freight forwarders whose weekly updates may move ETAs (empty: only a manager can apply a digest)
     INBOX_SIMULATION_ENABLED: bool = False    # POST /inbox/simulate makes a REAL order and vendor POs; off unless this is a test or demo system
     ENGINEER_APPROVERS: str = ""              # comma separated emails of the engineers who may approve Gate 1 / Gate 2; empty means nobody can approve until the owner sets it
@@ -410,7 +426,7 @@ class Settings(BaseSettings):
     DEFAULT_FACILITY: str = "HQ"
 
     # Multi-Currency (USD / CAD / CNY)
-    SUPPORTED_CURRENCIES: list = ["USD", "CAD", "CNY"]
+    SUPPORTED_CURRENCIES: list = ["USD"]      # everything at Allied is in US dollars
     DEFAULT_CURRENCY: str = "USD"
     FX_RATES: dict = {"USD": 1.0, "CAD": 1.36, "CNY": 7.24}  # Baseline rates, updated operationally
     # Live rates from a free public service (no key, no Allied data sent). The two fixed rates below are used when it is off or down.
@@ -428,6 +444,10 @@ class Settings(BaseSettings):
     BACKUP_DIR: str = ""                 # blank = a "backups" folder beside the database
     BACKUP_COPY_ALLOW_SYNCED: bool = False  # True lets BACKUP_COPY_DIR be a cloud-synced folder (OneDrive, Dropbox ...): the copy holds the whole database
     BACKUP_COPY_DIR: str = ""            # a second location (another disk or a share you control) every checked backup is also copied to; blank = not set up. The copy holds the WHOLE database including logins, so not a cloud-synced folder
+    LITESTREAM_REPLICA_DIR: str = ""     # where the optional Litestream sidecar keeps its near-live copy of the database (a folder on another disk or a share, mounted read-only into the backend); blank = no replica set up
+    LITESTREAM_MAX_AGE_MINUTES: int = 15 # the replica is called behind when nothing new reached it for this long
+    DRAWING_SECOND_OPINION: bool = False  # OFF: lets an optional offline drawing reader (eDOCr2, if installed) give a "second opinion, not checked" next to the normal reader. Never saved as fact, never sent anywhere
+    OCR_ENGINE: str = "docling"          # "docling" reads page pictures with Docling when it is installed (Tesseract takes over if it is not, or reads nothing); "tesseract" uses Tesseract only. Redaction painting always uses Tesseract word boxes
     BOARD_STALE_DAYS: int = 14           # an open item whose status has not changed for this long is called stale
     # Numbers the app hands out start above these, so they can never clash with numbers the accountant already used in Sage 50.
     PO_NUMBER_FLOOR: int = 0

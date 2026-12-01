@@ -148,7 +148,7 @@ function EditDraft({ item, onClose }: { item: InboxItem; onClose: () => void }) 
   async function save() {
     setBusy(true);
     try {
-      await editDraft(item.draft!.id, { to, subject, body });
+      await editDraft(item.draft!.id, { to, subject, body }, item.draft!.version ?? undefined);
       toast.success('Draft changed. It is still waiting for your OK.');
       void client.invalidateQueries({ queryKey: ['inbox'] });
       onClose();

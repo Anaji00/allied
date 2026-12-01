@@ -16,6 +16,8 @@ import threading
 from datetime import date, datetime, timezone
 from typing import Any, Dict, List, Optional
 
+from sqlalchemy import func
+
 from app.config import settings
 from app.core.logging import logger
 from app.services.coordination import notify as alerts
@@ -185,10 +187,45 @@ def last_read(read_at: Any) -> Dict[str, Any]:
     return {"at": str(read_at), "minutes_ago": mins, "text": text}
 
 
+def _aware_iso(at: Any) -> Optional[str]:
+    """A stored or mirrored timestamp (datetime or ISO text) as ISO text with a zone, or None when it cannot be read."""
+    if at is None or at == "":
+        return None
+    try:
+        d = at if isinstance(at, datetime) else datetime.fromisoformat(str(at).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).isoformat()
+
+
+def last_changed(board_id: str, mirrored_items: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """{last_changed_at, last_changed_from}: the newest sign of change on this board, from data ALREADY stored here and nothing else: when monday created an item (mirrored), when the app last saw an item's
+    status change (the item states), a webhook the app received for the board, and a change the app staged for it. None when none of those exists. Nothing is read from monday."""
+    from app.core.database import SessionLocal
+    from app.models.db_models import MondayChangeDB, MondayEventDB, MondayItemStateDB
+
+    found: Dict[str, str] = {}
+    created = [x for x in (_aware_iso(i.get("created_at")) for i in mirrored_items) if x]
+    if created:
+        found["an item was created"] = max(created)
+    with SessionLocal() as db:
+        for label, col in (("an item's status changed", db.query(func.max(MondayItemStateDB.changed_at)).filter(MondayItemStateDB.board_id == board_id)),
+                           ("monday sent a change", db.query(func.max(MondayEventDB.received_at)).filter(MondayEventDB.board_id == board_id)),
+                           ("a change was staged here", db.query(func.max(MondayChangeDB.created_at)).filter(MondayChangeDB.board_id == board_id))):
+            at = _aware_iso(col.scalar())
+            if at:
+                found[label] = at
+    if not found:
+        return {"last_changed_at": None, "last_changed_from": None}
+    best = max(found, key=lambda k: found[k])
+    return {"last_changed_at": found[best], "last_changed_from": best}
+
+
 def boards() -> List[Dict[str, Any]]:
     with _lock:
-        return [{"board_id": b["board_id"], "name": b["name"], "role": b["role"], "label": ROLES.get(b["role"], b["role"]),
-                 "read_at": b["read_at"], "last_read": last_read(b["read_at"]), "items": len(b["items"])} for b in _mirror.values()]
+        snapshot = [(b["board_id"], b["name"], b["role"], b["read_at"], len(b["items"]), [{"created_at": i.get("created_at")} for i in b["items"]]) for b in _mirror.values()]
+    return [{"board_id": bid, "name": name, "role": role, "label": ROLES.get(role, role), "read_at": read_at, "last_read": last_read(read_at), "items": n, **last_changed(bid, created)}
+            for bid, name, role, read_at, n, created in snapshot]
 
 
 def _done_labels(role: str) -> set:
@@ -196,26 +233,91 @@ def _done_labels(role: str) -> set:
     return {p.strip().casefold() for p in (raw or "").split(",") if p.strip()}
 
 
+# Extra read-only columns the app works out for each kind of board (never written to monday). `key` is the name inside each row's "app" object.
+APP_COLUMNS = {
+    "projects": [{"key": "customer", "title": "Customer (from the linked job or quote request)"}],
+    "vendors": [{"key": "po_received_on", "title": "PO received"}, {"key": "lead_start_on", "title": "Lead start"}, {"key": "eta_on", "title": "ETA"},
+                {"key": "gate1_on", "title": "Gate 1 date (drawing approved)"}, {"key": "gate2_on", "title": "Gate 2 date (photos approved)"}],
+    "rfqs": [{"key": "last_follow_up_at", "title": "Last follow up"}],
+}
+
+
+def _gate_days(job_ids: List[int]) -> Dict[tuple, str]:
+    """(job id, gate) -> the day (business time zone) the gate was passed: approved, or passed by a manager's override. Revoked gates are left out."""
+    from app.core.clock import business_date_of
+    from app.core.database import SessionLocal
+    from app.models.db_models import EngineerGateDB
+
+    out: Dict[tuple, str] = {}
+    if not job_ids:
+        return out
+    with SessionLocal() as db:
+        for g in db.query(EngineerGateDB).filter(EngineerGateDB.job_id.in_(job_ids), EngineerGateDB.revoked_at.is_(None)).order_by(EngineerGateDB.id):
+            if g.status in ("APPROVED", "OVERRIDDEN"):
+                at = g.decided_at or g.override_at
+                if at:
+                    out[(g.job_id, g.gate)] = business_date_of(at).isoformat()
+    return out
+
+
 def _app_view(role: str) -> Dict[str, Dict[str, Any]]:
     """What the app makes of each item, keyed by the monday item id."""
     if role == "projects":
         from app.services.coordination import projects
 
-        return {m["item_id"]: {"state": m["state"], "days": m["days"], "owners": m.get("owner_emails") or []}
-                for p in projects.overview()["projects"] for m in p["milestones"]}
+        out = {m["item_id"]: {"state": m["state"], "days": m["days"], "owners": m.get("owner_emails") or [], "customer": None}
+               for p in projects.overview()["projects"] for m in p["milestones"]}
+        _fill_customers(out)
+        return out
     if role == "vendors":
         from app.services.coordination import vendors
 
+        rows = [j for j in vendors.overview(include_shipped=True)["jobs"] if j.get("monday_item_id")]
+        from app.core.database import SessionLocal
+        from app.models.db_models import PurchaseOrderDB, VendorJobDB
+
+        with SessionLocal() as db:                                                      # vendor job -> its purchase order -> the job the gates belong to
+            po_of = {v_id: po_id for v_id, po_id in db.query(VendorJobDB.id, VendorJobDB.purchase_order_id).filter(VendorJobDB.id.in_([j["id"] for j in rows] or [0]))}
+            job_of = {p_id: jb for p_id, jb in db.query(PurchaseOrderDB.id, PurchaseOrderDB.job_id).filter(PurchaseOrderDB.id.in_([x for x in po_of.values() if x] or [0]))}
+        job_for = {vid: job_of.get(po) for vid, po in po_of.items()}
+        gates = _gate_days(sorted({x for x in job_for.values() if x}))
         return {j["monday_item_id"]: {"job_id": j["id"], "state": j["state"], "expected": j.get("expected"),
-                                      "need_by": j.get("need_by"), "reasons": j.get("reasons") or []}
-                for j in vendors.overview(include_shipped=True)["jobs"] if j.get("monday_item_id")}
+                                      "need_by": j.get("need_by"), "reasons": j.get("reasons") or [], "po_received_on": j.get("po_received_on"), "lead_start_on": j.get("lead_start_on"),
+                                      "eta_on": j.get("eta_on"), "gate1_on": gates.get((job_for.get(j["id"]), 1)), "gate2_on": gates.get((job_for.get(j["id"]), 2))}
+                for j in rows}
     if role == "rfqs":
+        from app.core.database import SessionLocal
+        from app.models.db_models import RfqDB
         from app.services.coordination import rfqs
 
+        with SessionLocal() as db:
+            chased = {r_id: at for r_id, at in db.query(RfqDB.id, RfqDB.last_follow_up_at)}
         return {r["monday_item_id"]: {"rfq_id": r["id"], "number": r["number"], "state": r.get("state"),
-                                      "status": r["status"], "due_at": r.get("effective_due_at") or r.get("due_at")}
+                                      "status": r["status"], "due_at": r.get("effective_due_at") or r.get("due_at"),
+                                      "last_follow_up_at": chased[r["id"]].isoformat() if chased.get(r["id"]) else None}
                 for r in rfqs.list_rfqs(open_only=False) if r.get("monday_item_id")}
     return {}
+
+
+def _fill_customers(out: Dict[str, Dict[str, Any]]) -> None:
+    """An engineering row's customer, when the row is linked to a job (the job holds the monday item id) or the job's quote request. A row with no link keeps None: nothing is guessed."""
+    from app.core.database import SessionLocal
+    from app.models.db_models import JobDB, RfqDB
+
+    with SessionLocal() as db:
+        claimed: Dict[str, List[Any]] = {}
+        for j in db.query(JobDB).filter(JobDB.monday_item_id.isnot(None), JobDB.retired_at.is_(None)).order_by(JobDB.id):
+            if str(j.monday_item_id) in out:
+                claimed.setdefault(str(j.monday_item_id), []).append(j)
+        for item_id, js in claimed.items():
+            if len(js) != 1:                                                       # two jobs claim this row: the link is ambiguous, so no customer is shown
+                continue
+            j = js[0]
+            cust = (j.customer or "").strip()
+            if not cust and j.rfq_id:
+                rfq = db.get(RfqDB, j.rfq_id)
+                cust = (rfq.customer or "").strip() if rfq else ""
+            out[item_id]["customer"] = cust or None
 
 
 def _days_from(today: Any, iso: Optional[str]) -> Optional[int]:
@@ -278,4 +380,4 @@ def view(board_id: str, hide_done: bool = False) -> Dict[str, Any]:
     computed = _fill_formulas(b, rows)
     return {**{k: v for k, v in b.items() if k not in ("items", "columns")},
             "columns": [{**c, "computed_by_app": True} if c["id"] in computed else c for c in b["columns"]],
-            "label": ROLES.get(b["role"], b["role"]), "status_column": status_id, "hide_done": hide_done, "items": rows}
+            "label": ROLES.get(b["role"], b["role"]), "status_column": status_id, "hide_done": hide_done, "app_columns": APP_COLUMNS.get(b["role"], []), "items": rows}

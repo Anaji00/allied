@@ -208,6 +208,14 @@ def ocr_upright(img: Any) -> str:
     """Read a picture of a page however it was sent. Reads it as English; a page that looks Chinese is read again as English plus Simplified Chinese (when installed) and the better reading is kept. If it
     still comes out like gibberish (a sideways or upside-down scan) it tries the other three ways up and keeps the best reading."""
     img = _prepare(img)
+    from app.config import settings
+
+    if str(settings.OCR_ENGINE).lower() == "docling":                        # Docling first (when installed); a reading that comes out like gibberish falls back to Tesseract below
+        from app.services import ocr_docling
+
+        text = ocr_docling.read_image(img)
+        if text and _read_score(text) + (_cjk_count(text) // 2) >= 20:
+            return text
     best = pytesseract.image_to_string(img, lang="eng").strip()
     if chinese_available() and looks_chinese(best):
         both = pytesseract.image_to_string(img, lang="eng+chi_sim").strip()

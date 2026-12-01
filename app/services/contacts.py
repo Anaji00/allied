@@ -101,6 +101,13 @@ def _carriers() -> List[Dict[str, Any]]:
     return list(seen.values())
 
 
+def _account_id(kind: str, ref: Any) -> Optional[str]:
+    """The id of this company's page (the same `kind:ref` as /accounts), or None when the row has no reference to build one from."""
+    from app.services import accounts
+
+    return accounts.account_id(kind, str(ref)) if str(ref or "").strip() else None
+
+
 def listing(kind: str, q: str = "", limit: int = 200, sort: str = "name") -> Dict[str, Any]:
     if kind not in KINDS:
         raise ValueError(f"The kind must be one of: {', '.join(KINDS)}.")
@@ -119,4 +126,4 @@ def listing(kind: str, q: str = "", limit: int = 200, sort: str = "name") -> Dic
         rows.sort(key=lambda r: r["last_order_at"] or "", reverse=True)
     limit = max(1, min(int(limit), 1000))
     return {"kind": kind, "count": len(rows[:limit]), "total": len(rows), "editable_with": f"/api/v1/records/{kind}/{{ref}}" if kind in ("customer", "vendor") else None,
-            "items": [{**r, "link": f"/contacts?kind={kind}&ref={r['ref']}"} for r in rows[:limit]]}
+            "items": [{**r, "link": f"/contacts?kind={kind}&ref={r['ref']}", "account_id": _account_id(kind, r.get("ref"))} for r in rows[:limit]]}

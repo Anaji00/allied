@@ -68,6 +68,17 @@ def _reachable() -> bool:
     return host not in ("localhost", "127.0.0.1", "0.0.0.0", "")
 
 
+def _version(action_id: str) -> str:
+    """The draft's version now ("" if it is gone), so a Send made from an old push is refused when the draft was changed after it."""
+    from app.core.database import SessionLocal
+    from app.models.db_models import AssistantActionDB
+    from app.services.assistant import agent
+
+    with SessionLocal() as db:
+        row = db.get(AssistantActionDB, action_id)
+        return agent.draft_version(row) if row is not None else ""
+
+
 def push_draft(action_id: str, summary: str, email: str) -> str:
     """Pushes one new draft to the reviewers' phones with Send and Review buttons."""
     from app.services.coordination import notify
@@ -81,6 +92,7 @@ def push_draft(action_id: str, summary: str, email: str) -> str:
     if _reachable():
         t = token(action_id, email)
         post = f"{settings.APP_BASE_URL.rstrip('/')}/api/v1/assistant/quick/{action_id}"
+        t["v"] = _version(action_id)                 # the one-tap Send carries the version of the draft the push described
         payload["actions"] = [{"action": "view", "label": "Review", "url": page_url(action_id, email)}]
         if settings.NTFY_TOKEN:                      # a one-tap Send is only put on a phone when the push channel is locked with a token: an open topic could be read by anyone who guesses its name
             payload["actions"].insert(0, {"action": "http", "label": "Send", "url": post, "method": "POST", "clear": True,

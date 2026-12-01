@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from app.core.words import days_text
 from app.config import settings
 from app.core.audit import audit_log
 from app.core.database import SessionLocal
@@ -427,7 +428,7 @@ def vendor_chase(j: Dict[str, Any], on: date, manual: bool = False) -> Optional[
         f"Order: {j.get('description') or '-'}, PO {po}, {j['vendor']}"]
     waited = (on - date.fromisoformat(j["ordered_on"])).days
     key = f"vendor-followup:{j['id']}:{on.isoformat() if manual else j['ordered_on']}"
-    return Intent("draft", key, f"Ask {j['vendor']} when PO {po} ships (PO sent {waited} days ago)",
+    return Intent("draft", key, f"Ask {j['vendor']} when PO {po} ships (PO sent {days_text(waited)} ago)",
                   to=reviewers(j.get("owner_email")), tool="send_email",
                   args={"to": email, "subject": f"Allied PO {po}: ship date?", "body": vendor_chase_body(j, on),
                         "_job_id": j["id"], "_po_date": j["ordered_on"], "_manual": manual,

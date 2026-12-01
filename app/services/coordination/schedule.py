@@ -22,6 +22,7 @@ import time
 from datetime import date
 from typing import Any, Dict, List, Optional
 
+from app.core.words import days_text
 from app.config import settings
 from app.core.logging import logger
 from app.services.coordination import notify as alerts
@@ -119,8 +120,8 @@ def run_checks(on: Optional[date] = None) -> Dict[str, int]:
                 if waited >= settings.REVIEW_WAIT_DAYS:
                     count("review_waiting", alerts.notify(
                         "review_waiting", f"review-wait:{sub['id']}:",
-                        f"Waiting {waited} days for review: {name} ({p['name']})",
-                        f"{sub['submitted_by']} submitted design documents for '{name}' {waited} days ago. "
+                        f"Waiting {days_text(waited)} for review: {name} ({p['name']})",
+                        f"{sub['submitted_by']} submitted design documents for '{name}' {days_text(waited)} ago. "
                         "They are waiting for approval or changes.",
                         to=projects.reviewers_for(m, p), link=mlink, project_item_id=p["item_id"],
                     ))

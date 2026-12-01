@@ -259,9 +259,23 @@ def check_drawing(body: CheckBody, user: dict = Depends(require_operator)) -> Di
         _red_fail(exc)
 
 
-@redaction_router.post("/{artifact_id}/verify", summary="A person confirms the redacted copy shows nothing of the customer (engineer or manager)")
+@redaction_router.get("/{artifact_id}/redacted-file", summary="Open the cleaned copy (the person is recorded as having looked at it; Verify needs that)")
+def open_redacted_file(artifact_id: int, user: dict = Depends(require_operator)):
+    from fastapi.responses import Response
+
+    try:
+        got = redaction.open_redacted(artifact_id, user)
+    except redaction.RedactionError as exc:
+        _red_fail(exc)
+    return Response(content=got["content"], media_type="application/pdf" if got["filename"].lower().endswith(".pdf") else "application/octet-stream",
+                    headers={"Content-Disposition": f'inline; filename="cleaned_{got["filename"]}"'.replace("\n", " "), "Cache-Control": "no-store"})
+
+
+@redaction_router.post("/{artifact_id}/verify", summary="A person confirms the redacted copy shows nothing of the customer (engineer or manager); they must have opened it first")
 def verify_drawing(artifact_id: int, user: dict = Depends(require_operator)) -> Dict[str, Any]:
     try:
+        if redaction.may_verify(user):
+            redaction.require_opened(artifact_id, user)
         return redaction.verify(artifact_id, user)
     except redaction.RedactionError as exc:
         _red_fail(exc)

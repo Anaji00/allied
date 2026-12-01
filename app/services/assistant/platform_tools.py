@@ -40,6 +40,8 @@ def _find_order(term: str) -> List[Dict[str, Any]]:
 
 
 def order_detail(args: Dict[str, Any], user: Dict[str, Any]) -> str:
+    from app.core.money_view import sees_order_money
+
     hits = _find_order(args.get("search") or "")
     if not hits:
         return "No order matches."
@@ -48,7 +50,9 @@ def order_detail(args: Dict[str, Any], user: Dict[str, Any]) -> str:
         so = o.get("sales_order_number") or o["order_id"]
         pos = ", ".join(f"{v}: PO {n}" for v, n in (o.get("purchase_orders") or {}).items()) or "none"
         out.append(f"SO {so} for {o.get('customer_name')}: customer PO {o.get('customer_po_number')}, status {o.get('status')}, "
-                   f"{len(o.get('line_items') or [])} lines, vendor POs {pos}, created {str(o.get('created_at') or '')[:10]}")
+                   f"{len(o.get('line_items') or [])} lines, vendor POs {pos}, created {str(o.get('created_at') or '')[:10]}"
+                   + (f"; revenue {o.get('currency') or 'USD'} {o.get('total_revenue')}, cost {o.get('total_expense')}, margin {o.get('gross_margin_pct')}%" if sees_order_money(user)
+                      else "; (cost and margin are for managers)"))
         buttons = [{"label": "Open Record", "action": "open", "href": f"/orders?so={so}"}]
         if _slip_path(so):
             buttons.append({"label": "Print Packing Slip", "action": "download", "href": f"/api/v1/orders/{so}/packing-slip"})
@@ -121,13 +125,14 @@ def mail_search(args: Dict[str, Any], user: Dict[str, Any]) -> str:
 
 
 def reconciliation_recent(args: Dict[str, Any], user: Dict[str, Any]) -> str:
+    from app.core.money_view import sees_po_money
     from app.services.reconciliation_service import reconciliation_service
 
     rows = []
     for r in reconciliation_service.get_reconciliation_history(limit=10):
         d = r if isinstance(r, dict) else r.model_dump()
         rows.append(f"- {d.get('invoice_number')} {d.get('vendor_name') or ''}: {d.get('reconciliation_status')}"
-                    + (f", over by {d.get('cost_variance_amount')}" if d.get("cost_variance_amount") else ""))
+                    + ((f", over by {d.get('cost_variance_amount')}" if sees_po_money(user) else ", has a price difference (a manager sees the amount)") if d.get("cost_variance_amount") else ""))
     return _lines(rows, "No bills have been matched yet.")
 
 
@@ -189,7 +194,7 @@ def save_email_draft(args: Dict[str, Any], user: Dict[str, Any]) -> str:
     action = agent._propose(TOOLS["send_email"], draft, user)
     add_card("draft", f"Draft to {draft['to']}", f"{draft['subject']}",
              [{"label": "Edit & Send Draft", "action": "edit", "action_id": action["id"]},
-              {"label": "Cancel", "action": "undo", "action_id": action["id"]}], action_id=action["id"])
+              {"label": "Cancel", "action": "undo", "action_id": action["id"]}], action_id=action["id"], version=action["version"])
     return f"Draft saved for you to check (action {action['id']}). Nothing was sent."
 
 

@@ -73,6 +73,19 @@ def add_tariff(body: RateBody, user: dict = Depends(require_manager)) -> Dict[st
         _fail(exc)
 
 
+class RatesCsvBody(BaseModel):
+    csv_text: str = Field(..., max_length=500000, description="The file's text: a header line (category, hs_code, country, rate_percent, effective_from, note) then one rate per line")
+    commit: bool = Field(False, description="False only checks the file; true adds the rates (all or nothing)")
+
+
+@router.post("/tariffs/import", summary="Load the tariff table from a CSV: check it first (commit false), then add it (commit true). No rate is invented")
+def import_tariffs(body: RatesCsvBody, user: dict = Depends(require_manager)) -> Dict[str, Any]:
+    try:
+        return lc.import_rates_csv(body.csv_text, user, body.commit)
+    except lc.CostError as exc:
+        _fail(exc)
+
+
 @router.delete("/tariffs/{rate_id}", summary="Remove a tariff rate")
 def delete_tariff(rate_id: int, user: dict = Depends(require_manager)) -> Dict[str, Any]:
     try:

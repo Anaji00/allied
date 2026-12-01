@@ -127,7 +127,7 @@ function SageFiles() {
           title="Sales orders"
           facts={[
             ['Ready', String(s.sales_orders_count ?? 0)],
-            ['Total', plainUsd(s.sales_label) ?? `about ${money(s.total_sales_volume ?? 0)}`],
+            ['Total', plainUsd(s.sales_label) ?? 'Totals not ready'],
           ]}
           label="Download and mark as sent to Sage: sales orders"
           busy={download.isPending && download.variables === 'sales-orders'}
@@ -141,7 +141,7 @@ function SageFiles() {
           title="Supplier POs"
           facts={[
             ['Lines ready', String(s.purchase_orders_count ?? 0)],
-            ['Payable', plainUsd(s.purchase_label) ?? `about ${money(s.total_purchase_volume ?? 0)}`],
+            ['Payable', plainUsd(s.purchase_label) ?? 'Totals not ready'],
           ]}
           label="Download and mark as sent to Sage: supplier POs"
           busy={download.isPending && download.variables === 'purchase-orders'}

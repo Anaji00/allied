@@ -348,7 +348,7 @@ function CheckBill() {
             {...field('vendor_name')}
             className="h-8 rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
           >
-            <option value="">{suppliers ? 'Choose a supplier' : 'Loading suppliers…'}</option>
+            <option value="">{suppliers ? 'Choose a vendor' : 'Loading vendors…'}</option>
             {(suppliers ?? [])
               .filter((s) => s.vendor_id !== 'STOCK')
               .map((s) => (
@@ -415,6 +415,12 @@ export function Suppliers() {
               <>
                 <dt className="text-muted-foreground">Freight</dt>
                 <dd>{s.freight_terms}</dd>
+              </>
+            )}
+            {!s.contact_email && (
+              <>
+                <dt className="text-muted-foreground">Email</dt>
+                <dd className="text-warn">No address on file</dd>
               </>
             )}
             {s.contact_email && (

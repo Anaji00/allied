@@ -22,7 +22,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useListNav } from '@/hooks/use-list-nav';
 import { useMediaQuery } from '@/hooks/use-media-query';
 import { openDocument } from '@/lib/assistant-api';
-import { date, money, moneyNamed, pct, sumUsd, fxNote, kindWord, words } from '@/lib/format';
+import { date, money, moneyNamed, pct, kindWord, words } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { useQuery } from '@tanstack/react-query';
 import { authFetch } from '@/lib/api';
@@ -59,7 +59,7 @@ const TAB_LABEL = {
   slips: 'Packing slips',
   emails: 'Order emails',
   bills: 'Supplier bills',
-  suppliers: 'Suppliers',
+  suppliers: 'Vendor terms',
   leads: 'Leads',
   wear: 'Wear & quotes',
 };
@@ -169,16 +169,7 @@ const col = columnHelper<Order>();
 
 /** Order totals in each order's own currency; mixed currencies are never added together. */
 function totalsByCurrency(rows: Order[]) {
-  // Everything in US dollars when every currency has a rate; otherwise each currency on its own, never added together.
-  const inUsd = sumUsd(rows.map((o) => ({ value: o.total_revenue, currency: o.currency })));
-  if (inUsd) return inUsd;
-  const sums: Record<string, number> = {};
-  rows.forEach((o) => {
-    sums[o.currency] = (sums[o.currency] ?? 0) + Number(o.total_revenue || 0);
-  });
-  return Object.entries(sums)
-    .map(([currency, sum]) => money(sum, currency))
-    .join(' · ');
+  return money(rows.reduce((n, o) => n + Number(o.total_revenue || 0), 0));
 }
 const averageMargin = (rows: Order[]) => {
   const priced = rows.filter((o) => Number(o.total_revenue) > 0);
@@ -241,7 +232,7 @@ function OrderList() {
       header: 'Packing slip',
       cell: ({ row }) => {
         const o = row.original;
-        if (!o.has_packing_slip) return <span className="text-xs text-muted-foreground">None yet</span>;
+        if (!o.has_packing_slip) return <span className="text-xs text-muted-foreground">{o.packing_slip_note ?? 'None yet'}</span>;
         return (
           <Button
             size="sm"
@@ -262,7 +253,7 @@ function OrderList() {
     col.accessor('customer_name', { header: 'Customer', meta: { className: 'max-w-32 truncate' } }),
     col.accessor('archetype', { header: 'Type', meta: { hideBelow: '2xl' }, cell: (c) => ARCHETYPE[c.getValue() ?? ''] ?? '–' }),
     col.accessor('purchase_orders', {
-      header: 'Suppliers',
+      header: 'Vendors',
       meta: { hideBelow: 'xl' },
       cell: (c) => Object.keys(c.getValue() ?? {}).join(', ') || <span className="text-muted-foreground">Stock</span>,
     }),
@@ -374,7 +365,7 @@ function OrderList() {
           }}
           className="h-7 rounded-full border bg-card px-3 text-xs text-muted-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
         >
-          <option value="">All suppliers</option>
+          <option value="">All vendors</option>
           {(suppliers ?? [])
             .filter((s) => s.vendor_id !== 'STOCK')
             .map((s) => (
@@ -449,7 +440,6 @@ function OrderList() {
                     </EmptyState>
                   }
                 />
-                {fxNote() && <p className="mt-2 text-xs text-muted-foreground">{fxNote()}</p>}
               </div>
             </>
           )}

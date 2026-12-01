@@ -131,7 +131,7 @@ class DatabaseService:
     @staticmethod
     def get_all_orders(db: Session, facility: Optional[str] = None, limit: int = 200) -> List[Dict[str, Any]]:
         """Retrieves all orders from the database, optionally filtered by facility."""
-        query = db.query(OrderDB).order_by(OrderDB.created_at.desc())
+        query = db.query(OrderDB).filter(OrderDB.retired_at.is_(None)).order_by(OrderDB.created_at.desc())              # a retired (test) order is not listed and not exported
         if facility:
             query = query.filter(OrderDB.facility == facility)
         return [DatabaseService.order_dict(r) for r in query.limit(limit).all()]
@@ -160,7 +160,7 @@ class DatabaseService:
         """
         from sqlalchemy import or_
 
-        query = db.query(OrderDB)
+        query = db.query(OrderDB).filter(OrderDB.retired_at.is_(None))
         if q:
             like = f"%{q.strip()}%"
             query = query.filter(

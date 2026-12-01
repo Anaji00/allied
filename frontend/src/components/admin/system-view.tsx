@@ -226,7 +226,7 @@ function Health() {
         {[
           ['Parts in the catalogue', c.in_memory_catalogs?.items_loaded],
           ['Customers', c.in_memory_catalogs?.customers_loaded],
-          ['Suppliers', c.in_memory_catalogs?.vendors_loaded],
+          ['Vendors', c.in_memory_catalogs?.vendors_loaded],
           ['Other part names', c.in_memory_catalogs?.aliases_loaded],
         ].map(([label, value]) => (
           <div key={label} className="grid gap-0.5 rounded-lg border bg-card p-3">

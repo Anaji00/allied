@@ -39,6 +39,15 @@ export const updateRfq = (id, data) => call(`/rfqs/${encodeURIComponent(id)}`, {
 export const askAssistant = (messages) => call('/assistant/chat', { method: 'POST', json: { messages } });
 export const assistantLookup = (tool, args = {}) =>
   call(`/assistant/lookup/${encodeURIComponent(tool)}`, { method: 'POST', json: { args } });
-export const decideAssistantAction = (id, confirm) =>
-  call(`/assistant/actions/${encodeURIComponent(id)}`, { method: 'POST', json: { confirm } });
+// Every confirm carries the version of the draft as it is on the server now; a stale or missing one is refused.
+export const decideAssistantAction = async (id, confirm) => {
+  let version;
+  try {
+    const list = await call('/assistant/actions');
+    version = (list.actions || []).find((a) => a.id === id)?.version;
+  } catch {
+    version = undefined;
+  }
+  return call(`/assistant/actions/${encodeURIComponent(id)}`, { method: 'POST', json: { confirm, ...(version ? { version } : {}) } });
+};
 export const fetchAssistantConnectors = () => call('/assistant/connectors');

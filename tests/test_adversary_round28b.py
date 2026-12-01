@@ -23,6 +23,11 @@ def _line(**kw):
     return {"description": "Liner", "quantity": "10", "unit_cost": "100", "category": f"steel-{TAG}", **kw}
 
 
+@pytest.fixture(autouse=True)
+def _variance_flag_on(monkeypatch):
+    monkeypatch.setattr(settings, "FREIGHT_VARIANCE_ENABLED", True)      # off by default (the owner's decision); these tests are about how the flag works when it is on
+
+
 @pytest.fixture()
 def rate():
     return lc.set_rate(f"steel-{TAG}", "25", BOSS, effective_from="2020-01-01")

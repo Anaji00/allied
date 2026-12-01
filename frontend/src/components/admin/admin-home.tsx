@@ -1,5 +1,7 @@
 'use client';
 
+import { RetireTestRecords } from './retire-test-records';
+import { MaskingPreview } from '@/components/tools/masking-preview';
 import Link from 'next/link';
 import { ControlStatus } from './control-status';
 import { DatabaseCheck } from './control-extras';
@@ -9,7 +11,7 @@ import { useAuth } from '@/context/AuthContext';
 type Entry = { title: string; line: string; href: string; minRole?: 'OPERATOR' | 'MANAGER' };
 const GROUPS: { name: string; entries: Entry[] }[] = [
   {
-    name: 'Freight and shipping',
+    name: 'Shipping',
     entries: [
       { title: 'Shipments', line: 'Freight on the way, and who it is waiting on.', href: '/logistics' },
       { title: 'Packing slips', line: 'The queue of slips to print or retry.', href: '/logistics?section=slips' },
@@ -100,6 +102,8 @@ export function AdminHome() {
       <Nudge />
       <ControlStatus />
       <DatabaseCheck />
+      <RetireTestRecords />
+      <MaskingPreview />
       {GROUPS.map((g) => {
         const entries = g.entries.filter((e) => !e.minRole || hasRole(e.minRole));
         if (!entries.length) return null;

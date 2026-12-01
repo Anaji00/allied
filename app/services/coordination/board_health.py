@@ -7,6 +7,7 @@ changes monday or the app's data; fixes made in the app go to monday through the
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
+from app.core.words import days_text
 from app.config import settings
 from app.core.database import SessionLocal
 from app.models.db_models import MondayItemStateDB
@@ -60,7 +61,7 @@ def health(board_id: str, today: Optional[datetime] = None) -> Dict[str, Any]:
             at = at if at.tzinfo else at.replace(tzinfo=timezone.utc)
             days = (now - at).days
             if days >= settings.BOARD_STALE_DAYS:
-                issues.append(_issue("stale", item, f"Its status has not changed in {days} days.", "Check whether it is stuck, and update its status or add a note."))
+                issues.append(_issue("stale", item, f"Its status has not changed in {days_text(days)}.", "Check whether it is stuck, and update its status or add a note."))
         if po_col and (vals.get(po_col) or "").strip():
             pos.setdefault(vals[po_col].strip(), []).append(item)
     for po, rows in pos.items():

@@ -107,7 +107,7 @@ def test_bill_match_puts_po_lines_beside_the_checked_bills_and_hides_prices_from
                                 suggested_action="Dispute"))
         db.add(ReconciliationDB(reconciliation_id=uuid.uuid4().hex[:16], invoice_number="OTHER", vendor_name="V", po_number="PO-OTHER", reconciliation_status="APPROVED", discrepancies=[]))
         db.commit()
-    r = client.get(f"/api/v1/purchase-orders/{po_id}/bill-match", headers=H("OPERATOR"))
+    r = client.get(f"/api/v1/purchase-orders/{po_id}/bill-match", headers=H("MANAGER"))
     assert r.status_code == 200, r.text
     out = r.json()
     assert out["po_number"] == f"PO{tag}" and len(out["bills"]) == 1 and out["has_bills"] and out["po_lines"]
@@ -115,11 +115,11 @@ def test_bill_match_puts_po_lines_beside_the_checked_bills_and_hides_prices_from
     assert b["billed_total"] == "640.00" and b["variance"] == "140.00" and b["status"] == "DISPUTED"
     kinds = {f["kind"]: f for f in b["findings"]}
     assert kinds["quantity"]["variance"] == "2" and kinds["unit_price"]["variance"] == "60.00" and kinds["freight"]["variance"] == "70.00" and kinds["other"]["text"] == "something new"
-    assert client.get(f"/api/v1/purchase-orders/{po_id}/bill-match", headers=H("VIEWER")).status_code == 403
-    nobody = client.get("/api/v1/purchase-orders/999999/bill-match", headers=H("OPERATOR"))
+    assert client.get(f"/api/v1/purchase-orders/{po_id}/bill-match", headers=H("VIEWER")).status_code == 403 and client.get(f"/api/v1/purchase-orders/{po_id}/bill-match", headers=H("OPERATOR")).status_code == 403
+    nobody = client.get("/api/v1/purchase-orders/999999/bill-match", headers=H("MANAGER"))
     assert nobody.status_code == 404
     j2, po2, tag2 = _world()
-    empty = client.get(f"/api/v1/purchase-orders/{po2}/bill-match", headers=H("OPERATOR")).json()
+    empty = client.get(f"/api/v1/purchase-orders/{po2}/bill-match", headers=H("MANAGER")).json()
     assert empty["bills"] == [] and not empty["has_bills"] and "No supplier bill" in empty["note"]
 
 

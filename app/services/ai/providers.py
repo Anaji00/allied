@@ -621,17 +621,99 @@ def _named(choice: str) -> AIProvider:
     return GroqProvider()
 
 
+class MaskingProvider(AIProvider):
+    """Wraps the real provider so that no prompt, message or tool result leaves Allied with a customer or vendor name, an email, a phone number,
+    an order or part number, an amount, a percentage or payment terms in it (see ai/masking.py). The answer is put back together locally, so tools
+    still run with the real names. If masking cannot be proven, nothing is sent. Images cannot be masked: they follow AI_SEND_IMAGES."""
+
+    def __init__(self, inner: AIProvider):
+        self.inner = inner
+        self.name = inner.name
+
+    def __getattr__(self, item):                               # anything else the caller reads (model, host, primary...) comes from the real provider
+        return getattr(self.inner, item)
+
+    @property
+    def model(self) -> str:
+        return self.inner.model
+
+    @property
+    def can_see_images(self) -> bool:
+        return self.inner.can_see_images and bool(settings.AI_SEND_IMAGES)
+
+    def status(self) -> Dict[str, Any]:
+        out = self.inner.status()
+        out["masking"] = True
+        return out
+
+    @staticmethod
+    def _masker():
+        from app.services.ai.masking import Masker
+
+        try:
+            return Masker()
+        except Exception as exc:  # noqa: BLE001 - if the name lists cannot be read, nothing is sent
+            logger.warning("masking: could not build the name lists", exc_info=True)
+            raise AIUnavailableError("Not sent to the AI: Allied's name lists could not be read, so masking could not be checked.") from exc
+
+    def text(self, system: str, prompt: str) -> str:
+        m = self._masker()
+        return m.unmask(self.inner.text(m.safe(system), m.safe(prompt)))
+
+    def structured(self, system: str, prompt: str, schema: Type[T], images: Optional[List[bytes]] = None) -> T:
+        if images and not settings.AI_SEND_IMAGES:
+            raise AIUnavailableError("Sending drawing images to the AI is switched off (AI_SEND_IMAGES).")
+        if images:
+            logger.warning("masking: %d image(s) go to the AI unmasked; only a person-checked redacted copy should be used", len(images))
+        m = self._masker()
+        result = self.inner.structured(m.safe(system), m.safe(prompt), schema, images)
+        if not m.map:
+            return result
+        return schema.model_validate(m.unmask_value(result.model_dump()))
+
+    def _mask_message(self, m, message: Dict[str, Any]) -> Dict[str, Any]:
+        msg = dict(message)
+        content = msg.get("content")
+        if isinstance(content, str):
+            msg["content"] = m.safe(content)
+        elif isinstance(content, list):
+            msg["content"] = [dict(p, text=m.safe(p["text"])) if isinstance(p, dict) and isinstance(p.get("text"), str) else p for p in content]
+        calls = []
+        for c in msg.get("tool_calls") or []:
+            c = json.loads(json.dumps(c, default=str))
+            fn = c.get("function") or {}
+            if isinstance(fn.get("arguments"), str):
+                fn["arguments"] = m.safe(fn["arguments"])
+            elif isinstance(fn.get("arguments"), dict):
+                masked_args = m.safe(json.dumps(fn["arguments"]))         # bare numbers too, not only strings
+                try:
+                    fn["arguments"] = json.loads(masked_args)
+                except ValueError:
+                    fn["arguments"] = masked_args                          # a placeholder where a number stood is not JSON; the provider takes the text
+            calls.append(c)
+        if calls:
+            msg["tool_calls"] = calls
+        return msg
+
+    def chat(self, messages: List[Dict[str, Any]], tools: List[Dict[str, Any]]) -> Dict[str, Any]:
+        m = self._masker()
+        out = self.inner.chat([self._mask_message(m, x) for x in messages], tools)
+        return {"content": m.unmask(out.get("content") or ""),
+                "tool_calls": [dict(c, arguments=m.unmask_value(c.get("arguments") or {})) for c in out.get("tool_calls") or []]}
+
+
 def get_provider() -> AIProvider:
-    """The configured provider, read at call time so settings changes apply."""
+    """The configured provider, read at call time so settings changes apply. Every hosted engine is wrapped so its input is masked."""
     if _override is not None:
         return _override
     if settings.AI_LOCAL_ONLY:
         return AIProvider()                           # AI is OFF: templates and rules only; no model, hosted or local, is ever called
     primary = _named(settings.AI_PROVIDER or "groq")
     fallback = (settings.AI_FALLBACK_PROVIDER or "").strip().lower()
-    if fallback and fallback != primary.name:
-        return FallbackProvider(primary, _named(fallback))
-    return primary
+    provider: AIProvider = FallbackProvider(primary, _named(fallback)) if fallback and fallback != primary.name else primary
+    if settings.AI_MASKING_ENABLED and type(provider) is not AIProvider:
+        return MaskingProvider(provider)
+    return provider
 
 
 def use_provider(provider: Optional[AIProvider]) -> None:

@@ -13,12 +13,13 @@ import { useAuth } from '@/context/AuthContext';
 import { authFetch } from '@/lib/api';
 import { ago, words } from '@/lib/format';
 import { DraftsList } from './drafts-list';
+import { MailCompanyChip, type MailCompany } from './mail-company';
 import { useInbox } from '@/components/inbox/use-inbox';
 import { NewDraft } from './new-draft';
 import { ReplyDialog, type Draft } from './reply-dialog';
 import { useAiHealth, useMailSettings } from './use-mail-ai';
 
-type Mail = {
+type Mail = MailCompany & {
   id: number;
   sender: string;
   sender_name?: string | null;
@@ -183,6 +184,7 @@ export function MailQueue() {
                     ))}
                   </div>
                   <p className="truncate text-[13px]">{m.subject || '(no subject)'}</p>
+                  <MailCompanyChip mailId={m.id} m={m} />
                   {m.summary && <p className="line-clamp-2 text-xs text-pretty text-muted-foreground">{m.summary}</p>}
                   {m.outcome && <p className="text-xs text-muted-foreground">What the app did: {m.outcome}</p>}
                 </div>

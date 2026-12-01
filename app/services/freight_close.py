@@ -33,6 +33,8 @@ def _money(v: Any, what: str, none_ok: bool = False) -> Optional[Decimal]:
 
 def variance(actual: Decimal, quoted: Optional[Decimal]) -> Dict[str, Any]:
     """{flag, percent, amount, note}: flagged when there was no quote to compare with, or the actual differs from the quote by more than FREIGHT_VARIANCE_PCT."""
+    if not getattr(settings, "FREIGHT_VARIANCE_ENABLED", False):               # off: no flag and no note anywhere
+        return {"flag": False, "percent": None, "amount": None, "note": ""}
     if quoted is None:
         return {"flag": True, "percent": None, "amount": None, "note": "No freight was quoted for this shipment, so the actual cost cannot be compared. Check it."}
     amount = (actual - quoted).quantize(CENT)

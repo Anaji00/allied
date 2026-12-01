@@ -61,7 +61,7 @@ def _po():
 
 def test_purchase_order_prices_and_totals_are_null_for_a_view_only_sign_in_and_kept_for_staff(client):
     j, po = _po()
-    for role, sees in (("MANAGER", True), ("OPERATOR", True), ("VIEWER", False)):
+    for role, sees in (("MANAGER", True), ("ADMIN", True), ("OPERATOR", False), ("VIEWER", False)):
         one = client.get(f"/api/v1/purchase-orders/{po['id']}", headers=H(role)).json()
         assert (one["total"] is not None) == sees and all((ln.get("unit_cost") is not None) == sees for ln in one["lines"]), role
         assert one["lines"][0]["description"] == "plate" and "total" in one

@@ -1,0 +1,34 @@
+vendor_name_on_boards,contact_person,email,phone,country,notes,source,confidence
+HELEN,Helen,helen@zbsupereal.com,,China,"Company in the app's vendor master is Zibo Supereal Industrial Ceramic Co. Ltd (Zibo, Shandong). Ceramic elbows, flex hose, SiSiC pipes, spools. 13 of 31 open jobs on 17 Nov. Paid 30% / 50% / 20%. Vendor PO note: no company markings or Chinese writing; crate photos before and after packing.","Boards: 2026 Orders and 2025 Orders, Vendor column. Email and country: app/data/master_vendors.csv (email prefix 'helen' matches; owner notes also say 'Helen at ZIBO'). Not from a monday contact column.",clear
+KINGCERA,,,,,"Ceramic-lined pipe, cyclone, fill box, ceramic elbows. Quoted lead 62 to 103 days. Up to six 'asked for update' notes on one job. Paid 30% then 50% then balance. Country not stated on the boards; do not assume.","Boards: 2026 Orders, Vendor column; Notes and Payment columns.",clear
+KWS,"Max (possible contact)",sales@kwsmfg.com,,USA,"KWS Manufacturing Company (Dallas, TX in the vendor master). Augers, screws, elevator boot sections. Paid 100% ('Needs Full Payment'). Vendor PO note: no KWS markings or documents on the shipment except the packing list outside. Open RFQs board writes 'KWS (Max)'; 2025 Orders writes MAX.","Boards: 2026 Orders Vendor column; Open RFQs dropdown 'KWS (Max)' (per app config alias MAX=KWS). Email and address: app/data/master_vendors.csv.",clear
+NIBROCK,,dparker@nibrockinc.com,,USA,"Nibrock, Inc. (Chunchula, AL in the vendor master). Wear plate, support plates, hammermill screens, ground plate. Paid 100%. Vendor PO note: no Nibrock marking or documents in or on the shipment; contact Allied when ready to ship. Email belongs to one person at the vendor ('dparker'); contact_person name not on the boards.","Boards: 2026 Orders Vendor column. Email and address: app/data/master_vendors.csv.",clear
+BURT,Burt,,,,"Scrap diverter plates, base plates, rolls, lugs, wear plate. Mix of 30/50/20 and 100% payment. Country and company not stated.","Boards: 2026 Orders and Open RFQs (Bidding vendors).",guess
+GRACE,Grace,,,,"Spools, pipes, mini rotary distributor. Paid 30% / 70%. Company and country not stated.","Boards: 2026 Orders; Open RFQs (Bidding vendors).",guess
+NANCY,Nancy,,,,"Ceramic elbows, stubs, pipe sections, nipples. Paid 100% or 30% start. Company and country not stated.","Boards: 2026 Orders; Open RFQs (Bidding vendors).",guess
+WILLIAM,William,,,,"Tungsten chopper blades; a long run of 20-odd numbered lots on 2025 Orders. Paid 50% steps. Company and country not stated.","Boards: 2026 Orders and 2025 Orders.",guess
+COR-MET,,,,,"Allied welding wire rolls (20-27M, 20-27T). Short lead 2 to 21 days, paid 100%. Spelled COR-MET and CORMET.","Boards: 2026 Orders Vendor column.",clear
+DUKE,Duke,,,,"Hammermill screens, 300XL plates, receiving hopper (one job quoted 95 days). Spelled DUKE and DUKE` (stray mark). Bids on Open RFQs.","Boards: 2026 Orders; Open RFQs (Bidding vendors).",guess
+HOLLY FAB,Holly,,,,"Jig modification, finger assemblies, modified diverter plate. Open RFQs writes 'Holly'.","Boards: 2026 Orders; Open RFQs (Bidding vendors).",guess
+LEILA,Leila,,,,"Composite hopper, back plate liners.","Boards: 2026 Orders; 2025 Orders (feeder liner tray).",guess
+LEWIS,Lewis,,,,"Graphite parts (one job).","Boards: 2026 Orders.",guess
+REPAREX,,,,,"Repairs and parts: finger assembly, scrap diverter plates, diverter valve.","Boards: 2026 Orders; 2025 Orders.",clear
+UNIVERSAL,,,,,"Chutes, water jacket.","Boards: 2026 Orders.",clear
+EUTECTIC,,,,,"Welding rod and wire (70-07, 70-06XL, 70-60XL, 20-27 grades). Spelled EUCTECTIC once. App config alias VICKI=EUTECTIC.","Boards: 2026 Orders Vendor column; Open RFQs dropdown 'Eutectic (Vicki)'.",clear
+POSTLE,,,,,"Welding wire 20-35XL and 20-65XL.","Boards: 2026 Orders and 2025 Orders.",clear
+METALS DEPOT,,,,,"Checkered steel plate (one job); likely a stock supplier.","Boards: 2026 Orders.",clear
+MCMASTER-CARR,,,,,"Fasteners (Vendor Type: Supplier).","Boards: 2026 Orders.",clear
+TRI FAB,,,,,"Fabricator used for a silo bin job; 'ship to Tri-Fab' also appears in notes. Paid in two payments.","Boards: 2026 Orders.",clear
+INDUSTRIAL REPS,,,,,"Flapper flow pads (Vendor Type: Supplier), misspelled INDUSRTIAL REPS once. The same name also appears in the Customer column on other rows, so it may be both a customer and a vendor; check before importing as a vendor.","Boards: 2026 Orders Vendor column; also Customer column.",guess
+MASS FLOW SOURCING,,,,,"Fill cover for feed chute (one job).","Boards: 2026 Orders.",clear
+CONTROL CONCEPTS,,,,,"Airsweep parts for cone replacement; 'ship to Nibrock' in the note.","Boards: 2026 Orders.",clear
+AADFW,,,,,"Laboratory service: chemistry analysis on a blade (one job). Probably a lab, not a manufacturer.","Boards: 2026 Orders.",guess
+COMMERCE GRINDING,,,,,"Third-party grinder named in notes: plate from Nibrock goes to it, then to KWS for the auger. Not in any Vendor column.","Boards: 2026 Orders Notes column.",guess
+JOHN,John,,,,"Open RFQs bids (D cone liner). 2025 Orders: cullet diverter and flumes. Company not stated.","Boards: 2025 Orders Vendor column; Open RFQs (Bidding vendors).",guess
+MAX,Max,,,,"Same contact as KWS per the Open RFQs dropdown 'KWS (Max)'; 2025 jobs are screws and augers. Possible duplicate of the KWS row.","Boards: 2025 Orders Vendor column; Open RFQs dropdown.",guess
+HEIDI,Heidi,,,,"Rotary distributor chute (2025); 300XL plates for another plant (2026). Company not stated.","Boards: 2025 and 2026 Orders.",guess
+YIMING,Yiming,,,,"Cyclone flute (2025). Company not stated; the name suggests China but the boards do not say, so country left blank.","Boards: 2025 Orders.",guess
+ANNA,Anna,,,,"Flex hose and ceramic-lined rubber hose; paid 30% then 60% then 10%. Company not stated.","Boards: 2026 Orders.",guess
+JIM,Jim,,,,"Sisic trough liners (one 2026 job).","Boards: 2026 Orders.",guess
+VICKY,Vicky,,,,"Wear plates and a pipe transition. Possible conflict: the app config says VICKI=EUTECTIC (welding rod), but these jobs are plate and pipe, so VICKY may be a different contact. Also spelled VICKI/VICKY.","Boards: 2026 Orders; Open RFQs dropdown 'Eutectic (Vicki)'.",guess
+ORTHMAN,Orthman,,,,"Screw conveyor for a Knauf plant (2025). Company or person not stated.","Boards: 2025 Orders.",guess

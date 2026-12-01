@@ -14,6 +14,7 @@ import json
 import re
 from typing import Any, Callable, Dict, List, Optional
 
+from app.core.words import days_text
 from app.config import settings
 from app.core.logging import logger
 from app.services.coordination import notify as alerts
@@ -101,7 +102,7 @@ def schedule_status(args: Dict[str, Any], user: Dict[str, Any]) -> str:
                        + (" PAST DUE" if p["overdue"] else ""))
             for m in p["milestones"][:15]:
                 days = m["days"]
-                when = "" if days is None else (f", {-days} days late" if days < 0 else f", due in {days} days")
+                when = "" if days is None else (f", {days_text(-days)} late" if days < 0 else f", due in {days_text(days)}")
                 out.append(f"  - {m['name']}: {m['state'].replace('_', ' ')} (due {m.get('due_date') or '-'}{when})"
                            + (" - design docs missing" if m.get("missing_docs") else ""))
         return "\n".join(out)
@@ -261,11 +262,20 @@ def find_orders(args: Dict[str, Any], user: Dict[str, Any]) -> str:
     return _lines(out, "No orders match.", len(hits) - 10)
 
 
+_MONEYWORDS = (r"cost|margin|expense|mark-?up|profit|gross (?:profit|margin|pay)|buy(?:ing)? (?:price|rate)|(?:vendor|supplier|factory|mill|wholesale|net|our) (?:price|pricing|rate|quote)"
+               r"|we (?:pay|paid|buy|bought)|paid|landed|duty|tariff|rebate|discount|(?:purchase|po) (?:price|amount|total|value)|commission|overhead|spread")
+
+
 def search_knowledge(args: Dict[str, Any], user: Dict[str, Any]) -> str:
     from app.models.rag_chat import RAGQueryRequest
     from app.services.rag_service import rag_service
 
+    from app.core.money_view import sees_order_money
+
     answer = rag_service.answer_query(RAGQueryRequest(query=args.get("question") or "", dev_bypass=True))
+    if not sees_order_money(user) and re.search(_MONEYWORDS, f"{answer.answer} {args.get('question') or ''}", re.I):
+        # The documents carry vendor costs and margins: only managers and administrators may read them (the same rule as the screens).
+        return "That answer includes costs or margins, which your role cannot see. A manager can look it up, or ask about list prices, specs or procedures."
     cites = ", ".join(c.source_id for c in answer.citations[:5])
     return f"{answer.answer}\nSources: {cites or 'none'}"
 
@@ -280,7 +290,10 @@ def sage_lookup(args: Dict[str, Any], user: Dict[str, Any]) -> str:
     if found is None:
         return f"Sage has no {kind} '{ident}'."
     data = found.model_dump() if hasattr(found, "model_dump") else dict(found)
-    return "\n".join(f"{k}: {v}" for k, v in data.items() if v not in (None, "", [], {}))
+    from app.core.money_view import sees_order_money
+
+    hide = not sees_order_money(user)           # costs, prices and balances in Sage are for managers and administrators only
+    return "\n".join(f"{k}: {v}" for k, v in data.items() if v not in (None, "", [], {}) and not (hide and re.search(r"cost|price|margin|balance|credit|amount|total|expense", k, re.I)))
 
 
 # ---------------------------------------------------------------------------
@@ -325,6 +338,12 @@ def send_email(args: Dict[str, Any], user: Dict[str, Any]) -> Dict[str, Any]:
             reason = leads.blocked(a)
             if reason:
                 raise ValueError(reason + " The draft was not sent.")
+    from app.services import outbound_guard
+
+    try:
+        outbound_guard.enforce(args)                              # the one check for anything going to a vendor or forwarder, made again at the moment of sending
+    except ValueError as exc:
+        raise ValueError(str(exc) + " The draft was not sent.")
     who = "" if user.get("role") == "ADMIN" and user.get("email", "").startswith("autopilot@") else f"Sent by {user.get('email')} from "
     body = f"{args.get('body') or ''}\n\n-- \n{who}Allied Operations"
     files = None
@@ -403,6 +422,11 @@ def _send_vendor_po(args: Dict[str, Any], user: Dict[str, Any]) -> Dict[str, Any
             raise ValueError(f"This draft is addressed to {args['vendor_name']} but the purchase order is for {rec['vendor']}. It was not sent.")
         po, args = str(rec["po_number"] or po), {**args, "vendor_name": rec["vendor"]}      # the record decides the number and the vendor
     body = str(args.get("body") or "").replace("{po_number}", po)
+    from app.services import outbound_guard
+
+    guard_lines = [str(ln.get("description") or "") for ln in ((purchase_orders.get(int(po_id))["lines"] if po_id else args.get("lines")) or []) if isinstance(ln, dict)]
+    guard_job = purchase_orders.get(int(po_id))["job_id"] if po_id else args.get("_job_id")
+    outbound_guard.enforce_po(body, guard_lines, guard_job)                       # checked again at the moment of sending, whichever route made the draft
     ids = list(args.get("attach_file_ids") or [])
     if po_id and ids:
         from app.services.coordination import jobs
@@ -444,7 +468,7 @@ def _send_vendor_po(args: Dict[str, Any], user: Dict[str, Any]) -> Dict[str, Any
         raise
     went = entry.get("status") == "SENT" and not entry.get("redirected")       # a pilot mail redirected to the test inbox did not reach the vendor
     if po_id:
-        purchase_orders.finish_send(int(po_id), went, token)          # SENT only when the mail really went (not when it was only recorded as a draft)
+        purchase_orders.finish_send(int(po_id), went, token, str(user.get('email') or 'app'))          # SENT only when the mail really went (not when it was only recorded as a draft)
     note = "" if went else (" The mail went to the pilot test inbox, not the vendor, so the purchase order is not marked sent." if entry.get("redirected")
                             else " Mail did not go out (it was only recorded), so the purchase order is not marked sent.")
     return {"done": f"Purchase order {po} {entry.get('status', 'recorded').lower()} to {args['to']}.{note}", "status": entry.get("status"), "po_number": po}
@@ -606,6 +630,10 @@ from app.services.assistant import more_edit_tools  # noqa: E402
 
 TOOLS.update({t.name: t for t in more_edit_tools.TOOLS})
 
+from app.services.assistant import find_tools  # noqa: E402
+
+TOOLS.update({t.name: t for t in find_tools.TOOLS})
+
 
 def all_tools() -> Dict[str, Tool]:
     from app.services.assistant import mcp
@@ -618,7 +646,7 @@ def all_tools() -> Dict[str, Tool]:
 # Which tools to show the AI for a conversation. All of them would use most of the free tier's
 # token allowance on every question, so a few core tools are always offered and each topic adds
 # its own when the user's words touch it; a multi-part task gets several topics together.
-_CORE = ("find_orders", "vendor_status", "rfq_status", "shipment_status", "my_alerts", "schedule_status", "save_email_draft")
+_CORE = ("find_anything", "find_part", "find_orders", "vendor_status", "rfq_status", "shipment_status", "my_alerts", "schedule_status", "save_email_draft")
 _TOPICS = [
     (("order", "packing", "slip", "dispatch", "sales order", "so-", "sage", "export"),
      ("order_detail", "packing_slip", "sage_export_preview", "sage_lookup")),
@@ -631,12 +659,19 @@ _TOPICS = [
      ("recipes_list", "recipes_preview", "toggle_recipe", "add_starter_recipe", "run_recipes_now", "automation_status", "run_autopilot")),
     (("note", "engineer", "drawing", "scan", "milestone"), ("notes_list", "post_engineering_note")),
     (("audit", "who changed", "history"), ("audit_recent",)),
+    (("call", "spoke", "phoned", "rang ", "log a note", "note on", "add a note"), ("add_call_note",)),
     (("vendor", "supplier", "po ", "lead time", "kws", "kingcera", "helen"), ("create_vendor_job", "update_vendor_job", "vendor_scorecard")),
     (("shipment", "container", "freight", "eta", "vessel", "forwarder", "tracking"), ("create_shipment", "update_shipment")),
     (("rfq", "quote", "quoting", "request for", "pricing", "priced", "won", "lost", "no bid"), ("log_rfq", "update_rfq")),
     (("spec", "procedure", "weld", "price list", "how do", "how to", "standard"), ("search_knowledge",)),
     (("send", "email", "draft", "write to"), ("send_email",)),
-    (("monday", "push", "sync"), ("post_monday_update", "monday_staged", "skip_staged_change")),
+    (("monday", "push", "sync"), ("post_monday_update", "monday_staged", "skip_staged_change", "put_on_monday")),
+    # The everyday record actions: these were never offered before, so "add a customer" or "move the date" had no tool to run.
+    (("add ", "new ", "create", "register", "start a", "set up", "enter ", "log a ", "customer", "contact", "client"), ("add_anything",)),
+    (("change", "move", "update", "edit", "fix", "correct", "reschedule", "postpone", "push back", "pull in", "date", "rename", "eta", "due", "set the", "set it", "make it", "wrong",
+      "typo", "swap", "replace", "email address", "address", "phone", "quantity", "qty", "instead of", "line item", "unit", "uom", "item description"), ("edit_record", "edit_po_lines", "edit_rfq_items")),
+    (("snooze", "remind", "alert", "assign", "hand", "ball", "pass this", "not mine", "my plate", "my day", "late", "overdue", "behind"), ("snooze_alert", "assign_alert", "hand_ball")),
+    (("compare", "revision", "drawing", "markup", "rev "), ("compare_drawings",)),
 ]
 # Board and job topics match whole words only ("status" or "item" alone would pull the tools into every question about an order).
 _WORD_TOPICS = [

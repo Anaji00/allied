@@ -23,7 +23,7 @@ export function LogisticsHome() {
   return (
     <div className="grid min-w-0 gap-4">
       <SectionTabs
-        label="Freight and shipping sections"
+        label="Shipping sections"
         value={section}
         onChange={(s) => void setSection(s === 'shipments' ? null : s)}
         tabs={shown.map((s) => [s, LABEL[s]] as const)}

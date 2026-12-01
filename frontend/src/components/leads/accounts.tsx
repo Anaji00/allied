@@ -18,7 +18,13 @@ export function Accounts() {
   const groups = new Map<string, Group>();
   for (const l of list.data.items) {
     const key = String(l.account_id ?? l.company ?? l.id);
-    const g = groups.get(key) ?? { company: l.company || l.name || 'Unnamed', industry: l.industry, location: l.location, spend: l.estimated_annual_spend, people: [] };
+    const g = groups.get(key) ?? {
+      company: l.company || l.name || 'Unnamed',
+      industry: l.industry,
+      location: l.location,
+      spend: l.estimated_annual_spend,
+      people: [],
+    };
     g.people.push(l);
     groups.set(key, g);
   }
@@ -32,7 +38,9 @@ export function Accounts() {
             <span className="text-[13px] font-medium">{g.company}</span>
             {g.spend ? <span className="text-xs text-muted-foreground tabular-nums">{money(g.spend)} a year</span> : null}
           </div>
-          <p className="text-xs text-muted-foreground">{[g.industry, g.location].filter(Boolean).join(' · ') || 'No industry or place yet'}</p>
+          <p className="text-xs text-muted-foreground">
+            {[g.industry, g.location].filter(Boolean).join(' · ') || 'No industry or place yet'}
+          </p>
           <ul className="grid gap-0.5 text-[13px]">
             {g.people.map((p) => (
               <li key={p.id} className="flex flex-wrap items-center gap-2">

@@ -19,9 +19,9 @@ TAG = uuid.uuid4().hex[:6]
 def test_a_us_ship_to_stays_in_dollars_even_when_the_vendor_is_in_china():
     resolve = OrderOrchestrator.resolve_facility_and_currency
     assert resolve("OWENS CORNING- STARR\n4837 Highway 81 South\nStarr, SC 29684", ["ZIBO"]) == ("HQ", "USD")
-    assert resolve("831 Hayter Rd NW, Edmonton, AB T6S 1A1, Canada", ["ZIBO"]) == ("EDMONTON", "CAD")
-    assert resolve("Zibo, Shandong, China", [])[1] == "CNY"
-    assert resolve("", ["ZIBO"])[1] == "CNY"                                   # no ship-to at all: the vendor is the only clue
+    assert resolve("831 Hayter Rd NW, Edmonton, AB T6S 1A1, Canada", ["ZIBO"]) == ("EDMONTON", "USD")                       # everything is in dollars now
+    assert resolve("Zibo, Shandong, China", [])[1] == "USD"
+    assert resolve("", ["ZIBO"])[1] == "USD"                                   # no ship-to at all: the vendor is the only clue
 
 
 def test_the_order_status_does_not_claim_sage_has_it():

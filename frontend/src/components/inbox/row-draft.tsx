@@ -8,16 +8,17 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { editDraft } from '@/lib/assistant-api';
+import { editDraft, versionsFor } from '@/lib/assistant-api';
 import { authFetch } from '@/lib/api';
 
 export type BoardRow = { item_name: string; customer: string; status: string; notes: string };
 
 async function decide(id: string, confirm: boolean) {
+  const version = (await versionsFor([id]))[id];
   const res = await authFetch(`/api/v1/assistant/actions/${encodeURIComponent(id)}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ confirm }),
+    body: JSON.stringify({ confirm, ...(version ? { version } : {}) }),
   });
   const body = (await res.json().catch(() => null)) as {
     status?: string;

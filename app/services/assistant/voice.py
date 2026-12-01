@@ -100,7 +100,7 @@ def _need_phrase(tool: str, transcript: str) -> Optional[str]:
     return None
 
 
-def _decide_by_voice(ids: List[str], decision: str, transcript: str, user: Dict[str, Any]) -> Dict[str, Any]:
+def _decide_by_voice(ids: List[str], decision: str, transcript: str, user: Dict[str, Any], versions: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     done, held = [], []
     for action_id in dict.fromkeys(ids):
         try:
@@ -112,7 +112,11 @@ def _decide_by_voice(ids: List[str], decision: str, transcript: str, user: Dict[
                 if need:
                     held.append({"id": action_id, "tool": tool, "needs": need})
                     continue
-            done.append(agent.decide(action_id, decision == "confirm", user))
+            ver = (versions or {}).get(action_id)
+            if decision == "confirm" and not ver:                  # a spoken yes is for the text that was on screen: without its version nothing is sent
+                held.append({"id": action_id, "tool": tool, "needs": "reload the screen so I read the latest text, then say it again"})
+                continue
+            done.append(agent.decide(action_id, decision == "confirm", user, ver))
         except (LookupError, ValueError, PermissionError) as exc:
             done.append({"id": action_id, "status": "SKIPPED", "error": str(exc)})
     return {"done": done, "held": held}
@@ -136,7 +140,8 @@ def _summary_of(results: Dict[str, Any], decision: str) -> str:
 
 
 def command(user: Dict[str, Any], audio: Optional[bytes] = None, filename: str = "", transcript: str = "",
-            messages: Optional[List[Dict[str, Any]]] = None, confirm_ids: Optional[List[str]] = None) -> Dict[str, Any]:
+            messages: Optional[List[Dict[str, Any]]] = None, confirm_ids: Optional[List[str]] = None,
+            confirm_versions: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     """Runs one spoken (or typed-by-dictation) turn."""
     from app.services.ai import speech
     from app.services.ai.providers import AIUnavailableError
@@ -164,7 +169,8 @@ def command(user: Dict[str, Any], audio: Optional[bytes] = None, filename: str =
     intent = voice_intent(transcript) if confirm_ids else ("stop" if len(transcript.split()) <= 4 and _STOP.search(transcript) else None)
     base: Dict[str, Any] = {"transcript": transcript, "voice_intent": intent, "language": language or "en"}
     if intent in ("confirm", "cancel"):
-        results = _decide_by_voice(confirm_ids or [], intent, transcript, user)
+        versions = {str(k): str(v) for k, v in (confirm_versions or {}).items()} if isinstance(confirm_versions, dict) else {}
+        results = _decide_by_voice(confirm_ids or [], intent, transcript, user, **({"versions": versions} if versions else {}))
         text = _summary_of(results, intent)
         return {**base, "reply_text": text, "spoken_text": _short(text, settings.VOICE_REPLY_MAX_WORDS),
                 "tool_actions_executed": results["done"], "held": results["held"], "action_cards": [], "plan": None,

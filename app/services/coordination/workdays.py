@@ -8,11 +8,12 @@ from datetime import date, datetime, time, timedelta, timezone
 from typing import Optional, Set
 from zoneinfo import ZoneInfo
 
+from app.core.clock import business_tz
 from app.config import settings
 
 
 def _tz() -> ZoneInfo:
-    return ZoneInfo(settings.BUSINESS_TZ)
+    return business_tz()
 
 
 def holidays() -> Set[date]:

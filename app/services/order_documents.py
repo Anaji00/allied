@@ -3,7 +3,8 @@ blind-shipment notes) and the internal SALES ORDER INFORMATION sheet (the job's 
 vendors with PO number, dates and totals, freight). They follow Allied's own examples (PO 9248, SO 12889).
 The PO is for a vendor, so it never names the customer or Allied's sales order. Its blind-shipment note names the VENDOR (the vendor's own markings stay off the shipment). The sheet is internal and is never sent to a customer."""
 
-import io
+import io
+from app.core.clock import business_today
 import threading
 import unicodedata
 import re
@@ -183,7 +184,7 @@ def _vendor_po_pdf(po: Dict[str, Any]) -> bytes:
     title = ParagraphStyle("t", parent=base, fontName="Helvetica-Bold", fontSize=18, leading=22, alignment=2)
     head = Table([[Paragraph(LETTERHEAD, small),
                    Paragraph(f"<font size='9'>Purchase Order No.: <b>{_x(po.get('po_number'))}</b><br/>Date Issued: "
-                             f"{_x(po.get('date') or date.today().strftime('%m/%d/%y'))}</font>", right)],
+                             f"{_x(po.get('date') or business_today().strftime('%m/%d/%y'))}</font>", right)],
                   ["", Paragraph("PURCHASE ORDER", title)]], colWidths=[4.2 * inch, 3.3 * inch])
     head.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP")]))
     ship_to = "<br/>".join(_x(part) for part in str(po["ship_to"]).splitlines()) if po.get("ship_to") else "ALLIED WELDING SYSTEMS<br/>TO ARRANGE SHIPPING"

@@ -14,6 +14,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, Dict, List, Optional, Tuple
 from pydantic import BaseModel, Field
 
+from app.core.clock import business_today
 from app.config import settings
 from app.core.logging import logger
 from app.core.audit import audit_log
@@ -121,7 +122,7 @@ def sage_date(value: Any) -> str:
         return value.strftime("%m/%d/%y")
     text = str(value or "").strip()
     if not text:
-        return date.today().strftime("%m/%d/%y")            # an order with no date at all is dated today
+        return business_today().strftime("%m/%d/%y")            # an order with no date at all is dated today
     for fmt, size in (("%Y-%m-%d", 10), ("%m/%d/%Y", 10), ("%m/%d/%y", 8)):
         try:
             return datetime.strptime(text[:size] if fmt == "%Y-%m-%d" else text, fmt).strftime("%m/%d/%y")

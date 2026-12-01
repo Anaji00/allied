@@ -28,6 +28,8 @@ def _fail(exc: Exception):
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc))
     if isinstance(exc, AIUnavailableError):
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
+    if isinstance(exc, agent.StaleDraft):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
     if isinstance(exc, LookupError):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
     if isinstance(exc, PermissionError):
@@ -111,11 +113,13 @@ def lookup(tool: str, body: QuickIn, user: dict = Depends(require_viewer)):
 
 class DecisionIn(BaseModel):
     confirm: bool
+    version: Optional[str] = Field(None, max_length=24, description="The draft's version as you last read it; a changed draft is refused with 409")
 
 
 class BatchIn(BaseModel):
     ids: List[str] = Field(..., min_length=1, max_length=50)
     confirm: bool
+    versions: Optional[Dict[str, str]] = Field(None, description="Each draft's version as you last read it; a changed draft is skipped with a plain sentence")
 
 
 @router.post("/actions/batch", summary="Send or cancel several drafts at once (keyboard review)")
@@ -124,20 +128,28 @@ def decide_batch(body: BatchIn, user: dict = Depends(require_viewer)) -> Dict[st
     out = []
     for action_id in dict.fromkeys(body.ids):  # each id once
         try:
-            out.append(agent.decide(action_id, body.confirm, user))
-        except (LookupError, ValueError, PermissionError) as exc:
-            out.append({"id": action_id, "status": "SKIPPED", "error": str(exc)})
+            peek = agent.preview(action_id, user)                                  # who it goes to and what is attached, so a bulk send lists them (also for one that is skipped)
+        except (LookupError, ValueError, PermissionError):
+            peek = {}
+        try:
+            ver = (body.versions or {}).get(action_id)
+            if not ver and (body.confirm or body.versions):                       # a send always needs the version it was read at; a batch that lists versions must list them all
+                raise agent.StaleDraft("This draft was not decided because the version you read was not sent with it. Reload it, read the text, then send or cancel.")
+            out.append({**agent.decide(action_id, body.confirm, user, ver), **peek})
+        except (LookupError, ValueError, PermissionError, agent.StaleDraft) as exc:
+            out.append({"id": action_id, "status": "SKIPPED", "error": str(exc), **peek})
     return {"results": out, "done": sum(1 for r in out if r["status"] in ("DONE", "CANCELLED"))}
 
 
 class EditIn(BaseModel):
     changes: Dict[str, Any] = Field(..., description="The fields to change, e.g. {subject, body} for an email draft")
+    version: Optional[str] = Field(None, max_length=24, description="The draft's version as you last read it; if it changed since, the edit is refused with 409")
 
 
 @router.patch("/actions/{action_id}", summary="Edit a waiting draft or proposal before sending it")
 def edit(action_id: str, body: EditIn, user: dict = Depends(require_viewer)):
     try:
-        return agent.edit_action(action_id, body.changes, user)
+        return agent.edit_action(action_id, body.changes, user, body.version)
     except Exception as exc:  # noqa: BLE001
         _fail(exc)
 
@@ -147,6 +159,7 @@ def voice_command(file: Optional[UploadFile] = File(None, description="The recor
                   transcript: str = Form("", max_length=4000, description="Or the words already dictated"),
                   messages: str = Form("", max_length=60000, description="The conversation so far, as JSON"),
                   confirm_ids: str = Form("", max_length=2000, description="Waiting proposals a spoken 'confirm' would carry out"),
+                  confirm_versions: str = Form("", max_length=4000, description="JSON {id: version} of those drafts as the screen showed them; a changed draft is held, and one with no version is held"),
                   user: dict = Depends(require_viewer)) -> Dict[str, Any]:
     from app.services.assistant import voice
     from app.services.coordination import eng_notes
@@ -165,8 +178,12 @@ def voice_command(file: Optional[UploadFile] = File(None, description="The recor
     except (ValueError, RecursionError):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="messages must be JSON.")
     try:
+        versions = json.loads(confirm_versions) if confirm_versions.strip() else {}
+    except (ValueError, RecursionError):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="confirm_versions must be JSON.")
+    try:
         return voice.command(user, audio, (file.filename if file else "") or "", transcript, history if isinstance(history, list) else [],
-                             [x.strip() for x in confirm_ids.split(",") if x.strip()])
+                             [x.strip() for x in confirm_ids.split(",") if x.strip()], versions if isinstance(versions, dict) else {})
     except Exception as exc:  # noqa: BLE001
         _fail(exc)
 
@@ -174,7 +191,18 @@ def voice_command(file: Optional[UploadFile] = File(None, description="The recor
 @router.post("/actions/{action_id}", summary="Confirm or cancel a change the assistant proposed")
 def decide(action_id: str, body: DecisionIn, user: dict = Depends(require_viewer)):
     try:
-        return agent.decide(action_id, body.confirm, user)
+        if body.confirm and not body.version:
+            agent.preview(action_id, user)                                      # an unknown id is a plain 404 before anything else
+            raise agent.StaleDraft("Send the draft's version with the request (reload the draft to get it), so a changed draft is never sent by mistake.")
+        return agent.decide(action_id, body.confirm, user, body.version)
+    except Exception as exc:  # noqa: BLE001
+        _fail(exc)
+
+
+@router.get("/actions/{action_id}/full", summary="Everything a draft will say before it is sent: recipient, subject, whole text, attachments, who it is for and why it was drafted")
+def full_draft(action_id: str, user: dict = Depends(require_viewer)):
+    try:
+        return agent.full(action_id, user)
     except Exception as exc:  # noqa: BLE001
         _fail(exc)
 
@@ -235,7 +263,7 @@ def quick_page(action_id: str, e: str = "", x: str = "", s: str = ""):
         row = db.get(AssistantActionDB, action_id)
         if row is None or not agent._yours(row, who):
             return _html("<h1>No such draft.</h1>", 404)
-        status_, summary, args = row.status, row.summary, dict(row.args or {})
+        status_, summary, args, version = row.status, row.summary, dict(row.args or {}), agent.draft_version(row)       # the page sends back the version it showed
     if status_ != "PENDING":
         return _html(f"<h1>Already {escape(status_.lower())}.</h1><p>Nothing more to do.</p>")
     shown = {k: v for k, v in args.items() if not k.startswith("_")}
@@ -244,7 +272,7 @@ def quick_page(action_id: str, e: str = "", x: str = "", s: str = ""):
         email_part = (f"<div class='box'><div class='meta'>To {escape(str(shown['to']))}</div>"
                       f"<p><b>{escape(str(shown['subject']))}</b></p><pre>{escape(str(shown['body']))}</pre></div>")
     why = "".join(f"<li>{escape(str(w))}</li>" for w in args.get("_why") or [])
-    hidden = "".join(f"<input type='hidden' name='{k}' value='{escape(v)}'>" for k, v in (("e", e), ("x", x), ("s", s)))
+    hidden = "".join(f"<input type='hidden' name='{k}' value='{escape(v)}'>" for k, v in (("e", e), ("x", x), ("s", s), ("v", version)))
     return _html(f"<h1>{escape(summary)}</h1>{email_part}"
                  + (f"<div class='box'><div class='meta'>Why</div><ul>{why}</ul></div>" if why else "")
                  + f"<form method='post'>{hidden}<button class='send' name='decision' value='send'>Send</button>"
@@ -252,7 +280,7 @@ def quick_page(action_id: str, e: str = "", x: str = "", s: str = ""):
 
 
 @router.post("/quick/{action_id}", include_in_schema=False)
-def quick_decide(action_id: str, e: str = Form(""), x: str = Form(""), s: str = Form(""), decision: str = Form("")):
+def quick_decide(action_id: str, e: str = Form(""), x: str = Form(""), s: str = Form(""), decision: str = Form(""), v: str = Form("")):
     """The decision itself (from the page's buttons or the push's Send button)."""
     from html import escape
 
@@ -261,9 +289,11 @@ def quick_decide(action_id: str, e: str = Form(""), x: str = Form(""), s: str = 
         return _html("<h1>This link has lapsed or isn't valid.</h1>", 403)
     if decision not in ("send", "cancel"):
         return _html("<h1>Choose Send or Cancel.</h1>", 400)
+    if decision == "send" and not v.strip():                                   # a send without the version of the draft that was shown is refused, like every other door
+        return _html("<h1>Open the link again so you read the latest text, then press Send.</h1>", 409)
     try:
-        out = agent.decide(action_id, decision == "send", who)
-    except (LookupError, ValueError, PermissionError) as exc:
+        out = agent.decide(action_id, decision == "send", who, v or None)
+    except (LookupError, ValueError, PermissionError) as exc:                  # includes StaleDraft: the page is old, open the link again
         return _html(f"<h1>{escape(str(exc))}</h1>", 409)
     said = {"DONE": "Done.", "CANCELLED": "Cancelled. Nothing was sent.", "FAILED": "It failed; nothing was sent."}
     detail = (out.get("result") or {}).get("done") or (out.get("result") or {}).get("error") or ""

@@ -42,50 +42,42 @@ class AgentMemoryCache:
         self._vendors = {
             "NIBROCK": {
                 "vendor_id": "NIBROCK",
-                "name": "Nibrock Mining & Wear Solutions Inc.",
                 "category": "Plates, Screens, Wear Bars",
                 "primary_skus": ["PLATE-300XL-38", "PLATE-300XL-12", "PLATE-200-12", "OC755507", "BAR-34X2-41"],
                 "lead_time_days": 10,
                 "moq": "1 Sheet / 1 Custom Screen",
                 "freight_terms": "FOB Starr, SC or Edmonton, AB via Flatbed",
                 "blind_ship_rules": "Strict: Remove all Nibrock packaging, tags, and documentation. Apply Allied Welding Systems packing slip only.",
-                "contact_email": "orders@nibrockwear.com",
                 "contract_discount_pct": 35.0,
             },
             "KWS": {
                 "vendor_id": "KWS",
-                "name": "KWS Manufacturing Company, Ltd.",
                 "category": "Screw Conveyors, Beams, Heavy Machining",
                 "primary_skus": ["KN5218554", "BEAM-W8X31", "BEAM-W10X49", "BEAM-W12X65", "FAB-WORK"],
                 "lead_time_days": 21,
                 "moq": "1 Complete Assembly",
                 "freight_terms": "FOB Burleson, TX via Dedicated Motor Freight",
                 "blind_ship_rules": "Blind-ship crate tagging required. No KWS stenciling or logo markings on conveyor troughs or shafts.",
-                "contact_email": "industrial@kwsmfg.com",
                 "contract_discount_pct": 28.0,
             },
             "ZIBO": {
                 "vendor_id": "ZIBO",
-                "name": "Zibo Supereal Ceramics Co., Ltd.",
                 "category": "Ceramic Hoses, Alumina Hex Tiles",
                 "primary_skus": ["OC262064", "CERAMIC-TILE-HEX"],
                 "lead_time_days": 35,
                 "moq": "2 Hoses / 50 sq.ft Tiles",
                 "freight_terms": "CIF Port of Houston / Customs Cleared to Starr",
                 "blind_ship_rules": "Mandatory: Omit all Chinese export documentation or supplier markings from customer crating.",
-                "contact_email": "export@zibosupereal.com",
                 "contract_discount_pct": 42.0,
             },
             "STOCK": {
                 "vendor_id": "STOCK",
-                "name": "Allied Internal Warehouse Inventory",
                 "category": "Hardsurfacing Wire & Scan Services",
                 "primary_skus": ["WIRE-2035XL-045", "SCANNING/ENGINEERIN"],
                 "lead_time_days": 1,
                 "moq": "1 Spool / 1 Cut",
                 "freight_terms": "Ex-Works Regional Yard (Edmonton / Starr / Lanett / Hillsboro)",
                 "blind_ship_rules": "Allied branded white-label packaging.",
-                "contact_email": "operations@alliedweldingsystems.com",
                 "contract_discount_pct": 0.0,
             },
         }
@@ -317,12 +309,22 @@ class AgentMemoryCache:
         return [self._orders[oid] for oid in order_ids if oid in self._orders]
 
     def get_vendor_context(self, vendor_id: str) -> Optional[Dict[str, Any]]:
-        """Returns full vendor profile, lead times, MOQ, freight terms, and blind-ship rules."""
-        return self._vendors.get(vendor_id.upper().strip())
+        """Returns full vendor profile, lead times, MOQ, freight terms, and blind-ship rules. Name, address, payment terms and email come from the master vendor list, read fresh."""
+        from app.services import master_vendors
+
+        key = vendor_id.upper().strip()
+        base = self._vendors.get(key)
+        if base is None and master_vendors.get(key) is None:
+            return None
+        return master_vendors.overlay(base or {}, key)
 
     def get_all_vendors(self) -> Dict[str, Dict[str, Any]]:
-        """Returns all registered supplier profiles."""
-        return self._vendors
+        """Returns all registered supplier profiles: the ones kept here (category, SKUs, lead time, MOQ, freight terms, blind-ship rules, discount) plus every vendor on the master list,
+        with the master list's own name, address, payment terms and email laid over them."""
+        from app.services import master_vendors
+
+        ids = list(self._vendors) + [v for v in master_vendors.rows() if v not in self._vendors]
+        return {vid: master_vendors.overlay(self._vendors.get(vid, {}), vid) for vid in ids}
 
     def get_order_compliance_bundle(self, order_key: str) -> Optional[Dict[str, Any]]:
         """Assembles linked MTR heat certs, blind-ship verification, and profit margin in 1 call."""

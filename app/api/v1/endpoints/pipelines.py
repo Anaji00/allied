@@ -41,8 +41,8 @@ class DeliveryBody(BaseModel):
 @router.get("/shipment/{shipment_id}", summary="A shipment's pipeline record: tracking, BOL, quote options, freight actual and quoted, variance")
 def get_pipeline(shipment_id: int, _user: dict = Depends(require_operator)) -> Dict[str, Any]:
     got = pipelines.get(shipment_id)
-    if got is None:
-        raise HTTPException(status_code=404, detail="This shipment has no pipeline yet.")
+    if got is None:                                     # not an error: most shipments have no pipeline yet (a null pipeline, so a screen opens quietly)
+        return {"shipment_id": shipment_id, "pipeline": None, "message": "This shipment has no pipeline yet."}
     return got
 
 

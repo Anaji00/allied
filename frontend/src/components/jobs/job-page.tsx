@@ -32,6 +32,11 @@ import { AddJobShipment } from './add-shipment';
 import { JobPacket } from './job-packet';
 import { VendorQuoteButton } from './vendor-quote';
 import { PurchaseOrders } from './po-card';
+import { QuoteSheetCard } from './quote-sheet';
+import { OrderJourney } from './order-journey';
+import { ThreadSummary } from './thread-summary';
+import { AskVendorsForPrice } from './ask-vendors';
+import { SeenBefore } from './seen-before';
 import { ResearchCard, SalesOrderCard } from './sales-research';
 
 const PO_STATUS: Record<string, { label: string; tone: Tone }> = {
@@ -302,6 +307,13 @@ export function JobPage() {
           </div>
         </Card>
 
+        <ThreadSummary job={job} />
+        <SeenBefore job={job} />
+        <QuoteSheetCard job={job} />
+        <div className="flex">
+          <AskVendorsForPrice job={job} />
+        </div>
+        <OrderJourney job={job} />
         <PurchaseOrders job={job} />
         <GatesCard job={job} />
         <RedactionPanel job={job} />

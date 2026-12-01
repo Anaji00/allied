@@ -166,7 +166,8 @@ export function PackingSlips() {
   return (
     <div className="grid gap-4">
       <p className="text-sm text-muted-foreground">
-        Each new order gets its packing slip made right away. If one can’t be made, it tries again, then asks for a person.
+        A packing slip is made when the order is ready to ship. If there is none yet, the Packing slip column on the Orders list says why.
+        If one can’t be made, it tries again, then asks for a person.
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <FilterChips

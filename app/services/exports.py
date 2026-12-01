@@ -12,6 +12,7 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from app.core.clock import business_today
 from app.core.database import SessionLocal
 
 Column = Tuple[str, str]                       # (key in the row, heading people read)
@@ -149,7 +150,7 @@ def to_pdf(title: str, columns: List[Column], rows: List[Dict[str, Any]]) -> byt
     note = "" if len(columns) <= 9 else f" (first 9 of {len(columns)} columns; use Excel for all)"
     if len(rows) > 1500:
         note += f" (first 1,500 of {len(rows):,} rows; use Excel for all)"
-    doc.build([Paragraph(f"<b>{escape(title)}</b> &nbsp; {date.today().isoformat()}{note}", getSampleStyleSheet()["Heading4"]),
+    doc.build([Paragraph(f"<b>{escape(title)}</b> &nbsp; {business_today().isoformat()}{note}", getSampleStyleSheet()["Heading4"]),
                Spacer(1, 6), table])
     return buf.getvalue()
 

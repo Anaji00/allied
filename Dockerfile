@@ -12,9 +12,20 @@
 FROM python:3.11-slim-bookworm AS build
 ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 COPY requirements.txt /tmp/requirements.txt
+COPY requirements-docling.txt /tmp/requirements-docling.txt
 RUN python -m venv /opt/venv \
     && /opt/venv/bin/pip install --upgrade pip \
     && /opt/venv/bin/pip install -r /tmp/requirements.txt
+# Optional document reader (Docling, MIT). Off unless built with WITH_DOCLING=1. It adds about 2 GB (PyTorch, CPU build) and its models are fetched HERE, at build time, so the running app never
+# downloads anything. The warm-up reads one tiny picture so every model file is in place before the image is sealed.
+ARG WITH_DOCLING=0
+ENV HF_HOME=/opt/hf-cache
+RUN mkdir -p /opt/hf-cache
+RUN if [ "$WITH_DOCLING" = "1" ]; then \
+      /opt/venv/bin/pip install -r /tmp/requirements-docling.txt \
+      \
+      && /opt/venv/bin/python -c "from PIL import Image, ImageDraw; im=Image.new('RGB',(600,200),'white'); ImageDraw.Draw(im).text((20,20),'Qty 2 Price 10.00',fill='black'); im.save('/tmp/w.png'); from docling.document_converter import DocumentConverter; DocumentConverter().convert('/tmp/w.png')" ; \
+    fi
 
 # --- Runtime ------------------------------------------------------------------
 FROM python:3.11-slim-bookworm AS runtime
@@ -44,6 +55,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 COPY --from=build /opt/venv /opt/venv
+# Docling's model files (empty unless built with WITH_DOCLING=1); the running app reads them offline and never downloads.
+COPY --from=build /opt/hf-cache /opt/hf-cache
+ENV HF_HOME=/opt/hf-cache HF_HUB_OFFLINE=1
 COPY --chown=allied:allied app/ ./app/
 COPY --chown=allied:allied migrations/ ./migrations/
 COPY --chown=allied:allied alembic.ini ./alembic.ini

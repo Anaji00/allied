@@ -121,8 +121,17 @@ def _month_name(word: str) -> Optional[int]:
 def _guess_year(month: int, day: int, year: Optional[int], today: date, said: str) -> date:
     if year is not None:
         return _real(year, month, day, said)
-    d = _real(today.year, month, day, said)
-    return _real(today.year + 1, month, day, said) if (today - d).days > 60 else d
+    for y in range(today.year, today.year + 5):                        # "feb 29" is the next leap day, not an error in a year that has none
+        try:
+            d = _real(y, month, day, said)
+        except ValueError:
+            if y == today.year + 4:
+                raise
+            continue
+        if y == today.year and (today - d).days > 60:
+            continue
+        return d
+    return _real(today.year + 1, month, day, said)
 
 
 # ----------------------------------------------------------------------------- the readers, one per kind of column
@@ -173,6 +182,9 @@ def _number(text: str, title: str) -> str:
         t = t[1:]
     if not re.fullmatch(r"-?\d+(?:\.\d+)?", t, re.ASCII):
         raise ValueError(f"'{str(text)[:30]}' is not a plain number for {title} (write it like 1200.50).")
+    whole, _, frac = t.lstrip("-").partition(".")
+    if len(whole.lstrip("0")) > 12 or len(frac) > 6:
+        raise ValueError(f"'{str(text)[:30]}' is too big or too precise for {title} (up to 12 digits before the point and 6 after).")
     return ("-" + t.lstrip("-")) if neg else t
 
 

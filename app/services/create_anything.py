@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional
 from app.core.audit import audit_log
 from app.services import actions, board_edit, monday_push
 
-KINDS = ("job", "rfq", "product", "order", "po", "shipment", "board_row")
+KINDS = ("job", "rfq", "product", "order", "po", "shipment", "board_row", "customer")
 
 
 class CreateError(ValueError):
@@ -166,7 +166,57 @@ def _board_row(fields: Dict[str, Any], user: Dict[str, Any]) -> Dict[str, Any]:
     return {"kind": "board_row", "ref": f"{board}:new", "title": got["name"], "link": "/boards", "change_id": got["change_id"], "staged": True, "message": got["message"]}
 
 
-_MAKE = {"job": _job, "rfq": _rfq, "product": _product, "order": _order, "po": _po, "shipment": _shipment, "board_row": _board_row}
+def _norm_name(text: str) -> str:
+    import unicodedata
+
+    plain = "".join(c for c in unicodedata.normalize("NFKD", str(text)) if not unicodedata.combining(c)).casefold()        # "Acme Stéel" is "Acme Steel"
+    for sym, word in (("+", " plus "), ("#", " sharp "), ("&", " and "), ("%", " percent ")):                        # these are part of a name: "C++ Welding" is not "C Welding"
+        plain = plain.replace(sym, word)
+    out = " ".join("".join(c if c.isalnum() else " " for c in plain).split())
+    return out or " ".join(plain.split())                                                                            # a name of symbols only still has something to compare
+
+
+def _customer_precheck(fields: Dict[str, Any]) -> str:
+    """The company's name if the customer can be added (a name, a valid email, not already in the list); otherwise an error in plain words."""
+    from app.core.container import get_entity_matcher
+
+    name = _text(fields, "customer") or _text(fields, "name") or _text(fields, "company") or _text(fields, "customer_name")
+    if not name:
+        raise CreateError("Give the company's name.")
+    email = _text(fields, "email") or _text(fields, "contact_email")
+    if email and ("@" not in email or " " in email):
+        raise CreateError(f"'{email[:60]}' is not an email address.")
+    if any(_norm_name(row.get("customer_name")) == _norm_name(name) for row in get_entity_matcher().customers_cache.values()):
+        raise CreateError(f"{name} is already in the customer list. Edit it instead.")
+    return name
+
+
+def _customer(fields: Dict[str, Any], user: Dict[str, Any]) -> Dict[str, Any]:
+    """A new customer (company and contact) in the master list: name, contact person, email, billing address. No prices: a customer record has none."""
+    import csv
+    import io
+
+    from app.services.csv_import_service import csv_import_service
+
+    name = _customer_precheck(fields)
+    email = _text(fields, "email") or _text(fields, "contact_email")
+    row = {"customer_name": name}
+    for key, src in (("contact_name", "contact"), ("email", "email"), ("billing_address", "address")):
+        val = (email if key == "email" else _text(fields, src) or _text(fields, key, 600))
+        if val:
+            row[key] = val
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=list(row), lineterminator=chr(10))
+    w.writeheader()
+    w.writerow(row)
+    res = csv_import_service.import_csv(buf.getvalue(), "CUSTOMERS", actor_email=user.get("email", "system"), actor_role=user.get("role", "SYSTEM"))
+    if res.records_created != 1:
+        raise CreateError("; ".join(res.errors)[:300] or "The customer was not added.")
+    cid = next(iter(res.details.get("changed_keys") or []), name)
+    return {"kind": "customer", "ref": str(cid), "title": name, "link": f"/contacts?kind=customer&ref={cid}", "message": f"Customer {name} added to the customer list."}
+
+
+_MAKE = {"customer": _customer, "job": _job, "rfq": _rfq, "product": _product, "order": _order, "po": _po, "shipment": _shipment, "board_row": _board_row}
 
 
 _RECENT: Dict[str, Any] = {}

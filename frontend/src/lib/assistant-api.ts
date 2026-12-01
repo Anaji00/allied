@@ -6,6 +6,7 @@ export type CardButton = {
   action: 'open' | 'download' | 'confirm' | 'cancel' | 'edit' | 'undo' | 'push';
   href?: string;
   action_id?: string;
+  version?: string;
 };
 export type Card = {
   kind: 'record' | 'document' | 'draft' | 'proposal' | 'push' | 'info';
@@ -17,7 +18,7 @@ export type Card = {
 };
 export type Plan = { action_ids: string[]; count: number; confirm_all?: boolean };
 export type ChatMessage = { role: 'user' | 'assistant'; content: string };
-export type ChatReply = { reply: string; cards?: Card[]; plan?: Plan | null; model?: string };
+export type ChatReply = { reply: string; cards?: Card[]; plan?: Plan | null; model?: string; sources?: string[] };
 export type VoiceReply = {
   transcript: string;
   reply_text: string;
@@ -93,14 +94,30 @@ export async function chatStream(messages: ChatMessage[], onStep: (text: string)
   throw new Error('The answer was cut short. Try again.');
 }
 
-export const decide = (id: string, confirm: boolean) =>
-  send<Decision>(`/assistant/actions/${encodeURIComponent(id)}`, json('POST', { confirm }));
+/** The version of each draft as it is on the server now. Every send or confirm must carry the version of the draft it is about; a stale one is refused. */
+export async function versionsFor(ids: string[]): Promise<Record<string, string>> {
+  const res = await authFetch('/api/v1/assistant/actions', { cache: 'no-store' }).catch(() => null);
+  const body = res?.ok ? ((await res.json().catch(() => null)) as { actions?: { id: string; version?: string | null }[] } | null) : null;
+  const want = new Set(ids);
+  return Object.fromEntries((body?.actions ?? []).filter((a) => want.has(a.id) && a.version).map((a) => [a.id, a.version as string]));
+}
 
-export const decideMany = (ids: string[], confirm: boolean) =>
-  send<{ results: { id: string; status: string; error?: string | null }[] }>('/assistant/actions/batch', json('POST', { ids, confirm }));
+export const decide = async (id: string, confirm: boolean, version?: string) => {
+  const v = version ?? (await versionsFor([id]))[id];
+  return send<Decision>(`/assistant/actions/${encodeURIComponent(id)}`, json('POST', { confirm, ...(v ? { version: v } : {}) }));
+};
 
-export const editDraft = (id: string, changes: Record<string, string>) =>
-  send<unknown>(`/assistant/actions/${encodeURIComponent(id)}`, json('PATCH', { changes }));
+export const decideMany = async (ids: string[], confirm: boolean, versions?: Record<string, string>) => {
+  const v = versions ?? (await versionsFor(ids));
+  return send<{ results: { id: string; status: string; error?: string | null }[] }>(
+    '/assistant/actions/batch',
+    json('POST', { ids, confirm, versions: v }),
+  );
+};
+
+/** The version says which copy of the draft was on screen; if someone changed it since, the server refuses with a plain sentence and nothing is overwritten. */
+export const editDraft = (id: string, changes: Record<string, string>, version?: string) =>
+  send<unknown>(`/assistant/actions/${encodeURIComponent(id)}`, json('PATCH', { changes, ...(version ? { version } : {}) }));
 
 /** A spoken task: the recording (or dictated words), the chat so far, and the changes waiting on a yes. */
 export function voiceCommand(opts: {
@@ -109,6 +126,7 @@ export function voiceCommand(opts: {
   transcript?: string;
   messages: ChatMessage[];
   confirmIds: string[];
+  confirmVersions?: Record<string, string>;
   signal?: AbortSignal;
 }) {
   const form = new FormData();
@@ -116,6 +134,7 @@ export function voiceCommand(opts: {
   if (opts.transcript) form.append('transcript', opts.transcript);
   form.append('messages', JSON.stringify(opts.messages.slice(-CONTEXT)));
   form.append('confirm_ids', opts.confirmIds.join(','));
+  if (opts.confirmVersions) form.append('confirm_versions', JSON.stringify(opts.confirmVersions));
   return send<VoiceReply>('/assistant/voice-command', { method: 'POST', body: form, signal: opts.signal });
 }
 

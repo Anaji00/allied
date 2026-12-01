@@ -3,6 +3,7 @@
 from fastapi import APIRouter
 from app.api.v1.endpoints import (
     ai,
+    ai_suggest,
     assistant,
     auth,
     automation,
@@ -31,6 +32,7 @@ from app.api.v1.endpoints import (
     create,
     records,
     book,
+    accounts,
     contacts,
     my_day,
     calls,
@@ -43,6 +45,15 @@ from app.api.v1.endpoints import (
     fedex,
     health,
     fx,
+    quote_sheets,
+    follow_ups,
+    billing,
+    leader,
+    retire,
+    old_quotes,
+    price_requests,
+    quality_log,
+    reminders,
     inbound_email,
     jobs,
     me,
@@ -68,6 +79,16 @@ api_v1_router = APIRouter()
 
 api_v1_router.include_router(health.router, prefix="/health", tags=["Health & Diagnostics"])
 api_v1_router.include_router(fx.router, prefix="/fx", tags=["Exchange rates"])
+api_v1_router.include_router(ai_suggest.router, prefix="/ai", tags=["AI suggestions"])
+api_v1_router.include_router(quote_sheets.router, prefix="/quote-sheets", tags=["Quote sheets"])
+api_v1_router.include_router(follow_ups.router, prefix="/follow-ups", tags=["Follow-ups"])
+api_v1_router.include_router(leader.router, prefix="", tags=["Leader and secretary pages"])
+api_v1_router.include_router(reminders.router, prefix="/reorder-reminders", tags=["Reorder reminders"])
+api_v1_router.include_router(price_requests.router, prefix="/vendor-price-requests", tags=["Ask vendors for a price"])
+api_v1_router.include_router(billing.router, prefix="/billing", tags=["Unbilled work and cash"])
+api_v1_router.include_router(retire.router, prefix="/retire", tags=["Retire test records"])
+api_v1_router.include_router(old_quotes.router, prefix="/quotes", tags=["Old quotes: chase, close or keep"])
+api_v1_router.include_router(quality_log.router, prefix="/quality-events", tags=["Defect, remake and credit log"])
 api_v1_router.include_router(automation.router, prefix="/automation", tags=["Automation Status"])
 api_v1_router.include_router(auth.router, prefix="/auth", tags=["Authentication & RBAC"])
 api_v1_router.include_router(audit.router, prefix="/audit", tags=["Immutable Audit Trail"])
@@ -106,6 +127,7 @@ api_v1_router.include_router(actions.router, prefix="/actions", tags=["actions"]
 api_v1_router.include_router(create.router, prefix="/create", tags=["create"])
 api_v1_router.include_router(records.router, prefix="/records", tags=["records"])
 api_v1_router.include_router(book.router, prefix="/book", tags=["book"])
+api_v1_router.include_router(accounts.router, prefix="/accounts", tags=["Company pages"])
 api_v1_router.include_router(contacts.router, prefix="/contacts", tags=["contacts"])
 api_v1_router.include_router(my_day.router, prefix="/my-day", tags=["my day"])
 api_v1_router.include_router(my_day.brief_router, prefix="/brief", tags=["my day"])

@@ -33,10 +33,18 @@ type Msg = {
   plan?: Plan | null;
   error?: boolean;
   thinking?: boolean;
+  sources?: string[];
 };
 type CardState = { status: 'waiting' | 'done' | 'cancelled' | 'failed'; text?: string };
 
 const STARTERS = ['What is late?', 'Which vendors need chasing?', 'Open quote requests', 'What needs me today?'];
+// Everyday jobs: tapping one puts the start of the sentence in the box (nothing is sent), so the person only adds the name.
+const SHORTCUTS = [
+  { label: 'Log a call', fill: 'Log a call on ' },
+  { label: 'Find a customer or job', fill: 'Find ' },
+  { label: 'Log a quote request', fill: 'Log a quote request from ' },
+  { label: 'Draft a follow-up', fill: 'Draft a follow-up email to ' },
+];
 const ASKING: Record<string, string> = { confirm: 'Sending…', push: 'Sending…', cancel: 'Cancelling…', undo: 'Undoing…' };
 
 let counter = 0;
@@ -54,9 +62,17 @@ export function AssistantChat({ initialPrompt = '', fill = false }: { initialPro
   const [busy, setBusy] = useState(false);
   const [step, setStep] = useState('');
   const [cards, setCards] = useState<Record<string, CardState>>({});
+  // The version of each waiting draft as it was on screen: a confirm carries it, so a draft changed meanwhile is refused, not sent.
+  const [versions, setVersions] = useState<Record<string, string>>({});
+  const noteVersions = (list?: Card[]) =>
+    setVersions((v) => ({
+      ...v,
+      ...Object.fromEntries((list ?? []).flatMap((c) => (c.action_id && (c as { version?: string }).version ? [[c.action_id, (c as { version?: string }).version as string]] : []))),
+    }));
   const abort = useRef<AbortController | null>(null);
   const end = useRef<HTMLDivElement>(null);
   const sent = useRef(false);
+  const box = useRef<HTMLTextAreaElement>(null);
 
   const waitingIds = useCallback(
     (list: Msg[]) =>
@@ -85,8 +101,13 @@ export function AssistantChat({ initialPrompt = '', fill = false }: { initialPro
     abort.current = new AbortController();
     try {
       const res = await chatStream([...history(before), { role: 'user', content: said }], setStep, abort.current.signal);
+      noteVersions(res.cards);
       setMessages((m) =>
-        m.map((x) => (x.thinking ? { id: x.id, role: 'assistant', content: res.reply, cards: res.cards, plan: res.plan } : x)),
+        m.map((x) =>
+          x.thinking
+            ? { id: x.id, role: 'assistant', content: res.reply, cards: res.cards, plan: res.plan, sources: (res as { sources?: string[] }).sources }
+            : x,
+        ),
       );
     } catch (e) {
       if ((e as Error).name === 'AbortError') return;
@@ -130,7 +151,7 @@ export function AssistantChat({ initialPrompt = '', fill = false }: { initialPro
       if (!id) return;
       if (b.action === 'confirm' || b.action === 'push') {
         mark([id], { status: 'waiting', text: ASKING.confirm });
-        const r = await decide(id, true);
+        const r = await decide(id, true, versions[id]);
         mark(
           [id],
           r.status === 'FAILED'
@@ -151,7 +172,7 @@ export function AssistantChat({ initialPrompt = '', fill = false }: { initialPro
   async function runPlan(plan: Plan, confirm: boolean) {
     mark(plan.action_ids, { status: 'waiting', text: confirm ? 'Sending…' : 'Cancelling…' });
     try {
-      const { results } = await decideMany(plan.action_ids, confirm);
+      const { results } = await decideMany(plan.action_ids, confirm, versions);
       for (const r of results)
         mark(
           [r.id],
@@ -167,8 +188,9 @@ export function AssistantChat({ initialPrompt = '', fill = false }: { initialPro
 
   // Voice: the conversation continues in the same thread.
   const voice = useVoiceAgent({
-    context: () => ({ messages: history(messages), confirmIds: waitingIds(messages) }),
+    context: () => ({ messages: history(messages), confirmIds: waitingIds(messages), confirmVersions: versions }),
     onTurn: (r: VoiceReply) => {
+      noteVersions(r.action_cards);
       // What was just said settles the cards that were waiting, and "print it" opens the last document.
       const waiting = waitingIds(messages);
       if (r.voice_intent === 'confirm') mark(waiting, { status: 'done', text: 'Done.' });
@@ -212,6 +234,21 @@ export function AssistantChat({ initialPrompt = '', fill = false }: { initialPro
                 Ask in your own words, or tap the wave to talk. Changes always wait for your OK.
               </p>
             </div>
+            <div className="flex w-full max-w-sm flex-wrap justify-center gap-2">
+              {SHORTCUTS.map((c) => (
+                <button
+                  key={c.label}
+                  type="button"
+                  onClick={() => {
+                    setDraft(c.fill);
+                    box.current?.focus();
+                  }}
+                  className="rounded-full border bg-muted px-3 py-1.5 text-sm transition-colors hover:border-foreground/30 hover:bg-card"
+                >
+                  {c.label}
+                </button>
+              ))}
+            </div>
             <div className="grid w-full max-w-sm gap-2">
               {STARTERS.map((s) => (
                 <button
@@ -246,6 +283,9 @@ export function AssistantChat({ initialPrompt = '', fill = false }: { initialPro
                     {m.content}
                   </p>
                 )}
+                {m.sources && m.sources.length > 0 && (
+                  <p className="max-w-[88%] px-1 text-xs text-muted-foreground">From: {m.sources.join(', ')}</p>
+                )}
                 {m.plan && m.plan.count > 1 && <PlanBar plan={m.plan} state={cards} onRun={runPlan} />}
                 {(m.cards ?? []).map((c, i) => (
                   <CardView
@@ -253,7 +293,10 @@ export function AssistantChat({ initialPrompt = '', fill = false }: { initialPro
                     card={c}
                     state={cards[c.action_id ?? '']}
                     onButton={run}
-                    onEdited={() => mark([c.action_id!], { status: 'waiting' })}
+                    onEdited={(v) => {
+                      if (v) setVersions((x) => ({ ...x, [c.action_id!]: v }));
+                      mark([c.action_id!], { status: 'waiting' });
+                    }}
                   />
                 ))}
               </li>
@@ -271,6 +314,7 @@ export function AssistantChat({ initialPrompt = '', fill = false }: { initialPro
         }}
       >
         <textarea
+          ref={box}
           rows={1}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
@@ -364,7 +408,7 @@ function CardView({
   card: Card;
   state?: CardState;
   onButton: (c: Card, b: CardButton) => void;
-  onEdited: () => void;
+  onEdited: (version?: string) => void;
 }) {
   const [editing, setEditing] = useState(false);
   const settled = state && state.status !== 'waiting';
@@ -398,9 +442,9 @@ function CardView({
       {editing && card.action_id && (
         <DraftEditor
           id={card.action_id}
-          onDone={(saved) => {
+          onDone={(saved, version) => {
             setEditing(false);
-            if (saved) onEdited();
+            if (saved) onEdited(version);
           }}
         />
       )}
@@ -409,7 +453,7 @@ function CardView({
 }
 
 /** Change the email before it goes: who, subject and words. Saving keeps it waiting for Send. */
-function DraftEditor({ id, onDone }: { id: string; onDone: (saved: boolean) => void }) {
+function DraftEditor({ id, onDone }: { id: string; onDone: (saved: boolean, version?: string) => void }) {
   const { data } = useQuery({
     queryKey: ['assistant', 'draft', id],
     queryFn: async () => {
@@ -429,9 +473,9 @@ function DraftEditor({ id, onDone }: { id: string; onDone: (saved: boolean) => v
         e.preventDefault();
         setSaving(true);
         try {
-          await editDraft(id, { to: value('to'), subject: value('subject'), body: value('body') });
+          const saved = (await editDraft(id, { to: value('to'), subject: value('subject'), body: value('body') })) as { version?: string } | undefined;
           toast.success('Saved. It still waits for your OK to send.');
-          onDone(true);
+          onDone(true, saved?.version);
         } catch (err) {
           toast.error('Couldn’t save it', { description: (err as Error).message });
           setSaving(false);

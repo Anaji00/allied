@@ -42,7 +42,7 @@ def test_draft_po_lines_change_after_a_confirm_and_are_locked_once_approved():
     assert "new part" in card["summary"] and purchase_orders.get(po["id"])["lines"][0]["description"] == "old"          # nothing before the click
     assert agent.decide(card["id"], True, OP)["status"] == "DONE"
     got = purchase_orders.get(po["id"])
-    assert got["lines"][0]["description"] == "new part" and got["total"] == 30.0
+    assert got["lines"][0]["description"] == "new part" and got["total"] == 15.0      # an operator changes lines, never prices: the manager's 5.00 stays (3 x 5), the typed 10 is ignored
     purchase_orders.approve(po["id"], BOSS)
     with pytest.raises(ValueError):
         _card("edit_po_lines", {"ref": str(po["id"]), "lines": [{"description": "x", "quantity": 1}]})

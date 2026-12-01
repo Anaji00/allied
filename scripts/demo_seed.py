@@ -196,7 +196,7 @@ def _records(people: dict) -> None:
     j1 = jobs.from_rfq(r1["id"], ops)
     jobs.approve_design(j1["ref"], boss)
     po1 = purchase_orders.create(j1["ref"], zibo, ops, lines=[{"description": "5in ID x 120in alumina ceramic-lined rubber flex hose, per drawing", "quantity": 2, "unit_cost": 1040, "revision": "B"}],
-                                 terms="Net 45", ship_via="Sea freight", currency="CNY")             # a Chinese vendor, priced in yuan
+                                 terms="Net 45", ship_via="Sea freight")                                # a Chinese vendor; everything is in US dollars
     purchase_orders.update(po1["id"], {"vendor_email": "purchasing@zibo-demo.example.test"}, boss)
     po1 = purchase_orders.approve(po1["id"], boss)
     purchase_orders.set_customs(po1["id"], {"lines": [{"line": 1, "hts_code": "4016.93.50", "origin": "China", "uom": "EA", "net_kg": 38.5}],
@@ -290,7 +290,7 @@ def _walk_extras(j1: dict, r1: dict, po1: dict, boss: dict, ops: dict) -> None:
     folder = _P(settings.DB_DIR) / "demo_extras"
     folder.mkdir(parents=True, exist_ok=True)
     quote = folder / "zibo_quote_Q-2026-114.txt"
-    quote.write_text("Quotation Q-2026-114\nZibo Supereal\nGross weight: 1,250 kg\nDimensions: 120 x 80 x 100 cm\n12 crates\nTotal CNY 148,000\nPayment terms: 30/50/20\n", encoding="utf-8")
+    quote.write_text("Quotation Q-2026-114\nZibo Supereal\nGross weight: 1,250 kg\nDimensions: 120 x 80 x 100 cm\n12 crates\nTotal USD 20,500\nPayment terms: 30/50/20\n", encoding="utf-8")
     with SessionLocal() as db:                                        # the vendor's quote, attached to the PO (the only kind of file that may go into a payment note or a freight request)
         db.add(ItemFileDB(item_type="po", item_ref=str(po1["id"]), filename=quote.name, stored_path=str(quote), size=quote.stat().st_size, sha256=uuid.uuid4().hex, content_type="text/plain", uploaded_by=ops["email"]))
         db.commit()
@@ -300,7 +300,7 @@ def _walk_extras(j1: dict, r1: dict, po1: dict, boss: dict, ops: dict) -> None:
     page.insert_text((40, 110), "Flex hose 5in ID x 120in. Customer PO 4500912345. Starr, SC.", fontsize=10)
     files.add("rfq", r1["number"], "OC-SR-08272024-FH_01.pdf", pdf.tobytes(), ops)                 # names the customer: the redaction check paints it out
 
-    payments.create_schedule(po1["id"], "30/50/20", boss, currency="CNY")
+    payments.create_schedule(po1["id"], "30/50/20", boss, currency="USD")
     payments.fire(po1["id"], "PO_ISSUED", boss)                                                   # the first step is now due
 
     with SessionLocal() as db:                                        # a supplier bill, checked against the PO: one line billed higher than the PO, with freight
@@ -310,7 +310,7 @@ def _walk_extras(j1: dict, r1: dict, po1: dict, boss: dict, ops: dict) -> None:
             "discrepancies": ["Price Surcharge on 1: Billed $1,170.00 vs PO $1,040.00 (+$130.00/unit)", "Unauthorized Freight Add-On: Billed $195.00 vs Agreed $0.00 (+$195.00)"],
             "suggested_action": "Ask Zibo to correct the invoice (demo).",
             "bill_detail": {"lines": [{"item_id": "1", "description": "5in ID x 120in alumina ceramic-lined rubber flex hose, per drawing", "quantity": "2", "unit_cost": "1170.00", "amount": "2340.00"}],
-                            "freight": "195.00", "currency": "CNY", "invoice_date": "2026-11-20"}})
+                            "freight": "195.00", "currency": "USD", "invoice_date": "2026-11-20"}})
 
 
 def main(argv=None) -> int:

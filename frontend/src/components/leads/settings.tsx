@@ -13,8 +13,15 @@ import { useAuth } from '@/context/AuthContext';
 import { leads, type Dnc, type LeadSettings } from './api';
 import { useLeadSettings } from './use-leads';
 
-const list = (t: string) => t.split(',').map((s) => s.trim()).filter(Boolean);
-const nums = (t: string) => list(t).map(Number).filter((n) => Number.isFinite(n));
+const list = (t: string) =>
+  t
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+const nums = (t: string) =>
+  list(t)
+    .map(Number)
+    .filter((n) => Number.isFinite(n));
 
 /** How the lead engine behaves: who it writes to, how often, and what every email says at the bottom. Managers change it. */
 export function Settings() {
@@ -72,13 +79,25 @@ function SettingsForm({ initial }: { initial: LeadSettings }) {
           </NativeSelect>
         </Field>
         <Field label="Follow up after (days)" hint="If nobody has replied.">
-          <Input type="number" min={1} value={f.follow_up_days} onChange={(e) => set('follow_up_days', Number(e.target.value))} disabled={!canSave} />
+          <Input
+            type="number"
+            min={1}
+            value={f.follow_up_days}
+            onChange={(e) => set('follow_up_days', Number(e.target.value))}
+            disabled={!canSave}
+          />
         </Field>
         <Field label="Follow-up days" hint="For example 0, 4, 10: the first email, then two follow-ups.">
           <Input value={seq} onChange={(e) => setSeq(e.target.value)} disabled={!canSave} />
         </Field>
         <Field label="Drafts a day, at most">
-          <Input type="number" min={1} value={f.daily_draft_limit} onChange={(e) => set('daily_draft_limit', Number(e.target.value))} disabled={!canSave} />
+          <Input
+            type="number"
+            min={1}
+            value={f.daily_draft_limit}
+            onChange={(e) => set('daily_draft_limit', Number(e.target.value))}
+            disabled={!canSave}
+          />
         </Field>
         <Field label="Working hours" hint="Drafts are made only then. For example 8 to 17.">
           <Input value={hours} onChange={(e) => setHours(e.target.value)} disabled={!canSave} />
@@ -116,10 +135,19 @@ function SettingsForm({ initial }: { initial: LeadSettings }) {
             <summary className="cursor-pointer text-[13px] font-medium">{t.title}</summary>
             <div className="mt-2 grid gap-2">
               <Field label="Subject">
-                <Input value={t.subject} disabled={!canSave} onChange={(e) => setTpl({ ...tpl, [key]: { ...t, subject: e.target.value } })} />
+                <Input
+                  value={t.subject}
+                  disabled={!canSave}
+                  onChange={(e) => setTpl({ ...tpl, [key]: { ...t, subject: e.target.value } })}
+                />
               </Field>
               <Field label="Text" hint="Words in braces, like {first_name} and {company}, are filled in for each person.">
-                <Textarea rows={8} value={t.body} disabled={!canSave} onChange={(e) => setTpl({ ...tpl, [key]: { ...t, body: e.target.value } })} />
+                <Textarea
+                  rows={8}
+                  value={t.body}
+                  disabled={!canSave}
+                  onChange={(e) => setTpl({ ...tpl, [key]: { ...t, body: e.target.value } })}
+                />
               </Field>
             </div>
           </details>
@@ -131,7 +159,9 @@ function SettingsForm({ initial }: { initial: LeadSettings }) {
           {save.isPending && <Loader2 className="animate-spin" />} Save
         </Button>
         {!canSave && <span className="text-xs text-muted-foreground">Only a manager can change these.</span>}
-        <span className="text-xs text-muted-foreground">Web search is {initial.search_enabled ? 'on' : 'off'}. The owner switches it on the server.</span>
+        <span className="text-xs text-muted-foreground">
+          Web search is {initial.search_enabled ? 'on' : 'off'}. The owner switches it on the server.
+        </span>
       </div>
     </section>
   );

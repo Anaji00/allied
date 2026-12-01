@@ -25,7 +25,7 @@ export function useVoiceAgent({
   onError,
 }: {
   /** The chat so far and the changes waiting on a yes, read fresh at each turn. */
-  context: () => { messages: ChatMessage[]; confirmIds: string[] };
+  context: () => { messages: ChatMessage[]; confirmIds: string[]; confirmVersions?: Record<string, string> };
   /** Called with each answer, so the page can show the words and cards. */
   onTurn: (reply: VoiceReply) => void;
   onError: (message: string) => void;
@@ -84,8 +84,8 @@ export function useVoiceAgent({
       setState('thinking');
       abort.current = new AbortController();
       try {
-        const { messages, confirmIds } = cb.current.context();
-        const reply = await voiceCommand({ file: blob, filename, messages, confirmIds, signal: abort.current.signal });
+        const { messages, confirmIds, confirmVersions } = cb.current.context();
+        const reply = await voiceCommand({ file: blob, filename, messages, confirmIds, confirmVersions, signal: abort.current.signal });
         if (mine !== turn.current || !live.current) return;
         setHeard(reply.transcript);
         cb.current.onTurn(reply);

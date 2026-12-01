@@ -178,9 +178,16 @@ def test_won_and_quoted_values_are_kept_per_currency_never_added_and_a_missing_c
     for cur, amt in (("USD", "1000"), ("CAD", "2000"), ("CNY", "3000"), ("", "400")):
         r = rfqs.create({"customer": "CurCo", "subject": f"cur {cur} {TAG} {uuid.uuid4().hex[:4]}"}, BOSS, announce=False)
         ch = {"quote_amount": amt, "quote_number": "Q1", "status": "QUOTE_SENT"}
-        if cur:
+        if cur == "USD":
             ch["quote_currency"] = cur
         rfqs.update(r["number"], ch, BOSS)
+        if cur and cur != "USD":                                                # an old quote that still holds another currency: written straight in
+            from app.core.database import SessionLocal
+            from app.models.db_models import RfqDB
+
+            with SessionLocal() as db:
+                db.get(RfqDB, r["id"]).quote_currency = cur
+                db.commit()
         rfqs.update(r["number"], {"status": "WON"}, BOSS)
     st = rfqs.metrics(30)
     won = st.get("won_value_by_currency", {})

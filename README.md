@@ -474,20 +474,18 @@ Later (not built): a second-opinion drawing reader and a quote price-sanity chec
 
 ## Live today, and what needs the rebuild
 
-The **backend is live on the new version.** The container was rebuilt on 2026-11-22 (about 14:25), is healthy and serves 389 routes, including gates, payments, forwarder digest, extract, prefill, create-from-text, bulk edit, `me/defaults`, control attention, the Secretary summary, `me/can`, the glossary and the ledger download. Migration `s2c3e5a7b9d2` **has already been applied once**, at that start: the app first made a safety copy, `data/pre-migrate/pre-migrate-r1b2d4f6a8c1-20261122-144614.db`, then migrated. No separate rehearsal on a scratch copy was done.
+The **backend and frontend are live on the 1 December 2026 build** (rebuilt about 04:02 UTC after a verified backup; 450 routes; Alembic revision `u4e5a7c9d1f5`, applied on 28 November after its own safety copy). Live: the customer quote pipeline, the outbound guard, build waves 0 to 4, the masking layer in front of Groq, the first AI helpers (thread summary, vendor reply draft, weekly narrative, call follow-ups, drawing differences in words), Sage export by file, payment tranches, the engineering gates and the redaction firewall.
 
-Still waiting for a rebuild (owner's OK needed):
+**Built since that rebuild and in the working tree, not live until the next backup-first rebuild (the owner approves each one):**
 
-**Next migration, built and rehearsed, not applied:** `t3d4f6b8c1e4` (child of `s2c3e5a7b9d2`) adds two empty nullable columns: `purchase_orders.currency` (a PO's currency; blank stays blank, never dollars; the PDF and the commercial invoice follow it) and `reconciliations.bill_detail` (the bill's own lines, so `GET /purchase-orders/{id}/bill-match` can show them beside the PO's lines; older bills show `detail: null`). It was rehearsed on a copy of the 08:42 backup on 2026-11-22 (upgrade twice, integrity check ok, every row count equal, downgrade and upgrade again). It applies at the next backend rebuild, which makes its own safety copy first.
+- Company page and Contacts in three tabs (companies, people, freight), with an `account_id` on contact rows; accounts routes (`backend-shapes-accounts.md`).
+- Gap batches 1 and 2 (`backend-shapes-gaps.md`): board app columns, ask-vendors for a price, parts to reorder soon, vendors waiting for an answer, "What the AI would see" (`POST /ai/mask-preview`), order-page packing slip and forwarder notes, unbilled-work queue and cash in and out per job.
+- A business-day clock (`app/core/clock.py`, America/Chicago) replacing local-date comparisons against UTC timestamps.
+- Copilot chat: find anything, add a customer or contact from chat (a confirm card), version checks on voice and push confirms, no cost or margin answers for operators and viewers, no typo-matching across different directions or numbers.
+- Researcher's tools, all behind switches that are off by default: database replica sidecar (`docker compose --profile replica`), Chinese-document reading (`WITH_DOCLING=1`, a large image, untested), drawing second opinion (`DRAWING_SECOND_OPINION`), redaction verifier.
+- Every fix from adversary rounds up to 45. Full-suite counts for the current tree are recorded in the notes folder when the final pair of runs ends.
 
-| | State |
-|---|---|
-| The five newest frontend screens | Need one **frontend-only** rebuild (`docker compose up --build -d frontend`) |
-| Server-side hiding of order cost and margin from non-managers, and of PO prices from a view-only sign-in | In the code and tested; needs a **backend** rebuild |
-| `POST /inbox/simulate` refused unless `INBOX_SIMULATION_ENABLED` is on (default off) | In the code and tested; needs a **backend** rebuild |
-| Backup tile after a restart shown as ok / stale / none instead of a problem | In the code and tested; needs a **backend** rebuild |
-
-**Nothing has been tested on Allied's real data.** All tests use made-up data and temporary databases. The real database has only been migrated by the app itself, with the safety copy above.
+**Nothing has been tested on Allied's real data.** All tests use made-up data and temporary databases. The real database has only been migrated by the app itself, each time after a safety copy.
 
 ## Less typing, and plain-language helpers (new)
 
@@ -524,12 +522,12 @@ Check after the restart: sign in as Athish and open `GET /api/v1/me/can` (or the
 
 ## Rebuilding from here (procedure for the next build; the owner approves each one)
 
-Migration `s2c3e5a7b9d2` has **already been applied** to the real database (see above; safety copy `data/pre-migrate/pre-migrate-r1b2d4f6a8c1-20261122-144614.db`). The steps below are for future builds. For a frontend-only change, rebuild only the frontend (`docker compose up --build -d frontend`); the database is not touched. For a build with a new migration, do the rehearsal in step 3 first.
+The current revision is `u4e5a7c9d1f5`, already applied (see above). The steps below are for future builds. The image build context is an allowlist (`.dockerignore`): a new file the Dockerfile copies must be added there. For a frontend-only change, rebuild only the frontend (`docker compose up --build -d frontend`); the database is not touched. For a build with a new migration, do the rehearsal in step 3 first.
 
 Never run any step below against the real database file from Windows while the app is up. The backend container is the only process allowed to open `data/allied_enterprise.db`.
 
 1. **Build without starting:** `docker compose build`. Keep the current image: `docker tag allied-backend:latest allied-backend:before-next` and the same for `allied-frontend` (use a new tag each time).
-2. **Back up, inside the container:** `docker compose exec backend python scripts/backup.py` (the safe copy while the app is live; it checks the copy and runs an integrity check). Copy the newest file from `data\backups` to another disk, and run `python scripts/backup.py --verify-only <file>` on the copy.
+2. **Back up, inside the container:** `docker compose exec -T backend python -c "from app.services import backups; print(backups.run())"` (`scripts/backup.py` is not in the image; this makes the safe copy while the app is live, checks it and runs an integrity check). Copy the newest file from `data\backups` to another disk, and run `python scripts/backup.py --verify-only <file>` on the copy.
 3. **Only if the build adds a migration, rehearse on a copy, never on the live file:** make a scratch folder, copy the verified backup file into it as `rehearsal.db`, then from the repo folder:
    ```
    set DATABASE_URL=sqlite:///C:/scratch/rehearsal.db

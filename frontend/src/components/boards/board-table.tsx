@@ -16,6 +16,7 @@ import {
 import { toast } from 'sonner';
 import { authFetch } from '@/lib/api';
 import { PutOnMonday } from '@/components/data/put-on-monday';
+import { dateTime, day } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { AutomationChip } from './board-automations';
 import { NoteChip } from './board-notes';
@@ -200,7 +201,8 @@ export function BoardTable({
   // A monday Doc's table has no item names; reference boards aren't tracked by the app.
   const showName = Boolean(nameColumn) || board.items.some((i) => i.name);
   const tracked = TRACKED_ROLES.includes(board.role);
-  const span = columns.length + (showName ? 1 : 0) + (tracked ? 1 : 0);
+  const appCols = board.app_columns ?? [];
+  const span = columns.length + appCols.length + (showName ? 1 : 0) + (tracked ? 1 : 0);
   // Rows saved for monday but not on it yet are ordinary rows in their group: same cells, same editing.
   const firstGroup = board.groups[0]?.id ?? null;
   const newItems: Item[] = [
@@ -318,6 +320,16 @@ export function BoardTable({
               <tr>
                 {showName && header('name', nameColumn?.title ?? 'Item', 'sticky left-0 z-[1] min-w-40 bg-card sm:min-w-64')}
                 {columns.map((c) => header(c.id, c.title, undefined, width(c), c.computed_by_app))}
+                {appCols.map((c) => (
+                  <th
+                    key={`app:${c.key}`}
+                    scope="col"
+                    title="Worked out by the app. It can't be typed into."
+                    className="border-b px-3 py-2 text-left text-xs font-medium whitespace-nowrap text-muted-foreground"
+                  >
+                    {c.title}
+                  </th>
+                ))}
                 {drag.can && !isJobs && (
                   <th scope="col" className="border-b px-1 text-left">
                     <AddColumn boardId={board.board_id} />
@@ -484,7 +496,15 @@ export function BoardTable({
                                         </DropdownMenuItem>
                                       ))}
                                     <DropdownMenuSeparator />
-                                    <DropdownMenuItem onClick={() => drag.rowAction(item, 'archive')}>Archive</DropdownMenuItem>
+                                    <DropdownMenuItem
+                                      className="text-bad"
+                                      onClick={() => {
+                                        if (window.confirm(`Archive “${item.name}”? It waits as a change for a manager to send to monday.`))
+                                          drag.rowAction(item, 'archive');
+                                      }}
+                                    >
+                                      Archive this row…
+                                    </DropdownMenuItem>
                                   </DropdownMenuContent>
                                 </DropdownMenu>
                               )}
@@ -570,6 +590,22 @@ export function BoardTable({
                             </td>
                           );
                         })}
+                        {appCols.map((c) => {
+                          const v = (item.app as Record<string, unknown> | null)?.[c.key];
+                          const text =
+                            v == null || v === ''
+                              ? '–'
+                              : c.key.endsWith('_at')
+                                ? dateTime(String(v))
+                                : c.key.endsWith('_on')
+                                  ? day(String(v))
+                                  : String(v);
+                          return (
+                            <td key={`app:${c.key}`} className="px-3 py-1.5 text-muted-foreground" title="Worked out by the app">
+                              {text}
+                            </td>
+                          );
+                        })}
                         {tracked && (
                           <td className="border-l px-3 py-1.5 whitespace-nowrap">
                             <span className={cn('flex items-center gap-2', item.pending && 'hidden')}>
@@ -614,6 +650,9 @@ export function BoardTable({
                       <td key={c.id} className="bg-muted/20 px-3 py-1.5" style={{ minWidth: width(c) }}>
                         <ColumnSummary column={c} items={groupItems} board={board} />
                       </td>
+                    ))}
+                    {appCols.map((c) => (
+                      <td key={`app:${c.key}`} className="bg-muted/20" />
                     ))}
                     {tracked && <td className="border-l bg-muted/20" />}
                   </tr>

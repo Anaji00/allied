@@ -18,7 +18,7 @@ type Item = {
 type Out = { total: number; items: Item[]; note?: string };
 
 /** Orders that need a material test paper or certificate and have none attached, longest waiting first. It only reads. */
-export function CertsToChase() {
+export function CertsToChase({ hideEmpty = false }: { hideEmpty?: boolean } = {}) {
   const { hasRole } = useAuth();
   const q = useQuery({
     queryKey: ['certs-to-chase'],
@@ -31,6 +31,7 @@ export function CertsToChase() {
   });
   if (!hasRole('OPERATOR') || !q.data) return null;
   const items = [...(q.data.items ?? [])].sort((a, b) => (b.days_waiting ?? 0) - (a.days_waiting ?? 0));
+  if (hideEmpty && items.length === 0) return null;
   return (
     <section className="grid gap-2 rounded-lg border bg-card p-4" aria-label="Certificates to chase">
       <h2 className="text-sm font-semibold">Certificates to chase</h2>

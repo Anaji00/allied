@@ -59,8 +59,24 @@ def info() -> Dict[str, Any]:
             "items": len(_rows()), "note": "Cells edit the job itself. A job is put on a monday board with 'Put on a monday board'."}
 
 
+def _last_changed() -> Dict[str, Any]:
+    """The newest job activity stored here (a job started, its design approved, closed or retired); None when there are no jobs. Nothing is read from monday."""
+    from sqlalchemy import func
+
+    from app.core.database import SessionLocal
+    from app.models.db_models import JobDB
+
+    with SessionLocal() as db:
+        cols = [func.max(c) for c in (JobDB.created_at, JobDB.design_approved_at, JobDB.closed_at, JobDB.retired_at)]
+        vals = [v for v in db.query(*cols).one() if v is not None]
+    if not vals:
+        return {"last_changed_at": None, "last_changed_from": None}
+    best = max(v if v.tzinfo else v.replace(tzinfo=__import__("datetime").timezone.utc) for v in vals)
+    return {"last_changed_at": best.isoformat(), "last_changed_from": "a job was started or changed"}
+
+
 def listing_entry() -> Dict[str, Any]:
-    return {"board_id": BOARD_ID, "name": "Jobs", "role": "jobs", "label": "Jobs", "read_at": None, "last_read": {"at": None, "minutes_ago": None, "text": "Live"}, "items": len(_rows()), "editable": True, "virtual": True}
+    return {"board_id": BOARD_ID, "name": "Jobs", "role": "jobs", "label": "Jobs", "read_at": None, "last_read": {"at": None, "minutes_ago": None, "text": "Live"}, "items": len(_rows()), "editable": True, "virtual": True, **_last_changed()}
 
 
 def _projects_items() -> List[Dict[str, Any]]:

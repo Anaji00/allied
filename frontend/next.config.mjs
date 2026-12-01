@@ -42,8 +42,10 @@ const nextConfig = {
       { source: '/carriers', destination: '/logistics?section=carriers', permanent: false },
       { source: '/rfqs', destination: '/orders?tab=rfqs', permanent: false },
       // My day and who-is-it-waiting-on are lines in the one Today list now.
-      { source: '/mine', destination: '/inbox', permanent: false },
-      { source: '/ball', destination: '/inbox', permanent: false },
+      { source: '/mine', destination: '/inbox?list=mine', permanent: false },
+      { source: '/ball', destination: '/inbox?list=others', permanent: false },
+      { source: '/chase', has: [{ type: 'query', key: 'type', value: 'money' }], destination: '/inbox?list=money', permanent: false },
+      { source: '/chase', destination: '/inbox?list=others', permanent: false },
       { source: '/operations', destination: '/orders?tab=sage', permanent: false },
       { source: '/sales/leads', destination: '/sales?tab=leads', permanent: false },
       { source: '/sales/pipeline', destination: '/sales?tab=wear', permanent: false },

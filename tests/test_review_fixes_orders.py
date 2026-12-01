@@ -158,7 +158,7 @@ def test_duplicate_check_matches_po_regardless_of_case_and_spaces():
         db.add(OrderDB(order_id=uuid.uuid4().hex[:8].upper(), customer_po_number=raw,
                        sales_order_number=str(uuid.uuid4().int % 10**9), customer_id="C1", customer_name="X"))
         db.commit()
-    found = OrderOrchestrator._find_existing_order(raw.strip().upper())
+    found = OrderOrchestrator._find_existing_order(raw.strip().upper(), "C1")
     assert found and found["customer_po_number"] == raw
 
 

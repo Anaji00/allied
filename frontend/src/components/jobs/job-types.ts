@@ -26,6 +26,8 @@ export type JobRow = {
   waiting?: Waiting[];
   ball?: { with?: string | null; owner?: string | null; since?: string | null } | null;
   updated_at?: string | null;
+  /** How it ships: a US parcel, a US drop-ship, or a China freight forwarder. Missing: every part is shown. */
+  fulfilment_path?: 'US_OFFICE_PARCEL' | 'US_MOUNTAIN_MOVERS' | 'CN_FREIGHT_FORWARDER' | string | null;
 };
 export type Job = JobRow & {
   /** Up to three plain next steps from the server (ask_vendor, approve_design, approve_po, make_sales_order, ship). */

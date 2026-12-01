@@ -265,14 +265,14 @@ def test_copilot_changes_wait_for_a_click_and_an_order_ships_once(client):
     assert client.post(f"/api/v1/assistant/actions/{first['action']['id']}", json={"confirm": False}).json()["status"] == "CANCELLED"
 
     second = client.post("/api/v1/chat/execute-action", json={"action_type": "EXECUTE_END_TO_END_ORDER", "payload": order}).json()
-    done = client.post(f"/api/v1/assistant/actions/{second['action']['id']}", json={"confirm": True}).json()
+    done = client.post(f"/api/v1/assistant/actions/{second['action']['id']}", json={"confirm": True, "version": second["action"]["version"]}).json()
     assert done["status"] == "DONE"
     so = done["result"]["data"]["sales_order_number"]
 
     def dispatch():
         p = client.post("/api/v1/chat/execute-action", json={"action_type": "EXECUTE_PACKING_LIST_DISPATCH",
                                                              "payload": {"sales_order_number": so}}).json()
-        return client.post(f"/api/v1/assistant/actions/{p['action']['id']}", json={"confirm": True}).json()
+        return client.post(f"/api/v1/assistant/actions/{p['action']['id']}", json={"confirm": True, "version": p["action"]["version"]}).json()
 
     assert dispatch()["status"] == "DONE"
     with SessionLocal() as db:

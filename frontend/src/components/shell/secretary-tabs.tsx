@@ -6,14 +6,12 @@ import { useAuth } from '@/context/AuthContext';
 import { cn } from '@/lib/utils';
 
 const TABS: { href: string; label: string; exact?: boolean; also?: string[]; minRole?: 'OPERATOR' | 'MANAGER' }[] = [
-  { href: '/secretary', label: 'Start here', exact: true },
   { href: '/inbox', label: 'Today', also: ['/chase', '/mine', '/ball'] },
   { href: '/secretary/mail', label: 'Email', minRole: 'OPERATOR' },
   { href: '/orders', label: 'Orders & Sage', also: ['/rfqs'] },
-  { href: '/logistics', label: 'Freight and shipping', also: ['/shipments', '/carriers'] },
+  { href: '/logistics', label: 'Shipping', also: ['/shipments', '/carriers'] },
   { href: '/contacts', label: 'Contacts', also: ['/vendors'] },
   { href: '/sales', label: 'Sales', minRole: 'OPERATOR' },
-  { href: '/help', label: 'Help' },
 ];
 
 /** The Secretary workspace: the pages of the day's work, one click apart. */

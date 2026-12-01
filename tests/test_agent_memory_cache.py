@@ -39,7 +39,7 @@ def test_get_vendor_context_and_blind_shipping():
     """Verify vendor profile and blind-shipping rule retrieval."""
     nibrock = agent_memory_cache.get_vendor_context("NIBROCK")
     assert nibrock is not None
-    assert "Nibrock Mining" in nibrock["name"]
+    assert "Nibrock" in nibrock["name"]                                       # the name now comes from the master vendor list, not from this cache
     assert "Strict" in nibrock["blind_ship_rules"]
     assert nibrock["contract_discount_pct"] == 35.0
 

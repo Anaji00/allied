@@ -28,7 +28,10 @@ export function DocFacts({
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<Record<string, string>>({});
-  const label = (k: string) => words(k).replace(/\bPo\b/g, 'PO').replace(/\bSo\b/g, 'SO');
+  const label = (k: string) =>
+    words(k)
+      .replace(/\bPo\b/g, 'PO')
+      .replace(/\bSo\b/g, 'SO');
   const line = facts.map(([k, v]) => `${label(k)}: ${shown(v)}`).join(' · ');
   const changed = () =>
     Object.fromEntries(facts.filter(([k, v]) => draft[k] !== undefined && draft[k] !== shown(v)).map(([k]) => [k, draft[k]]));

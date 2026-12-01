@@ -184,11 +184,7 @@ export function PipelineCard({ shipmentId }: { shipmentId: number }) {
           <span className="text-xs text-muted-foreground">Adds the freight to the sales order and prepares the invoice.</span>
         </div>
       )}
-      {done?.variance && (
-        <p className={done.variance.flag ? 'rounded-md bg-warn-soft px-3 py-2 text-warn' : 'text-muted-foreground'}>
-          {done.variance.note ?? (done.variance.flag ? 'The freight cost differs from the quote.' : 'The freight matches the quote.')}
-        </p>
-      )}
+      {/* The freight-variance flag is switched off (owner's decision), so no variance flag or note is shown here. */}
 
       {delivering && (
         <Dialog open onOpenChange={(o) => !o && setDelivering(false)}>

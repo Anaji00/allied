@@ -56,9 +56,7 @@ export function LanguagePrompt() {
           <DialogTitle>Which language do you read?</DialogTitle>
           <DialogDescription>
             Comments, forms, and navigation will be shown in your language. You can change this any time from the menu at the top right.
-            <span className="mt-1.5 block text-xs">
-              Tiếng Việt: Chọn ngôn ngữ của bạn bên dưới. · 中文：请在下方选择您的语言。
-            </span>
+            <span className="mt-1.5 block text-xs">Tiếng Việt: Chọn ngôn ngữ của bạn bên dưới. · 中文：请在下方选择您的语言。</span>
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-2">

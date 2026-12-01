@@ -79,12 +79,12 @@ CURRENCIES = {"USD", "CAD", "CNY", "EUR", "GBP", "JPY", "MXN", "AUD"}
 
 def _currency(value: Any) -> Optional[str]:
     """A currency as typed: three letters from the list the paperwork knows, or blank. Anything else is refused, never guessed."""
-    cur = str(value or "").strip().upper()
-    if not cur:
-        return None
-    if cur not in CURRENCIES:
-        raise jobs.JobError("The currency must be one of: " + ", ".join(sorted(CURRENCIES)) + " (or left blank).")
-    return cur
+    from app.core.usd import only_usd
+
+    try:
+        return only_usd(value)
+    except ValueError as exc:
+        raise jobs.JobError(str(exc))
 
 
 def effective_currency(r: PurchaseOrderDB) -> Dict[str, Optional[str]]:
@@ -103,11 +103,21 @@ def effective_currency(r: PurchaseOrderDB) -> Dict[str, Optional[str]]:
     return {"currency": None, "currency_source": None}
 
 
+def address_check(r: PurchaseOrderDB) -> Dict[str, Any]:
+    """The vendor list is the only source of a vendor's address. {master_vendor_email, vendor_email_mismatch}: the list's address ("" when it has none) and whether the address saved on this PO differs from it.
+    A mismatch is shown, never resolved silently: the PO is not emailed to either until a person fixes the PO or the list."""
+    from app.services import master_vendors
+
+    master = master_vendors.email_for(r.vendor)
+    saved = (r.vendor_email or "").strip()
+    return {"master_vendor_email": master or None, "vendor_email_mismatch": bool(master and saved and master.lower() != saved.lower())}
+
+
 def _as_dict(r: PurchaseOrderDB) -> Dict[str, Any]:
     revs = revision_view(r)
     return {**effective_currency(r), "revisions": revs, "revision_mismatch": [x["line"] for x in revs if x["mismatch"]],
             "revision_sent": [x["revision_sent"] for x in revs], "revision_acked": [x["revision_acked"] for x in revs],
-            "id": r.id, "job_id": r.job_id, "po_number": r.po_number, "vendor": r.vendor, "vendor_email": r.vendor_email, "lines": r.lines or [],
+            "id": r.id, "job_id": r.job_id, "po_number": r.po_number, "vendor": r.vendor, "vendor_email": r.vendor_email, **address_check(r), "lines": r.lines or [],
             "terms": r.terms, "ship_via": r.ship_via, "good_thru": r.good_thru, "status": r.status, "approved_by": r.approved_by,
             "status_word": status_words.word("po", r.status), "approved_at": _iso(r.approved_at), "sent_at": _iso(r.sent_at), "action_id": r.action_id,
             "cancelled_at": _iso(r.cancelled_at), "cancel_reason": r.cancel_reason, "incoterm": r.incoterm, "incoterm_place": r.incoterm_place,
@@ -425,6 +435,14 @@ def pdf(po_id: int) -> bytes:
             "date": r.approved_at.strftime("%m/%d/%y") if r.approved_at else ""})
 
 
+def _shipping_paragraph() -> str:
+    """Allied's own shipping-instructions wording when its template file exists; nothing at all until then (no placeholder ever reaches a vendor)."""
+    from app.services import vendor_price_request
+
+    tpl = vendor_price_request.shipping_template()
+    return f"SHIPPING INSTRUCTIONS:\n{tpl['text']}\n\n" if tpl["present"] else ""
+
+
 def email_draft(po_id: int, user: Dict[str, Any], file_ids: Optional[List[int]] = None) -> Dict[str, Any]:
     """Queues the vendor email (PO PDF + the job's design files) for a person to OK. Nothing is sent here. Asking again while that draft is
     still waiting returns it, so the vendor can never be queued the same PO twice. `file_ids` picks which of the job's files go (default: all)."""
@@ -436,6 +454,11 @@ def email_draft(po_id: int, user: Dict[str, Any], file_ids: Optional[List[int]] 
         r = _row(db, po_id)
         if r.status != "APPROVED":
             raise jobs.JobError("Approve the purchase order first; only an approved one can be emailed.")
+        check = address_check(r)
+        if check["vendor_email_mismatch"]:
+            raise jobs.JobError(f"The address saved on this purchase order ({r.vendor_email}) is not the vendor list's address for {r.vendor} ({check['master_vendor_email']}). Nothing was queued: correct the purchase order or the vendor list first.")
+        if not r.vendor_email and check["master_vendor_email"]:
+            r.vendor_email = check["master_vendor_email"]                                    # the vendor list has it: use it
         if not r.vendor_email:
             raise jobs.JobError(f"No email on file for {r.vendor}. Add it to the purchase order first.")
         if r.action_id:
@@ -451,7 +474,10 @@ def email_draft(po_id: int, user: Dict[str, Any], file_ids: Optional[List[int]] 
         body = (f"Hello,\n\nPlease find Allied Welding Systems purchase order {r.po_number}{drawings} attached.\n\nItems:\n{lines}\n\n"
                 "Please send us your proforma invoice with your lead time and freight"
                 + (", and confirm you are working to the attached drawing revision" if ids else "") + ".\n\n"
-                f"BLIND SHIPMENT: {order_documents.default_notes(r.vendor)[0]}\n\nThank you,\nAllied Welding Systems")
+                f"BLIND SHIPMENT: {order_documents.default_notes(r.vendor)[0]}\n\n" + _shipping_paragraph() + "Thank you,\nAllied Welding Systems")
+        from app.services import outbound_guard
+
+        outbound_guard.enforce_po(body, [str(ln.get("description") or "") for ln in (r.lines or []) if isinstance(ln, dict)], r.job_id)      # nothing about the customer, no SO number, no Allied price goes to a vendor
         shown = [{"name": f"PO_{r.po_number}.pdf", "size": None}] + [{"name": f["name"], "size": f["size"]} for f in files]
         why = [] if ids else ["No drawings are marked for the vendor on this job, so none are attached. Mark the design files first, or send without drawings."]
         key = f"vendor-po:{r.po_number}:{uuid.uuid4().hex[:6]}"
@@ -505,7 +531,7 @@ def begin_send(po_id: int) -> Any:
         return r.sent_at.replace(tzinfo=None)                  # the claim's token: only this send may settle it
 
 
-def finish_send(po_id: int, sent: bool, token: Any = None) -> None:
+def finish_send(po_id: int, sent: bool, token: Any = None, by: str = "app") -> None:
     """Records the result: SENT only when the mail really went to the vendor; otherwise the PO is APPROVED again (so it can be sent when mail works)."""
     with _lock, SessionLocal() as db:
         r = db.get(PurchaseOrderDB, int(po_id))
@@ -519,6 +545,8 @@ def finish_send(po_id: int, sent: bool, token: Any = None) -> None:
             r.status, r.sent_at = ("SENT", datetime.now(timezone.utc)) if sent else ("APPROVED", None)
             db.commit()
             if sent:
+                stage_monday_issue(r.id, by)
+            if sent:
                 from app.services import payments
 
                 payments.fire(int(po_id), "PO_ISSUED")                      # the first payment (the deposit) becomes due once the PO has really gone to the vendor
@@ -526,6 +554,29 @@ def finish_send(po_id: int, sent: bool, token: Any = None) -> None:
             r.status, r.sent_at = "SENT", datetime.now(timezone.utc)
             db.commit()
             audit_log("PO_SEND_SETTLED", "purchase_orders", str(r.po_number), actor_email="system", detail="the mail went after the send was reopened: marked sent")
+
+
+def stage_monday_issue(po_id: int, by: str = "app") -> Optional[int]:
+    """When a PO goes out, stage ONE note for the job's monday item saying so (a person pushes it later). Nothing is sent to monday from here, and never while monday is read only: staging only
+    saves the change in this app. A job with no linked monday item gets none. Money is never in the note. Returns the staged change number or None."""
+    import logging
+
+    from app.models.db_models import JobDB
+
+    try:
+        from app.services import monday_push
+
+        with SessionLocal() as db:
+            r = db.get(PurchaseOrderDB, int(po_id))
+            job = db.get(JobDB, r.job_id) if r is not None and r.job_id else None
+            if r is None or job is None or not (job.monday_board_id and job.monday_item_id) or not r.po_number:
+                return None
+            text = f"Purchase order {r.po_number} was issued to {r.vendor}."
+            board, item, key = job.monday_board_id, job.monday_item_id, f"po-issued:{r.po_number}"
+        return monday_push.stage("post_update", board, item, {"text": text}, f"PO {r.po_number} issued to {r.vendor}", key=key, source="purchase_orders", by=(by or "app"))
+    except Exception as exc:  # noqa: BLE001 - a failed note must never undo or block a send
+        logging.getLogger("allied_bridge").warning(f"Could not stage the monday note for PO {po_id} ({type(exc).__name__}).")
+        return None
 
 
 def settle_from_ledger(po_id: int) -> Optional[str]:

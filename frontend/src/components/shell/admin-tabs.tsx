@@ -7,12 +7,15 @@ import { cn } from '@/lib/utils';
 
 const TABS: { href: string; label: string; minRole?: 'OPERATOR' | 'MANAGER' }[] = [
   { href: '/admin', label: 'Overview' },
+  { href: '/admin/doing', label: 'How are we doing?' },
   { href: '/health', label: 'System' },
   { href: '/admin/automations', label: 'Automations' },
   { href: '/quality', label: 'Material test papers' },
   { href: '/alerts', label: 'People & alerts' },
   { href: '/orders?tab=sage', label: 'Sage & imports', minRole: 'MANAGER' },
   { href: '/admin/audit', label: 'Audit trail', minRole: 'MANAGER' },
+  { href: '/admin/names', label: 'Names to tidy', minRole: 'OPERATOR' },
+  { href: '/toolkit', label: 'Tools', minRole: 'OPERATOR' },
 ];
 
 /** Everything that is not daily work sits under one "Admin" menu item; these tabs move between its pages. */
@@ -20,7 +23,7 @@ export function AdminTabs() {
   const pathname = usePathname();
   const { hasRole } = useAuth();
   return (
-    <nav aria-label="Control room" className="mb-4 flex gap-1 overflow-x-auto border-b">
+    <nav aria-label="Admin" className="mb-4 flex gap-1 overflow-x-auto border-b">
       {TABS.filter((t) => !t.minRole || hasRole(t.minRole)).map((t) => {
         const on = t.href === '/admin' ? pathname === '/admin' : pathname === t.href || pathname.startsWith(`${t.href}/`);
         return (

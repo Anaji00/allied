@@ -78,7 +78,9 @@ class SalesService:
         rather than about today.
         """
         install_date = self._parse_date(entry.get("install_date"))
-        today = datetime.now().date()
+        from app.core.clock import business_today
+
+        today = business_today()
         days_in_service = max(0, (today - install_date).days) if install_date else int(entry.get("days_in_service", 0))
 
         catalogue_life = int(entry.get("expected_lifespan_days", 0) or 0)

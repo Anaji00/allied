@@ -56,7 +56,7 @@ def test_a_check_in_is_drafted_once_per_tier_names_everything_and_moves_up_as_th
     first = _drafts(tag)
     assert len(first) == 1 and first[0].status == "PENDING" and first[0].user_email == OWNER["email"]
     body = first[0].args["body"]
-    assert f"P{tag}" in body and "AR400 liner plate" in body and _d(6) in body and "awaiting Gate 1 shop drawing approval" not in body.replace("milestone not recorded", "")   # no job record: the milestone is not claimed
+    assert f"P{tag}" in body and "AR400 liner plate" in body and date.fromisoformat(_d(6)).strftime("%b ") + str(date.fromisoformat(_d(6)).day) in body and _d(6) not in body and "awaiting Gate 1 shop drawing approval" not in body.replace("milestone not recorded", "")   # no job record: the milestone is not claimed
     assert first[0].args["_tier"] == "APPROACHING_7"
     autopilot.run("vendor_watchdog", on=TODAY + timedelta(days=3))                                   # 3 days left: the next tier
     autopilot.run("vendor_watchdog", on=TODAY + timedelta(days=9))                                   # overdue: the last tier

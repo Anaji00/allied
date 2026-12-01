@@ -217,7 +217,10 @@ def test_customs_details_can_be_set_after_approval_and_after_sending_without_tou
     got = r.json()
     assert got["lines"][1]["hts_code"] == "7318.15.20" and got["lines"][1]["origin"] == "China" and got["lines"][1]["net_kg"] == 1.5 and got["lines"][1]["cert_required"] is True
     assert got["incoterm"] == "FOB" and got["incoterm_place"] == "Ningbo"
-    assert got["lines"][0].get("hts_code") is None and got["lines"][1]["unit_cost"] == 3 and got["lines"][1]["revision"] == "C" and got["status"] == "SENT"
+    assert got["lines"][0].get("hts_code") is None and got["lines"][1]["unit_cost"] is None and got["lines"][1]["revision"] == "C" and got["status"] == "SENT"      # an operator never sees the price
+    from app.services.coordination import purchase_orders as _po
+
+    assert _po.get(po["id"])["lines"][1]["unit_cost"] == 3                                            # and it is untouched underneath
     cleared = client.patch(f"/api/v1/purchase-orders/{po['id']}/customs", headers=h, json={"lines": [{"line": 2, "origin": ""}]}).json()
     assert "origin" not in cleared["lines"][1] and cleared["lines"][1]["hts_code"] == "7318.15.20"
 

@@ -107,7 +107,7 @@ const TASKS: Task[] = [
   },
   {
     title: 'Tell someone to get something done (managers)',
-    how: 'In the Control room, use Get something done. Use Practice only first to see who would get it.',
+    how: 'In the Admin, use Get something done. Use Practice only first to see who would get it.',
     href: '/admin',
     words: 'nudge pester remind milestone blast text',
   },

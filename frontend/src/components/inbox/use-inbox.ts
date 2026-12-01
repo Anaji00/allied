@@ -52,6 +52,7 @@ export type InboxItem = {
   /** Drafts: what would go out, why it was drafted, and its kind (for deciding a whole kind at once). */
   draft?: {
     id: string;
+    version?: string | null;
     kind: string;
     email?: { to?: string; subject?: string; body?: string; delivery_note?: string };
     why: string[];
@@ -107,6 +108,7 @@ type Draft = {
   why?: string[] | null;
   delivery_note?: string | null;
   created_at?: string | null;
+  version?: string | null;
 };
 type MondayEvent = {
   id: number;
@@ -297,8 +299,8 @@ export const DRAFT_KIND: Record<string, string> = {
 };
 
 /** The decide endpoint answers 200 even when the step itself failed; that must not read as done. */
-async function decideDraft(id: string, confirm: boolean, keepalive: boolean) {
-  const res = (await post(`/assistant/actions/${encodeURIComponent(id)}`, { confirm }, keepalive)) as {
+async function decideDraft(id: string, confirm: boolean, keepalive: boolean, version?: string | null) {
+  const res = (await post(`/assistant/actions/${encodeURIComponent(id)}`, { confirm, ...(version ? { version } : {}) }, keepalive)) as {
     status?: string;
     result?: { error?: string };
   } | null;
@@ -307,10 +309,10 @@ async function decideDraft(id: string, confirm: boolean, keepalive: boolean) {
 }
 
 /** Many drafts at once, 50 to a call. Returns the ids that didn't go through, with why. */
-export async function decideDrafts(ids: string[], confirm: boolean, keepalive = false) {
+export async function decideDrafts(ids: string[], confirm: boolean, keepalive = false, versions: Record<string, string> = {}) {
   const failed: { id: string; error: string }[] = [];
   for (let i = 0; i < ids.length; i += 50) {
-    const res = (await post('/assistant/actions/batch', { ids: ids.slice(i, i + 50), confirm }, keepalive)) as {
+    const res = (await post('/assistant/actions/batch', { ids: ids.slice(i, i + 50), confirm, versions }, keepalive)) as {
       results?: { id: string; status: string; error?: string | null }[];
     } | null;
     for (const r of res?.results ?? [])
@@ -341,7 +343,7 @@ function fromDraft(d: Draft): InboxItem {
       meta: row.item_name,
       at: d.created_at ?? null,
       facts: [['Drafted', dateTime(d.created_at)]],
-      draft: { id: d.id, kind: 'monday_row', why: d.why ?? [], row },
+      draft: { id: d.id, version: d.version, kind: 'monday_row', why: d.why ?? [], row },
       actions: [],
     };
   }
@@ -371,6 +373,7 @@ function fromDraft(d: Draft): InboxItem {
     facts,
     draft: {
       id: d.id,
+      version: d.version,
       kind,
       email,
       why: d.why ?? [],
@@ -385,7 +388,7 @@ function fromDraft(d: Draft): InboxItem {
         verb: update ? 'Updated' : 'Sent',
         primary: true,
         minRole: 'VIEWER', // the server only lists drafts this person may decide
-        commit: (keepalive) => decideDraft(d.id, true, keepalive),
+        commit: (keepalive) => decideDraft(d.id, true, keepalive, d.version),
       },
       {
         id: 'cancel',
@@ -393,7 +396,7 @@ function fromDraft(d: Draft): InboxItem {
         verb: 'Cancelled',
         hotkey: 'x',
         minRole: 'VIEWER',
-        commit: (keepalive) => decideDraft(d.id, false, keepalive),
+        commit: (keepalive) => decideDraft(d.id, false, keepalive, d.version),
       },
     ],
   };

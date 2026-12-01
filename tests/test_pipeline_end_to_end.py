@@ -29,7 +29,7 @@ from tests.conftest import staff_token
 from tests.test_e2e_allied_use_cases import REVIEWER, TEST_INBOX, _alerts, _drafts, day  # noqa: F401
 
 dss = importlib.import_module("app.services.document_scanner_service")
-TAG = uuid.uuid4().hex[:5]
+TAG = uuid.uuid4().hex[:4] + "7"        # always holds a digit: the scanner rightly refuses a PO number with none
 MGR, WEI = f"athish{TAG}@alliedweldingsystems.com", f"wei{TAG}@alliedweldingsystems.com"
 BOSS = {"email": MGR, "role": "MANAGER"}
 ENG = {"email": WEI, "role": "OPERATOR"}
@@ -110,7 +110,7 @@ def test_the_whole_pipeline_from_rfq_email_to_a_staged_monday_row_and_a_delivere
 
     # ---------------------------------------------------------------- 2. approved: the ack goes (to the test inbox only); the row is STAGED, not sent
     t = quick.token(ack.id, REVIEWER)
-    assert client.post(f"/api/v1/assistant/quick/{ack.id}", data={**t, "decision": "send"}).status_code == 200
+    assert client.post(f"/api/v1/assistant/quick/{ack.id}", data={**t, "decision": "send", "v": quick._version(ack.id)}).status_code == 200
     assert day["sent"][-1][1] == [TEST_INBOX] and rfqs.get(rfq.id)["status"] == "ACKNOWLEDGED"
     from app.services.assistant import agent
 

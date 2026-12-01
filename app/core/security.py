@@ -200,7 +200,31 @@ def _live_role(email: str, stamp: Optional[str] = None, issued_at: Optional[floa
 
         if float(issued_at) < refresh_state.revoked_before(email):
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Your sessions were ended for safety. Sign in again.", headers={"WWW-Authenticate": "Bearer"})
+    _idle_check(email, role)
     return role
+
+
+_last_active: dict = {}                      # email -> when this person last made a request (this process; a restart forgets it, which only ever lets a person stay in)
+_idle_clock = __import__("time").monotonic
+
+
+def _idle_check(email: str, role: str) -> None:
+    """A manager or administrator who has made no request for MANAGER_IDLE_MINUTES is signed out: their sessions end (all devices) and the answer says why, so a screen left open on an unlocked desk does not stay open."""
+    minutes = int(getattr(settings, "MANAGER_IDLE_MINUTES", 0) or 0)
+    if minutes <= 0 or str(role or "").upper() not in ("MANAGER", "ADMIN"):
+        return
+    key, now = str(email or "").strip().lower(), _idle_clock()
+    last = _last_active.get(key)
+    if last is not None and now - last > minutes * 60:
+        _last_active.pop(key, None)
+        from app.core import refresh_state
+
+        refresh_state.end_sessions(key, exact=True)
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=f"You were signed out after {minutes} minutes without activity. Sign in again.",
+                            headers={"WWW-Authenticate": "Bearer", "X-Auth-Code": "idle_signed_out"})
+    if len(_last_active) > 5000:
+        _last_active.clear()
+    _last_active[key] = now
 
 
 def assert_account_active(db: Session, email: str) -> None:

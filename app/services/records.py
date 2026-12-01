@@ -82,17 +82,25 @@ def _read(kind: str, ref: str, manager: bool = False) -> Dict[str, Any]:
     if kind == "po":
         from app.services.coordination import purchase_orders
 
-        po = purchase_orders.by_number(str(ref)) or (purchase_orders.get(int(ref)) if str(ref).isdigit() and int(ref) < 10**6 else None)         # the number people read first, then the id
+        by_num = purchase_orders.by_number(str(ref))
+        by_id = purchase_orders.get(int(ref)) if str(ref).isdigit() and int(ref) < 10**6 else None
+        if by_num and by_id and by_num["id"] != by_id["id"]:                   # one set of words, two purchase orders: ask, never guess
+            raise ValueError("Two purchase orders match '" + str(ref)[:30] + "': " + "; ".join(
+                f"PO {x.get('po_number') or 'draft'} (id {x['id']}, {x.get('vendor') or 'no vendor'})" for x in (by_num, by_id)) + ". Say which one.")
+        po = by_num or by_id                                                  # the number people read first, then the id
         if not po:
             raise LookupError(f"No purchase order {ref}.")
         return po
     if kind == "shipment":
         from app.services.coordination import shipments
 
-        s = next((x for x in shipments.list_shipments() if str(x["id"]) == str(ref) or str(x.get("reference") or "").casefold() == str(ref).casefold()), None)
-        if s is None:
+        found = [x for x in shipments.list_shipments() if str(x["id"]) == str(ref) or str(x.get("reference") or "").casefold() == str(ref).casefold()]
+        if len(found) > 1:                                                    # a split load or a re-ship shares a reference; a reference can equal another shipment's id
+            raise ValueError("Several shipments match '" + str(ref)[:30] + "': " + "; ".join(
+                f"id {x['id']} ({x.get('forwarder') or x.get('carrier') or 'no forwarder'}, ETA {x.get('eta_current') or x.get('eta') or '-'})" for x in found[:5]) + ". Say which id.")
+        if not found:
             raise LookupError(f"No shipment {ref}.")
-        return s
+        return found[0]
     if kind == "order":
         from app.services.database_service import DatabaseService
 

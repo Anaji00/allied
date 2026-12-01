@@ -37,7 +37,7 @@ export type NavGroup = { section: string; items: NavItem[] };
 
 // One list drives the sidebar, the page header and the command menu, so a
 // page's name and description cannot drift between them.
-export const NAV: NavGroup[] = [
+const NAV_ALL: NavGroup[] = [
   {
     section: 'Secretary',
     items: [
@@ -159,7 +159,7 @@ export const NAV: NavGroup[] = [
       {
         hidden: true,
         href: '/admin',
-        label: 'Control room',
+        label: 'Admin',
         description: 'Health, what runs by itself, background workers and the monday.com link',
         icon: Activity,
       },
@@ -200,67 +200,39 @@ export const NAV: NavGroup[] = [
       },
     ],
   },
-  {
-    section: 'Allied',
-    items: [
-      {
-        href: '/secretary',
-        label: 'Secretary',
-        description: 'The day’s work: what is waiting on you, email and drafts, orders and Sage, contacts and sales',
-        icon: Inbox,
-      },
-      {
-        href: '/boards',
-        label: 'Boards',
-        description: 'Jobs are saved in the app. monday boards are copies that only change when a manager sends the changes',
-        icon: LayoutGrid,
-      },
-      {
-        href: '/toolkit',
-        label: 'Toolkit',
-        description: 'Read documents, translate, draft email, check and compare drawings, look up an order, export a board',
-        icon: Wrench,
-      },
-      {
-        href: '/admin',
-        label: 'Control room',
-        description: 'Freight, certificates, people and alerts, Sage files, automations, health and the audit trail',
-        icon: Activity,
-      },
-    ],
-  },
 ];
 
+const ALL = NAV_ALL.flatMap((group) => group.items);
+
+// The menu: seven doors. Every other page is still here (reached by the tabs on these pages, the search box and old links).
+const SEVEN = ['/inbox', '/jobs', '/orders', '/secretary/mail', '/contacts', '/boards', '/admin'].map((href) => ({
+  ...ALL.find((item) => item.href === href)!,
+  hidden: false,
+}));
+
+export const NAV: NavGroup[] = [{ section: 'Work', items: SEVEN }, ...NAV_ALL];
 const FLAT = NAV.flatMap((group) => group.items);
 
 /** The phone tab bar; every other page sits behind its "More" button. */
-export const PHONE_TABS: NavItem[] = ['/secretary', '/boards', '/toolkit', '/admin'].map((href) =>
-  FLAT.find((item) => item.href === href)!,
-);
+export const PHONE_TABS: NavItem[] = ['/inbox', '/jobs', '/secretary/mail'].map((href) => FLAT.find((item) => item.href === href)!);
 
 // Pages that live under one menu item, reached by the tabs at the top of each.
 const TABBED: Record<string, string[]> = {
-  '/secretary': [
-    '/inbox',
-    '/secretary/mail',
-    '/orders',
-    '/contacts',
-    '/sales',
-    '/chase',
-    '/mine',
-    '/ball',
-    '/conversations',
-    '/rfqs',
-    '/vendors',
-    '/help',
-    '/logistics',
-    '/shipments',
-    '/carriers',
+  '/inbox': ['/chase', '/mine', '/ball', '/secretary/start'],
+  '/admin': [
+    '/admin/doing',
+    '/health',
+    '/alerts',
+    '/operations',
+    '/admin/audit',
+    '/admin/automations',
+    '/quality',
+    '/compliance',
+    '/toolkit',
+    '/admin/names',
+    '/chat',
   ],
-  '/admin': ['/health', '/alerts', '/operations', '/admin/audit', '/admin/automations', '/quality', '/compliance'],
-  '/sales': ['/sales/leads', '/sales/pipeline'],
-  '/boards': ['/jobs', '/projects'],
-  '/toolkit': ['/chat'],
+  '/boards': ['/projects'],
   '/contacts': ['/vendors'],
   '/orders': ['/rfqs'],
 };

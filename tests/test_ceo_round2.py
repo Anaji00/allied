@@ -172,9 +172,16 @@ def test_rfq_won_and_quoted_values_are_per_currency_and_never_added_as_dollars()
     def closed(amount, currency, status):
         r = rfqs.create({"customer": f"Cur Co {TAG}", "subject": f"q {uuid.uuid4().hex[:4]}", "items": [{"description": "x", "quantity": 1}]}, boss, announce=False)
         changes = {"quote_amount": amount, "quote_number": "Q1", "status": "QUOTE_SENT"}
-        if currency:
+        if currency == "USD":
             changes["quote_currency"] = currency
         rfqs.update(r["id"], changes, boss)
+        if currency and currency != "USD":                                      # an OLD quote that still holds another currency (the app no longer takes one): written straight in, as an old row would be
+            from app.core.database import SessionLocal
+            from app.models.db_models import RfqDB
+
+            with SessionLocal() as db:
+                db.get(RfqDB, r["id"]).quote_currency = currency
+                db.commit()
         rfqs.update(r["id"], {"status": status, **({"reason": "price"} if status == "LOST" else {})}, boss)
         return r
 
@@ -188,7 +195,7 @@ def test_rfq_won_and_quoted_values_are_per_currency_and_never_added_as_dollars()
     assert "never added together" in m["value_note"] and "unknown" in m["value_note"]
     import pytest as _pytest
 
-    with _pytest.raises(ValueError, match="not one the app knows"):
+    with _pytest.raises(ValueError, match="US dollars"):
         rfqs.update(rfqs.list_rfqs(open_only=False)[0]["id"], {"quote_currency": "XYZ"}, boss)
 
 

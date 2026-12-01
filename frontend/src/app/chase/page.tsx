@@ -1,25 +1,8 @@
-import { SecretaryTabs } from '@/components/shell/secretary-tabs';
-import { Suspense } from 'react';
-import { RowsSkeleton } from '@/components/data/states';
-import { ChaseView } from '@/components/today/chase-view';
-import { VendorsLate } from '@/components/today/vendors-late';
-import { PaymentsDue } from '@/components/today/payments-due';
-import { VendorPayments } from '@/components/today/vendor-payments';
-import { CertsToChase } from '@/components/today/certs-to-chase';
+import { redirect } from 'next/navigation';
 
-export const metadata = { title: 'Who owes us' };
-
-export default function Page() {
-  return (
-    <>
-      <SecretaryTabs />
-      <VendorsLate />
-      <PaymentsDue />
-      <VendorPayments />
-      <CertsToChase />
-      <Suspense fallback={<RowsSkeleton rows={6} />}>
-        <ChaseView />
-      </Suspense>
-    </>
-  );
+// Folded into Today (Waiting on others, and Money): the old address still works, and so does its type filter.
+export default async function Page({ searchParams }: { searchParams: Promise<{ type?: string }> }) {
+  const { type } = await searchParams;
+  if (type === 'money') redirect('/inbox?list=money');
+  redirect(type && type !== 'all' ? `/inbox?list=others&type=${encodeURIComponent(type)}` : '/inbox?list=others');
 }

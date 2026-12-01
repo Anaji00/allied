@@ -166,7 +166,7 @@ def test_the_jobs_journey_from_rfq_to_packing_slip_over_http(api, monkeypatch):
     staff_pos = api("GET", "/purchase-orders", role="OPERATOR").json()
     assert any(row.get("sales_order_number") == so for row in staff_pos)                          # staff do see it
 
-    po_pdf = _pdf_text(api("GET", f"/purchase-orders/{po['id']}/pdf", role="VIEWER").content)
+    po_pdf = _pdf_text(api("GET", f"/purchase-orders/{po['id']}/pdf", role="MANAGER").content)             # the PO PDF holds its prices: managers and administrators only
     ci_after = _pdf_text(api("GET", f"/purchase-orders/{po['id']}/commercial-invoice.pdf", params={"destination": "US", "currency": "USD"}).content)
     pl_after = _pdf_text(api("GET", f"/purchase-orders/{po['id']}/packing-list.pdf", params={"destination": "US", "currency": "USD"}).content)
     with SessionLocal() as db:

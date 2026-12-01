@@ -21,7 +21,7 @@ type Job = {
 };
 
 /** Vendors whose promised date has passed or is close, most late first. It only reads; the Vendors page does the follow-up. */
-export function VendorsLate() {
+export function VendorsLate({ hideEmpty = false }: { hideEmpty?: boolean } = {}) {
   const q = useQuery({
     queryKey: ['today', 'vendors-late'],
     retry: false,
@@ -38,6 +38,7 @@ export function VendorsLate() {
   const rows = q.data
     .filter((j) => j.watchdog)
     .sort((a, b) => rank[a.watchdog!.tier] - rank[b.watchdog!.tier] || (a.watchdog!.days_left ?? 0) - (b.watchdog!.days_left ?? 0));
+  if (hideEmpty && rows.length === 0) return null;
   return (
     <section className="grid gap-2 rounded-lg border bg-card p-4" aria-label="Vendors past or near their date">
       <div className="flex flex-wrap items-center gap-2">

@@ -39,8 +39,10 @@ def _po(currency="", vendor=None):
 
 def test_a_new_po_has_no_currency_unless_one_is_given_and_a_bad_one_is_refused():
     assert _po()["currency"] is None and _po()["currency_source"] is None
-    po = _po("eur")
-    assert po["currency"] == "EUR" and po["currency_source"] == "purchase order"
+    po = _po("usd")
+    assert po["currency"] == "USD" and po["currency_source"] == "purchase order"
+    with pytest.raises(jobs.JobError, match="US dollars"):
+        _po("eur")
     with pytest.raises(jobs.JobError):
         _po("ZZZ")
 
@@ -48,14 +50,16 @@ def test_a_new_po_has_no_currency_unless_one_is_given_and_a_bad_one_is_refused()
 def test_the_currency_can_be_set_and_cleared_on_a_draft_and_follows_the_payment_schedule_when_blank(client):
     po = _po()
     r = client.patch(f"/api/v1/purchase-orders/{po['id']}", json={"currency": "cad"}, headers=H())
-    assert r.status_code == 200 and r.json()["currency"] == "CAD"
+    assert r.status_code in (400, 422)                                           # USD only now
+    r = client.patch(f"/api/v1/purchase-orders/{po['id']}", json={"currency": "usd"}, headers=H())
+    assert r.status_code == 200 and r.json()["currency"] == "USD"
     assert client.patch(f"/api/v1/purchase-orders/{po['id']}", json={"currency": "nope"}, headers=H()).status_code in (400, 422)
     assert client.patch(f"/api/v1/purchase-orders/{po['id']}", json={"currency": ""}, headers=H()).json()["currency"] is None
     with SessionLocal() as db:
-        db.add(PaymentScheduleDB(po_id=po["id"], job_id=po["job_id"], vendor=po["vendor"], currency="CNY", total=600, terms_code="50/50", status="ACTIVE"))
+        db.add(PaymentScheduleDB(po_id=po["id"], job_id=po["job_id"], vendor=po["vendor"], currency="USD", total=600, terms_code="50/50", status="ACTIVE"))
         db.commit()
     got = client.get(f"/api/v1/purchase-orders/{po['id']}", headers=H()).json()
-    assert got["currency"] == "CNY" and got["currency_source"] == "payment schedule"
+    assert got["currency"] == "USD" and got["currency_source"] == "payment schedule"
     with SessionLocal() as db:
         assert db.get(PurchaseOrderDB, po["id"]).currency is None               # read-through only: nothing was written to the PO
 
@@ -63,11 +67,11 @@ def test_the_currency_can_be_set_and_cleared_on_a_draft_and_follows_the_payment_
 def test_the_pdf_and_the_commercial_invoice_follow_the_pos_currency_and_a_blank_stays_unstated(client):
     import fitz
 
-    blank, eur = _po(), _po("EUR")
+    blank, eur = _po(), _po("USD")
     text = lambda b: "".join(p.get_text() for p in fitz.open(stream=b, filetype="pdf"))  # noqa: E731
-    assert "in EUR" in text(purchase_orders.pdf(eur["id"])) and "All prices and amounts are in" not in text(purchase_orders.pdf(blank["id"]))
+    assert "in USD" in text(purchase_orders.pdf(eur["id"])) and "All prices and amounts are in" not in text(purchase_orders.pdf(blank["id"]))
     facts = client.get(f"/api/v1/purchase-orders/{eur['id']}/import-paperwork", headers=H("OPERATOR")).json()
-    assert facts["currency"] == "EUR" and not any(m["field"] == "currency" for m in facts["missing"])
+    assert facts["currency"] == "USD" and not any(m["field"] == "currency" for m in facts["missing"])
     none = client.get(f"/api/v1/purchase-orders/{blank['id']}/import-paperwork", headers=H("OPERATOR")).json()
     assert none["currency"] == "" and any(m["field"] == "currency" for m in none["missing"])
     chosen = client.get(f"/api/v1/purchase-orders/{eur['id']}/import-paperwork", params={"currency": "USD"}, headers=H("OPERATOR")).json()
@@ -89,13 +93,13 @@ def test_bill_match_puts_each_bill_line_beside_its_po_line_and_an_old_bill_has_n
     _bill(po)
     old = purchase_orders.approve(_po()["id"], BOSS)
     _bill(old, detail=None)
-    out = client.get(f"/api/v1/purchase-orders/{po['id']}/bill-match", headers=H("OPERATOR")).json()
+    out = client.get(f"/api/v1/purchase-orders/{po['id']}/bill-match", headers=H("MANAGER")).json()
     d = out["bills"][0]["detail"]
     assert d["freight"] == "195.00" and d["currency"] == "USD" and d["po_lines_not_billed"] == []
     first, second = d["lines"]
     assert first["matched"] and first["po"]["line"] == 1 and first["po"]["quantity"] == "2" and first["variance"] == {"quantity": "1", "unit_cost": "50.00", "amount": "450.00"}
     assert second["matched"] is False and second["po"] is None and second["variance"] is None
-    assert client.get(f"/api/v1/purchase-orders/{old['id']}/bill-match", headers=H("OPERATOR")).json()["bills"][0]["detail"] is None
+    assert client.get(f"/api/v1/purchase-orders/{old['id']}/bill-match", headers=H("MANAGER")).json()["bills"][0]["detail"] is None
 
 
 def test_a_bill_read_in_keeps_its_own_lines():

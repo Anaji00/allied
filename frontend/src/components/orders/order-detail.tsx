@@ -362,7 +362,9 @@ function Documents({ order }: { order: Order }) {
         )}
       </div>
       {!order.has_packing_slip && (
-        <p className="text-xs text-muted-foreground">No packing slip has been made for this order yet. Dispatching makes one.</p>
+        <p className="text-xs text-muted-foreground">
+          {order.packing_slip_note ?? 'No packing slip has been made for this order yet. Dispatching makes one.'}
+        </p>
       )}
       {hasRole('OPERATOR') && <ShippingPrices address={order.shipping_address} currency={order.currency} />}
 

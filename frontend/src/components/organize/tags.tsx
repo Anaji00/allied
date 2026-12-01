@@ -65,7 +65,7 @@ export function Tags({ kind, refId }: { kind: string; refId: string }) {
   );
   return (
     <div className="flex flex-wrap items-center gap-1.5 text-xs" aria-label="Tags">
-      <span className="text-muted-foreground">Tags</span>
+      {(mine.data.tags.length > 0 || adding) && <span className="text-muted-foreground">Tags</span>}
       {mine.data.tags.map((t) => (
         <span key={t} className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5">
           {t}
@@ -81,7 +81,6 @@ export function Tags({ kind, refId }: { kind: string; refId: string }) {
           )}
         </span>
       ))}
-      {mine.data.tags.length === 0 && !adding && <span className="text-muted-foreground">none</span>}
       {canEdit &&
         (adding ? (
           <form
@@ -115,7 +114,9 @@ export function Tags({ kind, refId }: { kind: string; refId: string }) {
             + Add a tag
           </button>
         ))}
-      <span className="text-muted-foreground">(kept in the app only; monday is not changed)</span>
+      {(mine.data.tags.length > 0 || adding) && (
+        <span className="text-muted-foreground">(kept in the app only; monday is not changed)</span>
+      )}
     </div>
   );
 }

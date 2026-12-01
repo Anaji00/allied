@@ -65,6 +65,8 @@ export function RedactionPanel({ job }: { job: Job }) {
   const client = useQueryClient();
   const jobId = typeof job.id === 'number' ? job.id : Number(job.id);
   const files = (job.design?.files ?? []).filter((f) => Number.isFinite(Number(f.id)));
+  // Which clean copies this person has opened in this visit. The server also checks, so Verify cannot be reached by skipping this step.
+  const [opened, setOpened] = useState<Set<number>>(() => new Set());
   const [attesting, setAttesting] = useState<{ id: number; name: string } | null>(null);
   const [statement, setStatement] = useState('');
   const q = useQuery({
@@ -147,21 +149,26 @@ export function RedactionPanel({ job }: { job: Job }) {
                       {a ? 'Check it again and make a clean copy' : 'Check it and make a clean copy'}
                     </Button>
                   )}
-                  {a?.status === 'CLEAN' && a.redacted_file_id && (
+                  {a?.status === 'CLEAN' && (
                     <Button
                       size="sm"
                       variant="outline"
                       onClick={() =>
-                        void downloadBlob(`/api/v1/files/${a.redacted_file_id}/download`, 'clean-copy').catch((e: Error) =>
-                          toast.error('The clean copy did not open', { description: e.message }),
-                        )
+                        void downloadBlob(`/api/v1/redaction/${a.id}/redacted-file`, 'clean-copy.pdf')
+                          .then(() => setOpened((cur) => new Set(cur).add(a.id)))
+                          .catch((e: Error) => toast.error('The clean copy did not open', { description: e.message }))
                       }
                     >
-                      Open the clean copy to look at it
+                      Open the cleaned drawing
                     </Button>
                   )}
                   {a?.status === 'CLEAN' && hasRole('MANAGER') && (
-                    <Button size="sm" disabled={act.isPending} onClick={() => act.mutate({ kind: 'verify', id: a.id })}>
+                    <Button
+                      size="sm"
+                      disabled={act.isPending || !opened.has(a.id)}
+                      title={opened.has(a.id) ? undefined : 'Open the cleaned drawing and look at it first'}
+                      onClick={() => act.mutate({ kind: 'verify', id: a.id })}
+                    >
                       I looked: it shows nothing of the customer
                     </Button>
                   )}

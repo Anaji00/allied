@@ -8,7 +8,7 @@ from app.services.assistant.tools import Tool, _s
 
 _KIND_WORDS = {"job": "job", "jobs": "job", "rfq": "rfq", "quote": "rfq", "quote request": "rfq", "request for quote": "rfq", "rfq": "rfq",
                "product": "product", "part": "product", "item": "product", "order": "order", "sales order": "order", "so": "order", "customer order": "order",
-               "po": "po", "purchase order": "po", "vendor order": "po", "shipment": "shipment", "container": "shipment", "board row": "board_row", "row": "board_row",
+               "po": "po", "purchase order": "po", "vendor order": "po", "shipment": "shipment", "container": "shipment", "customer": "customer", "company": "customer", "contact": "customer", "new contact": "customer", "client": "customer", "new customer": "customer", "board row": "board_row", "row": "board_row",
                "board_row": "board_row"}
 _RECORD_WORDS = {**_KIND_WORDS, "sales order": "order", "purchase order": "po"}
 
@@ -19,7 +19,7 @@ def _kind(text: Any, words: Dict[str, str]) -> str:
         return words[said]
     if said.endswith("s") and said[:-1] in words:
         return words[said[:-1]]
-    raise ValueError("I can add: a job, an RFQ (quote request), a part (product), an order, a purchase order, a shipment or a board row. Which one?")
+    raise ValueError("I can add: a job, an RFQ (quote request), a part (product), an order, a purchase order, a shipment, a customer or contact, or a board row. Which one?")
 
 
 def _fields(a: Dict[str, Any]) -> Dict[str, Any]:
@@ -42,12 +42,18 @@ def _check_add(a: Dict[str, Any], user: Dict[str, Any]) -> None:
     a["kind"] = _kind(a.get("kind"), _KIND_WORDS)
     f = _fields(a)
     need = {"rfq": ["customer"], "job": ["customer"], "product": ["item_id"], "order": ["customer", "customer_po_number", "shipping_address", "items"], "po": ["job", "vendor"],
-            "shipment": [], "board_row": ["board_id", "name"]}[a["kind"]]
+            "shipment": [], "board_row": ["board_id", "name"], "customer": ["customer"]}[a["kind"]]
     missing = [k for k in need if not f.get(k) and not (k == "board_id" and a.get("board")) and not (k == "item_id" and (f.get("part_number") or f.get("name")))]
     if missing:
         raise ValueError(f"To add a {a['kind'].replace('_', ' ')} I still need: {', '.join(missing)}. Ask the user.")
     if a["kind"] == "shipment" and not any(f.get(k) for k in ("reference", "container_no", "awb", "forwarder", "carrier")):
         raise ValueError("To add a shipment I need a reference, container number, air waybill or forwarder.")
+    if a["kind"] == "customer":
+        if a.get("board"):
+            raise ValueError("A customer is not put on a board; leave the board out.")
+        from app.services import create_anything
+
+        f["_name"] = create_anything._customer_precheck(f)
     _board_for(a)
     if a["kind"] == "board_row" and a.get("board"):
         a["fields"] = {**f, "board_id": a["board"]}
@@ -66,6 +72,16 @@ def _summary_add(a: Dict[str, Any]) -> str:
                      "\n  Columns filled: " + ("; ".join(m["fills"]) or "none") + ("\n  Left out (no column of that name): " + ", ".join(m["left_out"]) if m["left_out"] else ""))
         except (ValueError, LookupError) as exc:
             where = f"\n(the monday step would fail: {exc})"
+    if a.get("kind") == "customer":                                    # a close name is shown so a spelling slip does not make a second company
+        try:
+            from app.services import contacts
+            from app.services.assistant import find_tools
+
+            near = find_tools.close_names(str(f.get("customer") or f.get("name") or ""), [r["name"] for r in contacts.listing("customer", limit=1000)["items"]])
+            if near:
+                where += f"\nSimilar names already listed: {', '.join(near)}. Cancel if it is one of them."
+        except Exception:  # noqa: BLE001 - the card is still shown without the hint
+            pass
     return f"Add a {str(a.get('kind') or '').replace('_', ' ')}\n{lines}{where}"
 
 
@@ -84,7 +100,12 @@ def add_anything(args: Dict[str, Any], user: Dict[str, Any]) -> Dict[str, Any]:
 def _check_call_note(a: Dict[str, Any], user: Dict[str, Any]) -> None:
     from app.services.coordination import jobs
 
-    a["job"] = jobs.get(str(a.get("job") or ""), staff=True)["ref"]
+    from app.services.assistant.board_tools import _job_ref
+
+    a["job"] = _job_ref(a.get("job"))                                   # words from the title find the job; several matches are asked about, never guessed
+    j = jobs.get(a["job"], staff=True)
+    if not j.get("rfq"):
+        raise ValueError(f"{j['ref']} has no comment thread to put the note in.")
     if not str(a.get("note") or "").strip():
         raise ValueError("The note is empty.")
 
@@ -99,6 +120,24 @@ def add_call_note(args: Dict[str, Any], user: Dict[str, Any]) -> Dict[str, Any]:
     return {"done": f"Call note posted on {j['ref']}.", "comment_id": posted.get("id")}
 
 
+_SEARCH_KIND = {"job": "job", "rfq": "rfq", "order": "order", "shipment": "shipment"}
+
+
+def _ref_from_words(kind: str, words: str, user: Dict[str, Any]) -> str:
+    """The one record of this kind that these words name (a customer, a PO number, a title), from the app's own search. Several: ask which. None: the plain error."""
+    from app.services import search
+
+    if kind not in _SEARCH_KIND or len(words.strip()) < 2:
+        raise LookupError(f"No {kind} '{words}'. Say its reference, or ask me to find it.")
+    found = search.search(words.strip(), limit=6, staff=True)
+    hits = [h for g in found["groups"] if g["type"] == _SEARCH_KIND[kind] for h in g["hits"]]
+    if not hits:
+        raise LookupError(f"No {kind} matches '{words}'. Say its reference, or ask me to find it.")
+    if len(hits) > 1:
+        raise ValueError(f"Several {kind}s match '{words}': " + "; ".join(f"{h['title']} (ref {h['ref']})" for h in hits[:4]) + ". Ask the user which one.")
+    return str(hits[0]["ref"])
+
+
 def _check_edit(a: Dict[str, Any], user: Dict[str, Any]) -> None:
     from app.services import records
 
@@ -107,7 +146,11 @@ def _check_edit(a: Dict[str, Any], user: Dict[str, Any]) -> None:
         raise ValueError("To change a board row use stage_cell_edit.")
     f = records._field(a["kind"], str(a.get("field") or ""))
     got = records.understand(f, str(a.get("text") or ""))                  # a bad value is refused now, so the model can ask, not propose it
-    records._read(a["kind"], str(a.get("ref") or ""))
+    try:
+        records._read(a["kind"], str(a.get("ref") or ""))
+    except LookupError:
+        a["ref"] = _ref_from_words(a["kind"], str(a.get("ref") or ""), user)      # "the Acme shipment" finds its one record; several are asked about, never guessed
+        records._read(a["kind"], a["ref"])
     from app.services import records as _r
 
     _r.check_role(a["kind"], f["field"], user)
@@ -168,8 +211,8 @@ def compare_drawings(args: Dict[str, Any], user: Dict[str, Any]) -> str:
 
 
 TOOLS: List[Tool] = [
-    Tool("add_call_note", "Post a reviewed call summary as a comment on a job. Only ever proposed by the call screen after a person has looked at it.",
-         {"job": _s("Job reference"), "note": _s("The note")}, add_call_note, write=True, min_role="OPERATOR", required=["job", "note"], offered=False, check=_check_call_note,
+    Tool("add_call_note", "Log a call or a note on a job: it is posted as a comment on the job's thread once the user confirms. Use only the facts the user gave.",
+         {"job": _s("Job reference or words from its title"), "note": _s("The note, as the user said it")}, add_call_note, write=True, min_role="OPERATOR", required=["job", "note"], check=_check_call_note,
          summarize=lambda a: f"Post this call note on {a.get('job')}:\n{a.get('note')}"),
     Tool("compare_drawings", "Compare two drawings attached to a job (by default its two newest) and say what changed: verdict, how much differs, warnings (units, revision, projection) "
          "and the text that differs. Reads only. Use for 'compare the two latest drawings on JOB-...'.",
@@ -177,7 +220,7 @@ TOOLS: List[Tool] = [
          compare_drawings, min_role="OPERATOR"),
     Tool("add_anything", "Add a job, an RFQ (quote request), a part (product), an order, a purchase order, a shipment or a board row from what the user said, spoken or typed. "
          "Put the facts in `fields` ({customer, subject, items, ...}; for an order: customer, customer_po_number, shipping_address, items:[{part, quantity}]; for a PO: job, vendor, items; "
-         "for a part: item_id, description, base_price). Never invent a fact the user did not give: ask for what is missing. To also put it on a monday board give `board` (it is only "
+         "for a part: item_id, description, base_price; for a customer or contact: customer (company name), contact, email, address). Never invent a fact the user did not give: ask for what is missing. To also put it on a monday board give `board` (it is only "
          "staged for a manager to push).",
          {"kind": _s("job, rfq, product, order, po, shipment or board_row (a quote request is an rfq, a part is a product)"),
           "fields": {"type": "object", "description": "The facts, as said"}, "board": _s("A monday board to stage it on too (optional)"), "group": _s("The board group (optional)")},

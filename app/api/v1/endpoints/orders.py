@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from app.config import settings
 from app.core.audit import audit_log
@@ -107,6 +107,7 @@ def list_orders(
     names = _slip_names()
     for row in page["items"]:
         row["has_packing_slip"] = _has_slip(row.get("sales_order_number"), row.get("packing_slip_path"), names)
+        row["packing_slip_note"] = None if row["has_packing_slip"] else _slip_note(row.get("status"))
     from app.core.money_view import hide_orders
 
     hide_orders(page["items"], _user)
@@ -131,7 +132,12 @@ def process_order(
     """
     try:
         result = orchestrator.process_inbound_order(request)
+        again = next((m for m in (result.messages or []) if "was already processed as Sales Order" in str(m)), None)
+        if again:                                                                  # the same customer PO twice: nothing is made, and the answer names the order that exists
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(again))
         return result
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.error(f"Failed to process order: {exc}")
         raise HTTPException(
@@ -237,6 +243,16 @@ def _slip_names() -> set:
         return set()
 
 
+def _slip_note(order_status: Any) -> str:
+    """Why an order has no packing slip, in words a person can act on (shown instead of a bare "None yet")."""
+    st = str(order_status or "").upper()
+    if st in ("SHIPPED", "DELIVERED", "COMPLETE", "COMPLETED"):
+        return "No packing slip was made for this order. Make one from the order's documents tab."
+    if st in ("SAGE_ERROR", "FAILED", "BLOCKED"):
+        return "No packing slip yet: fix the order's problem first, then make the slip."
+    return "No packing slip yet. It is made when the order is ready to ship."
+
+
 def _has_slip(so: Any, stored: Any, names: set) -> bool:
     """A slip exists when the stored path points at a file, or, when it is empty or stale, a file named packing_slip_SO_<number>.pdf is in the slip folder (the same name the download uses)."""
     try:
@@ -268,6 +284,7 @@ def get_order(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Order {so_number} not found.")
     slip = order.pop("packing_slip_path", None)
     order["has_packing_slip"] = _has_slip(order.get("sales_order_number"), slip, _slip_names())
+    order["packing_slip_note"] = None if order["has_packing_slip"] else _slip_note(order.get("status"))
     _attach_job([order])
     order["min_margin_pct"] = float(settings.MIN_GROSS_MARGIN_PCT)
     from app.core.money_view import hide_order
@@ -334,6 +351,15 @@ class DispatchRequest(BaseModel):
     recipient_email: Optional[str] = None
     freight_terms: str = "Prepaid & Add"
     currency: str = "USD"
+
+    @field_validator("currency", mode="before")
+    @classmethod
+    def _usd_only(cls, v):
+        from app.core.usd import only_usd
+
+        return only_usd(v, blank_ok=False)
+
+
 
 
 @router.post(

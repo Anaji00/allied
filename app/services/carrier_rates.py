@@ -17,6 +17,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from app.core.clock import business_today
 from app.config import settings
 
 REGIONS = ("any", "domestic", "canada", "international")
@@ -119,7 +120,7 @@ def check_fields(data: Dict[str, Any], partial: bool = False) -> Dict[str, Any]:
             out["as_of"] = date.fromisoformat(str(data["as_of"])).isoformat() if data["as_of"] else None
         except ValueError:
             raise RateCardError("The checked date must look like 2026-11-05.")
-        if out["as_of"] and out["as_of"] > date.today().isoformat():
+        if out["as_of"] and out["as_of"] > business_today().isoformat():
             raise RateCardError("A price can't have been checked in the future.")
     if "note" in data:
         out["note"] = str(data["note"] or "")[:300]
@@ -155,7 +156,7 @@ def update(line_id: str, data: Dict[str, Any]) -> Dict[str, Any]:
             if r["id"] == line_id:
                 r.update(fields)
                 if any(k in fields for k in ("rate_usd", "per_lb_usd")) and "as_of" not in fields:
-                    r["as_of"] = date.today().isoformat()   # a person just typed a price: that is a check
+                    r["as_of"] = business_today().isoformat()   # a person just typed a price: that is a check
                 _save(lines)
                 return r
     raise LookupError(f"No rate line '{line_id}'.")
@@ -163,7 +164,7 @@ def update(line_id: str, data: Dict[str, Any]) -> Dict[str, Any]:
 
 def confirm(line_id: str) -> Dict[str, Any]:
     """'I checked this price today': stamps today's date without changing the price."""
-    return update(line_id, {"as_of": date.today().isoformat()})
+    return update(line_id, {"as_of": business_today().isoformat()})
 
 
 def remove(line_id: str) -> None:
@@ -178,7 +179,7 @@ def remove(line_id: str) -> None:
 def age_days(line: Dict[str, Any], today: Optional[date] = None) -> Optional[int]:
     if not line.get("as_of"):
         return None
-    return ((today or date.today()) - date.fromisoformat(line["as_of"])).days
+    return ((today or business_today()) - date.fromisoformat(line["as_of"])).days
 
 
 def describe(line: Dict[str, Any], today: Optional[date] = None) -> str:

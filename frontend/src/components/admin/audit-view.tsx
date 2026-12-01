@@ -69,13 +69,14 @@ const nameOf = (email: string | null) =>
     : 'The system';
 
 /** One plain sentence for a row: the server's own where it sends one, otherwise who, what and which record. Never raw data. */
-const SECURITY = /refresh (refused|reuse)/i;
+const SECURITY = /refresh (refused|reuse)|token refresh|access token renewed/i;
 const isSecurity = (e: Entry) => SECURITY.test(`${e.text ?? ''} ${e.detail ?? ''} ${e.action ?? ''}`);
 
 function sentence(e: Entry) {
   const raw = `${e.text ?? ''} ${e.detail ?? ''} ${e.action ?? ''}`;
   if (/refresh reuse/i.test(raw))
     return 'A sign-in token was used twice; every session of this person was ended. Usually a stale browser tab.';
+  if (/token refresh|access token renewed/i.test(raw)) return 'A sign-in was renewed in the background.';
   if (/refresh refused/i.test(raw))
     return 'A sign-in renewal was refused because that sign-in had already ended. Usually a stale browser tab.';
   if (e.text) return e.text;

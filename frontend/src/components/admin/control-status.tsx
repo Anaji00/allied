@@ -45,7 +45,7 @@ type Tile = {
 };
 
 /**
- * The Control room at a glance: what needs attention now (each box opens the screen that fixes it) and a live picture of freight.
+ * The Admin at a glance: what needs attention now (each box opens the screen that fixes it) and a live picture of freight.
  * Boxes whose numbers the server cannot give yet are left out rather than shown as zero.
  */
 export function ControlStatus() {
@@ -243,9 +243,9 @@ export function ControlStatus() {
         </section>
       }
       {ships && (
-        <section className="grid gap-2 rounded-lg border bg-card p-4" aria-label="Freight and shipping">
+        <section className="grid gap-2 rounded-lg border bg-card p-4" aria-label="Shipping">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-sm font-semibold">Freight and shipping</h2>
+            <h2 className="text-sm font-semibold">Shipping</h2>
             <Link href="/logistics" className="ml-auto text-xs underline underline-offset-2">
               Open the shipments
             </Link>

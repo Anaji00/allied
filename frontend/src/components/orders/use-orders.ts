@@ -42,6 +42,8 @@ export type Order = {
   sage_po_exported_at?: string | null;
   internal_notes?: string | null;
   has_packing_slip?: boolean;
+  /** Why there is no packing slip (null when there is one). */
+  packing_slip_note?: string | null;
   min_margin_pct?: number;
 };
 

@@ -272,8 +272,8 @@ def test_bill_match_needs_staff_and_an_unknown_po_is_404(api):
     r, j, po = _job()
     assert api("get", f"/purchase-orders/{po['id']}/bill-match", role=None).status_code in (401, 403)
     assert api("get", f"/purchase-orders/{po['id']}/bill-match", role="VIEWER").status_code == 403
-    assert api("get", "/purchase-orders/99999999/bill-match", role="OPERATOR").status_code == 404
-    assert api("get", f"/purchase-orders/{po['id']}/bill-match", role="OPERATOR").status_code == 200
+    assert api("get", "/purchase-orders/99999999/bill-match", role="MANAGER").status_code == 404
+    assert api("get", f"/purchase-orders/{po['id']}/bill-match", role="MANAGER").status_code == 200 and api("get", f"/purchase-orders/{po['id']}/bill-match", role="OPERATOR").status_code == 403
 
 
 def test_bills_match_only_this_po_number_with_case_and_outer_whitespace_ignored():

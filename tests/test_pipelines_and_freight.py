@@ -16,6 +16,12 @@ from tests.conftest import staff_token
 MGR = {"email": "mgr.pipe@allied.test", "role": "MANAGER"}
 
 
+
+@pytest.fixture(autouse=True)
+def _variance_on(monkeypatch):
+    monkeypatch.setattr(settings, "FREIGHT_VARIANCE_ENABLED", True)         # the flag is off by default (the owner's decision); these tests are about how it works when on
+
+
 def _ship(container=None, ref=None):
     tag = uuid.uuid4().hex[:5].upper()
     with SessionLocal() as db:

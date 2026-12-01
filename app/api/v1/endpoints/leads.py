@@ -4,7 +4,7 @@ from typing import Any, Dict, List
 from app.core.security import require_manager, require_operator, require_viewer
 from app.services import leads as svc
 from app.api.v1.view_models import DoNotContactRow, Lead, LeadDraft, LeadOutreachRow, LeadPage, LeadSuggestion, LeadSummary
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from app.services.lead_agent import (
@@ -188,6 +188,17 @@ def remove_dnc(dnc_id: int, _user: dict = Depends(require_manager)) -> Dict[str,
 @router.get("/suggestions", summary="Leads Allied already has in its own history: lapsed customers, quotes not won, reorders due, each with the sentence that explains it", response_model=List[LeadSuggestion])
 def lead_suggestions(_user: dict = Depends(require_operator)) -> List[Dict[str, Any]]:
     return svc.suggestions(_user.get("role") in ("MANAGER", "ADMIN"))
+
+
+@router.post("/{lead_id}/make-customer", summary="Make a customer account from this lead, or link it to an existing account ({account_id?, sage_customer_id?, owner?, mark_won?, force_new?, reason?}); nothing is sent, nothing is written to Sage or monday, the lead is kept and its status changes only when mark_won is true")
+def make_customer(lead_id: int, body: Dict[str, Any] = Body(default={}), user: dict = Depends(require_operator)) -> Dict[str, Any]:
+    from app.services import lead_customers
+
+    try:
+        return lead_customers.make_customer(lead_id, body, user)
+    except lead_customers.MakeCustomerError as exc:
+        detail: Any = {"message": exc.message, **exc.extra} if exc.extra else exc.message
+        raise HTTPException(status_code=exc.status, detail=detail)
 
 
 @router.post("/suggestions/{suggestion_id}/make-lead", summary="Make a lead from a suggestion", status_code=201)

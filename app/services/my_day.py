@@ -658,7 +658,7 @@ def call_to_job(job: str, transcript: str, user: Dict[str, Any], from_number: st
     card = agent._propose(TOOLS["add_call_note"], {"job": j["ref"], "note": note}, user)
     return {"job": j["ref"], "action_id": card["id"], "status": "PENDING", "note": note, "suggestion_id": suggestion_id,
             "summary": {"caller": summary.caller_name, "company": summary.company, "reason": summary.reason, "callback_needed": summary.callback_needed, "urgency": summary.urgency,
-                        "po_numbers": summary.po_numbers, "action_items": summary.action_items},
+                        "po_numbers": summary.po_numbers, "action_items": summary.action_items, "follow_ups": list(getattr(summary, "follow_ups", None) or [])},
             "message": f"A draft note for {j['ref']} is waiting for you to confirm. Nothing was posted or sent.",
             "confirm": {"label": "Post the note", "method": "POST", "path": f"/api/v1/assistant/actions/{card['id']}", "body": {"confirm": True}},
             "dismiss": {"label": "Dismiss", "method": "POST", "path": f"/api/v1/assistant/actions/{card['id']}", "body": {"confirm": False}}}

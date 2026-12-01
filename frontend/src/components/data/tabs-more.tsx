@@ -14,6 +14,7 @@ export function TabsWithMore<T extends string>({
   onChange,
   label,
   moreHint,
+  moreLabel = 'More…',
 }: {
   tabs: readonly (readonly [T, ReactNode])[];
   /** How many tabs stay in view. */
@@ -23,6 +24,8 @@ export function TabsWithMore<T extends string>({
   label: string;
   /** Shown on the More menu itself, e.g. "2 need you", so something waiting inside is not out of sight. */
   moreHint?: string;
+  /** The closed menu's own words, for example "Advanced…". */
+  moreLabel?: string;
 }) {
   const main = tabs.slice(0, show);
   const more = tabs.slice(show);
@@ -37,7 +40,7 @@ export function TabsWithMore<T extends string>({
         onChange={(e) => e.target.value && onChange(e.target.value as T)}
         className={`mb-1 h-8 w-auto text-xs ${inMore ? 'border-foreground font-medium' : 'text-muted-foreground'}`}
       >
-        <option value="">{moreHint ? `More… (${moreHint})` : 'More…'}</option>
+        <option value="">{moreHint ? `${moreLabel} (${moreHint})` : moreLabel}</option>
         {more.map(([t, text]) => (
           <option key={t} value={t}>
             {text}

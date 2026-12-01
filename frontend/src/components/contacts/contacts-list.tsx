@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
 import { EmptyState, RowsSkeleton } from '@/components/data/states';
 import { Input } from '@/components/ui/input';
@@ -9,6 +10,8 @@ import { date } from '@/lib/format';
 
 type Contact = {
   ref: string;
+  /** The id of the company page (kind:ref); null when the row has nothing to build it from. */
+  account_id?: string | null;
   name: string;
   email?: string | null;
   phone?: string | null;
@@ -33,6 +36,18 @@ export function ContactsList({ kind }: { kind: 'customer' | 'vendor' | 'carrier'
       return res?.ok ? ((await res.json()) as { items: Contact[]; total: number }) : null;
     },
     retry: false,
+  });
+  // Company pages exist for companies on the master list. A name links only when the server gave it an id.
+  const accounts = useQuery({
+    queryKey: ['accounts', kind],
+    retry: false,
+    staleTime: 60_000,
+    queryFn: async (): Promise<Record<string, string>> => {
+      const res = await authFetch(`/api/v1/accounts?kind=${kind}&limit=1000`, { cache: 'no-store' }).catch(() => null);
+      if (!res?.ok) return {};
+      const body = (await res.json().catch(() => null)) as { items?: { id: string; name: string }[] } | null;
+      return Object.fromEntries((body?.items ?? []).map((a) => [a.name.trim().toLowerCase(), a.id]));
+    },
   });
   if (list.isPending) return <RowsSkeleton rows={6} />;
   if (!list.data) return <EmptyState title="Not available yet">The list of {kind}s shows here once it is switched on.</EmptyState>;
@@ -64,7 +79,18 @@ export function ContactsList({ kind }: { kind: 'customer' | 'vendor' | 'carrier'
             <tbody>
               {rows.map((c) => (
                 <tr key={c.ref} className="border-t">
-                  <td className="px-3 py-2 font-medium">{c.name}</td>
+                  <td className="px-3 py-2 font-medium">
+                    {(c.account_id ?? accounts.data?.[c.name.trim().toLowerCase()]) ? (
+                      <Link
+                        href={`/contacts/${encodeURIComponent((c.account_id ?? accounts.data?.[c.name.trim().toLowerCase()]) as string)}`}
+                        className="underline-offset-2 hover:underline"
+                      >
+                        {c.name}
+                      </Link>
+                    ) : (
+                      c.name
+                    )}
+                  </td>
                   <td className="px-3 py-2 text-muted-foreground">
                     {[c.contact, c.email, c.phone].filter(Boolean).join(' · ') || '–'}
                     {c.email_purpose && <span className="block text-xs">{c.email_purpose}</span>}

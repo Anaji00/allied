@@ -26,16 +26,16 @@ def H(role="MANAGER"):
 
 def test_due_rows_carry_the_job_and_the_po_number_so_each_row_opens_its_job(client):
     job_id, po_id, tag = _world()
-    payments.create_schedule(po_id, "30/50/20", MGR, currency="CNY")
+    payments.create_schedule(po_id, "30/50/20", MGR, currency="USD")
     payments.fire(po_id, "PO_ISSUED", MGR)
     rows = client.get("/api/v1/payments/due", headers=H()).json()["due"]
     row = next(r for r in rows if r["po_id"] == po_id)
-    assert row["job_id"] == job_id and row["job_ref"] == f"JOB-SYN-{tag}" and row["po_number"] == f"PO{tag}" and row["currency"] == "CNY"
+    assert row["job_id"] == job_id and row["job_ref"] == f"JOB-SYN-{tag}" and row["po_number"] == f"PO{tag}" and row["currency"] == "USD"
 
 
 def test_schedules_by_vendor_show_terms_paid_left_and_the_next_step_and_are_for_managers(client):
     job_id, po_id, tag = _world("1000.00")
-    payments.create_schedule(po_id, "30/50/20", MGR, currency="CNY")
+    payments.create_schedule(po_id, "30/50/20", MGR, currency="USD")
     payments.fire(po_id, "PO_ISSUED", MGR)
     out = client.get("/api/v1/payments/schedules", headers=H()).json()
     s = next(x for x in out["schedules"] if x["po_id"] == po_id)

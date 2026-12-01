@@ -24,6 +24,7 @@ from zoneinfo import ZoneInfo
 import httpx
 from sqlalchemy import String, cast, func, or_
 
+from app.core.clock import business_tz
 from app.config import settings
 from app.core.database import SessionLocal
 from app.core import status_words
@@ -38,7 +39,7 @@ _lock = threading.Lock()
 
 
 def now_local() -> datetime:
-    return datetime.now(ZoneInfo(settings.BUSINESS_TZ))
+    return datetime.now(business_tz())
 
 
 def today() -> date:
@@ -391,7 +392,7 @@ def _as_dict(r: NotificationDB) -> Dict[str, Any]:
 
 def _aware(dt: Optional[datetime]) -> Optional[datetime]:
     """A time with no zone is read as local business time (so 9am typed in Chicago is 9am Chicago, not UTC)."""
-    return dt if dt is None or dt.tzinfo else dt.replace(tzinfo=ZoneInfo(settings.BUSINESS_TZ))
+    return dt if dt is None or dt.tzinfo else dt.replace(tzinfo=business_tz())
 
 
 def _like_safe(text: str) -> str:

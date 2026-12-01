@@ -14,7 +14,7 @@ import math
 import re
 from typing import Any, Dict, List, Optional, Tuple
 import uuid
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.config import settings
 from app.services import fx
@@ -151,7 +151,14 @@ class LogisticsDispatchRequest(BaseModel):
     tracking_number: Optional[str] = None
     recipient_email: Optional[str] = None
     freight_terms: str = "Prepaid & Add"
-    currency: str = "USD"  # USD, CAD, CNY
+    currency: str = "USD"  # US dollars only (the owner's decision); anything else is refused in plain words
+
+    @field_validator("currency", mode="before")
+    @classmethod
+    def _usd_only(cls, v):
+        from app.core.usd import only_usd
+
+        return only_usd(v, blank_ok=False)
 
 
 class LogisticsDispatchResult(BaseModel):

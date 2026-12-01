@@ -54,6 +54,14 @@ function lastBoard() {
   }
 }
 
+const IDLE_DAYS = 90;
+/** A board nobody has changed for 90 days. The server must say when it last changed; without that nothing is folded away. */
+const isIdle = (b: { last_changed_at?: string | null }) => {
+  const t = b.last_changed_at ? Date.parse(b.last_changed_at) : NaN;
+  // Reading the clock here is fine: it only decides which chips are folded.
+  return Number.isFinite(t) && Date.now() - t > IDLE_DAYS * 86_400_000;
+};
+
 export function BoardsView() {
   const boards = useBoards();
   const list = useMemo(
@@ -98,27 +106,51 @@ export function BoardsView() {
   return (
     <div className="grid min-w-0 grid-cols-1 gap-3">
       <div role="group" aria-label="Board" className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1">
-        {list.map((b) => (
-          <button
-            key={b.board_id}
-            type="button"
-            aria-pressed={b.board_id === boardId}
-            title={b.name}
-            onClick={() => {
-              if (b.board_id === boardId) return;
-              void setChosen(b.board_id);
+        {list
+          .filter((b) => b.board_id === boardId || !isIdle(b))
+          .map((b) => (
+            <button
+              key={b.board_id}
+              type="button"
+              aria-pressed={b.board_id === boardId}
+              title={b.name}
+              onClick={() => {
+                if (b.board_id === boardId) return;
+                void setChosen(b.board_id);
+                void setBoardState(CLEARED);
+              }}
+              className={cn(
+                'inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-sm whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                b.board_id === boardId
+                  ? 'border-foreground bg-foreground text-background'
+                  : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+              )}
+            >
+              {b.name}
+            </button>
+          ))}
+        {list.some((b) => b.board_id !== boardId && isIdle(b)) && (
+          <NativeSelect
+            aria-label="More boards"
+            title="Boards with no change for 90 days"
+            value=""
+            onChange={(e) => {
+              if (!e.target.value) return;
+              void setChosen(e.target.value);
               void setBoardState(CLEARED);
             }}
-            className={cn(
-              'inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-sm whitespace-nowrap outline-none focus-visible:ring-2 focus-visible:ring-ring',
-              b.board_id === boardId
-                ? 'border-foreground bg-foreground text-background'
-                : 'text-muted-foreground hover:bg-muted hover:text-foreground',
-            )}
+            className="h-9 w-auto shrink-0 rounded-full text-sm text-muted-foreground"
           >
-            {b.name}
-          </button>
-        ))}
+            <option value="">More boards…</option>
+            {list
+              .filter((b) => b.board_id !== boardId && isIdle(b))
+              .map((b) => (
+                <option key={b.board_id} value={b.board_id}>
+                  {b.name}
+                </option>
+              ))}
+          </NativeSelect>
+        )}
       </div>
       {board.isPending ? (
         <RowsSkeleton rows={10} />

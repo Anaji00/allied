@@ -10,6 +10,7 @@ import { ToneBadge } from '@/components/data/tone-badge';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/context/AuthContext';
 import { date, money } from '@/lib/format';
+import { MakeCustomer } from './make-customer';
 import { STAGES, leads, scoreTone, type Draft, type Lead } from './api';
 import { useLeadList, useLeadSettings, useSuggestions, useSummary } from './use-leads';
 
@@ -200,6 +201,7 @@ function LeadRow({
           <Button size="sm" disabled={Boolean(blocked || !l.email) || outreach.isPending} onClick={() => outreach.mutate()}>
             {outreach.isPending && <Loader2 className="animate-spin" />} Write an email
           </Button>
+          {l.company && <MakeCustomer lead={l} onDone={onChanged} />}
           {!l.sequence?.name && !blocked && l.email && (
             <Button size="sm" variant="outline" disabled={sequence.isPending} onClick={() => sequence.mutate()}>
               Start follow-ups

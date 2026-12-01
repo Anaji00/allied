@@ -115,6 +115,15 @@ def get_for_po(po_id: int) -> Optional[Dict[str, Any]]:
         return _schedule(db, s) if s else None
 
 
+def _usd(currency: Any) -> Optional[str]:
+    from app.core.usd import only_usd
+
+    try:
+        return only_usd(currency)
+    except ValueError as exc:
+        raise PaymentError(422, str(exc))
+
+
 def create_schedule(po_id: int, terms: Any, user: Dict[str, Any], total: Any = None, currency: str = "", triggers: Optional[List[str]] = None, labels: Optional[List[str]] = None, confirm_reason: str = "") -> Dict[str, Any]:
     """The tranches for a PO. total defaults to the PO's own lines; a PO with payments already recorded keeps its schedule (cancel it first)."""
     pcts = parse_terms(terms)
@@ -140,7 +149,7 @@ def create_schedule(po_id: int, terms: Any, user: Dict[str, Any], total: Any = N
             old.status = "REPLACED"
             for t in db.query(PaymentTrancheDB).filter(PaymentTrancheDB.schedule_id == old.id, PaymentTrancheDB.status != "PAID").all():
                 t.status = "VOID"                                                   # a replaced schedule's payments can no longer be paid
-        s = PaymentScheduleDB(po_id=po_id, job_id=po.job_id, vendor=po.vendor, currency=(currency or "").upper()[:3] or None, total=amount,
+        s = PaymentScheduleDB(po_id=po_id, job_id=po.job_id, vendor=po.vendor, currency=_usd(currency), total=amount,
                               terms_code="/".join(format(p.normalize(), "f") for p in pcts), status="ACTIVE", created_by=user.get("email"))
         db.add(s)
         db.flush()

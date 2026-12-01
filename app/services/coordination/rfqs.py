@@ -149,7 +149,7 @@ def bucket(age: float) -> str:
 
 def list_rfqs(open_only: bool = True, owner: Optional[str] = None, limit: int = 200) -> List[Dict[str, Any]]:
     with SessionLocal() as db:
-        q = db.query(RfqDB)
+        q = db.query(RfqDB).filter(RfqDB.retired_at.is_(None))
         if open_only:
             q = q.filter(RfqDB.status.in_(OPEN))
         if owner:
@@ -359,7 +359,9 @@ def _update(rfq: Any, changes: Dict[str, Any], user: Dict[str, Any]) -> Dict[str
                 raise ValueError("Quote amount cannot be negative.")
             row.quote_amount = amount.quantize(Decimal("0.01"))
         if changes.get("quote_currency") not in (None, ""):
-            cur = str(changes["quote_currency"]).strip().upper()
+            from app.core.usd import only_usd
+
+            cur = only_usd(changes["quote_currency"])                                   # US dollars only: any other currency is refused in plain words (a ValueError)
             if cur not in ("USD", "CAD", "CNY") and cur not in {str(k).upper() for k in (settings.FX_RATES or {})}:
                 raise ValueError(f"Quote currency '{cur[:6]}' is not one the app knows (USD, CAD, CNY).")
             row.quote_currency = cur

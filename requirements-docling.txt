@@ -1,0 +1,4 @@
+# Optional: the Docling document reader (MIT). Installed only when the image is built with WITH_DOCLING=1 (see Dockerfile).
+# CPU-only PyTorch, so the image does not carry the multi-gigabyte CUDA build.
+--extra-index-url https://download.pytorch.org/whl/cpu
+docling>=2.154,<3

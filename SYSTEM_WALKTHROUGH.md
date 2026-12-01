@@ -4,6 +4,8 @@
 
 **In one sentence:** one system follows every job from the customer's first email to the delivered shipment, does the repeat office work, and stops mistakes before they cost money. monday.com stays the place where projects are listed and Sage 50 stays the books.
 
+*Updated 1 Dec 2026 to match the code: see "Added since the last update" below. Screens named here can have moved into tabs; the menu is the guide.*
+
 ---
 
 ## Ready now, and one step away
@@ -17,6 +19,7 @@
 | Every email waits for a person to approve | Add everyone's name, email and phone for alerts; real passwords and the dollar limit |
 | Paste an email or a scanned PO and get a filled form to check (new: the live back end has it; shown from the demonstration copy) | Try the reading on Allied's real emails and scans |
 | Customer details taken off drawings before a vendor sees them; vendor payments in steps; landed cost (new: the live back end has it; shown from the demonstration copy) | A trial on real exports, a monday test board and a Sage sample company |
+| Quote sheets with three price options per item and a customer quote draft; a page for each company; old quotes you can chase, close or keep; unbilled work and delivery papers to chase (see "Added since the last update") | Try them on one real quote and one real job; the Sage quote import file is switched off until you choose to turn it on |
 
 ---
 
@@ -179,7 +182,7 @@ The menu has four views, and the first screen after sign-in is **Today**.
 | **Secretary: Today** | One list of what needs you. Each row is one sentence with one button (Approve, Open, Send it). The morning brief sits on top, then "who owes what" with how long each person has had the ball, then your drafts, each showing who it goes to and its first line. |
 | **Secretary: Email** | The mail queue and your drafts waiting for your OK. Until the mailbox is connected it says so plainly. |
 | **Secretary: Orders & Sage** | Quote requests, sales orders and purchase orders in one place, packing slips, and the Sage files. "Needs a person" holds supplier bills and order emails. |
-| **Secretary: Contacts and Sales** | Vendors (with their next step), customers (with their quote contact), carriers, leads, and equipment wear and quotes. |
+| **Secretary: Contacts and Sales** | Companies (customers, vendors and forwarders), each with its own page: its people, open work and a timeline of what has happened. People, and the names to tidy. Under Sales: the lead engine, and equipment wear and quotes. |
 | **Boards** | Every monday board as a grid you can edit: click a cell, type, add rows and columns, paste from Excel, undo. The **Jobs** board comes first. Changes wait in a bar until a manager sends them, and nothing is sent while monday is read-only. |
 | **Toolkit** | Seventeen tools: read and write, check, look up, record. Each says whether it uses AI. |
 | **Admin** | System health ("Is the database file sound?", backups, "Set these first"), Logistics (shipments, quiet ones flagged), People and alerts, and the Audit trail. |
@@ -205,7 +208,7 @@ Each day someone downloads the two **Sage import files** (sales orders and vendo
 
 ## Where AI helps, and where it doesn't
 
-The AI runs on Groq's free service. It costs nothing and answers in a few seconds, but it has daily limits, and when it is busy the screen says so. What it reads (emails, drawings, call recordings) is sent to Groq's US servers.
+The AI runs on Groq's free service. It costs nothing and answers in a few seconds, but it has daily limits, and when it is busy the screen says so. Before any text goes to Groq, a masking step replaces customer and vendor names, emails, phone numbers, order and part numbers, money, percentages and payment terms with placeholders and puts them back on the way home; a preview shows exactly what the AI would be allowed to see. The rest of what it reads (email text, drawings, call recordings) is still sent to Groq's US servers. AI can also be switched off, leaving rules and templates only.
 
 **It helps with:** translating instructions for the two engineers, reading incoming emails and suggesting a reply, comparing drawings, and summarising phone calls.
 
@@ -258,10 +261,30 @@ These are finished in the code and tested on made-up data. They are **not live**
 
 ---
 
+## Added since the last update (built in the code; try each on the demo copy before showing it)
+
+**Quote sheets.** For a quote, read the vendor's quote into a sheet (or type or paste the items). Each item gets its cost, a tariff only when the vendor is outside the US, Allied's own tax, a share of the freight (split by weight, then by value, then equally), and three prices for a person to choose from. A person can override one price with a note. Choosing a price and approving the sheet are recorded, and only approvers can do them. From an approved sheet you get a customer quote PDF, an Excel workbook, a draft email to the customer, and the quote laid out in the order Sage 50's Quotes screen uses. The Sage quote import file is switched off on purpose: it is a preview until you decide to turn it on.
+
+**A page for each company.** Customers, vendors and forwarders each have a page with their people, open jobs, quotes, orders, purchase orders and shipments, the plants and parts, and a timeline of emails, quotes, jobs and notes.
+
+**Old quotes: chase, close or keep.** Quotes sent and not answered for 30 days or more are listed oldest first. For each one a person chooses: make a follow-up draft (waiting for approval), close it as lost with a reason, or leave it for more days. Nothing is chased or closed automatically.
+
+**Unbilled work and cash.** A list of delivered work with no invoice in the Sage file, oldest first, and cash in against cash out for each job (managers).
+
+**Delivery papers and vendor questions.** Delivered shipments still waiting for proof of delivery or the freight invoice are listed, with a draft to the forwarder, and a delivery paper you already have can be filed to the shipment. Vendors who wrote back with a question are listed so the question is answered.
+
+**Lead engine.** Leads are kept, with a stage, a score and the reason they are on the list. The best ones come from Allied's own history: customers whose parts will wear out soon, customers who stopped ordering, and quotes that never got an answer. Outreach and follow-ups are drafts for a person to approve, a do-not-contact list is enforced, and web search is switched off unless the owner turns it on.
+
+**Reply drafts for mail.** In Email, a reply can be drafted from a rule or template, or by the AI when a person has switched that on for themselves. It is a draft waiting for approval, and it says where it came from.
+
+---
+
 ## Plain meanings
 
 | Word | Means |
 |---|---|
+| **Quote sheet** | The working sheet for a customer quote: each item's cost, the tariff and tax, the freight share and three prices to choose from |
+| **Masking** | Swapping names, numbers and money for placeholders before any text goes to the AI, then putting them back |
 | **RFQ** | A customer asking "what would you charge to make this?" |
 | **Vendor / forwarder** | The factory that makes the part / the freight company that ships it |
 | **Port free time** | Days the shipping line lets a container sit at the port before charging daily storage |
@@ -282,7 +305,7 @@ These are finished in the code and tested on made-up data. They are **not live**
 - **What it costs to run each month and who looks after it.** The AI is free; the system runs on one office computer. The maintenance arrangement is for you to agree, so no figure is given in this document.
 - **How much time it saves.** The saving depends on how long an order takes by hand today. Measure one real week before quoting a number.
 - **Translation is a help, not a ruling.** Comments are translated for the Mandarin and Vietnamese engineers, the original is always one tap away, and uncertain terms are marked.
-- **The AI reads email text on Groq's US servers.** Groq can be set to keep nothing (zero data retention). Decide the policy before real customer mail is read.
+- **The AI reads email text on Groq's US servers, after names, numbers and money are masked.** The masking is built and on, but it has not been checked on Allied's real mail. Groq can be set to keep nothing (zero data retention). Decide the policy before real customer mail is read.
 - **Who holds which role** (viewer, operator, manager, administrator) is decided by Allied; the demonstration accounts are examples.
 
 ---

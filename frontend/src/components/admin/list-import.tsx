@@ -12,7 +12,7 @@ import { authFetch, fetchCSVTemplates } from '@/lib/api';
 const LIST_TYPES = [
   ['ITEMS', 'Products'],
   ['CUSTOMERS', 'Customer accounts'],
-  ['VENDORS', 'Suppliers'],
+  ['VENDORS', 'Vendors'],
   ['ORDERS_BATCH', 'A batch of customer orders'],
 ] as const;
 
@@ -149,7 +149,7 @@ export function ListImport() {
       <div className="grid gap-0.5">
         <h2 className="text-sm font-semibold">Update lists from a spreadsheet</h2>
         <p className="text-xs text-muted-foreground">
-          Add or change products, customers or suppliers, or bring in a batch of orders, from a CSV file. You see what will happen first.
+          Add or change products, customers or vendors, or bring in a batch of orders, from a CSV file. You see what will happen first.
         </p>
       </div>
       <div className="flex flex-wrap items-end gap-2">

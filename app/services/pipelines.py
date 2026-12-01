@@ -10,6 +10,7 @@ from decimal import Decimal, InvalidOperation
 from html.parser import HTMLParser
 from typing import Any, Dict, List, Optional
 
+from app.core.clock import business_today
 from app.config import settings
 from app.core.audit import audit_log
 from app.core.database import SessionLocal
@@ -79,7 +80,7 @@ def read_date(text: str) -> Dict[str, Any]:
         found = date(y, mo, d)
     except ValueError:
         return {"iso": None, "ambiguous": False}
-    today = date.today()
+    today = business_today()
     if not (today - timedelta(days=366) <= found <= today + timedelta(days=3 * 366)):               # a date a century away is a typo or a hostile row, never a shipping date
         return {"iso": None, "ambiguous": False}
     return {"iso": found.isoformat(), "ambiguous": False}
@@ -189,7 +190,7 @@ def parse_forwarder_digest(text: str) -> Dict[str, Any]:
     """Rows of a forwarder's weekly update: a container number (4 letters + 7 digits) or a booking reference, with its ETA ('ETA 2026-12-01', 'ETA: 1 Dec 2026'). A row with a date that has two readings is listed
     as ambiguous and never applied."""
     rows, ambiguous = [], []
-    today = date.today()
+    today = business_today()
     for line in clean_email_text(text).splitlines():
         ref = re.search(r"\b([A-Z]{4}\d{7})\b", line) or re.search(r"(?i)\b(?:booking|ref|reference|b/l)\s*(?:no\.?|#)?\s*[:#]?\s*([A-Z0-9][A-Z0-9\-]{5,20})\b", line)
         eta = re.search(r"(?i)\beta\b\s*[:\-]?\s*" + _DATE_RX, line)

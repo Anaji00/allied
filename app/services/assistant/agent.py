@@ -11,6 +11,7 @@ anything without the user's click.
 
 import json
 import re
+import threading
 import time
 from datetime import timedelta
 from typing import Any, Dict, List, Optional
@@ -18,7 +19,7 @@ from typing import Any, Dict, List, Optional
 from app.config import settings
 from app.core.audit import audit_log
 from app.core.database import SessionLocal
-from app.core import status_words
+from app.core import money_view, status_words
 from app.core.logging import logger
 from app.models.db_models import AssistantActionDB
 from app.services.ai.providers import AIUnavailableError, get_provider
@@ -117,14 +118,78 @@ def _precheck(tool: Tool, args: Dict[str, Any], user: Dict[str, Any]) -> str:
     return ""
 
 
+def _sane(reply: Any) -> List[Dict[str, Any]]:
+    """The tool calls of an AI reply, once the reply is known to be shaped {content: text, tool_calls: [{id, name: text, arguments}]}. Anything else is the AI engine failing
+    (a plain 503), never a crash: a model or a proxy that returns a number, a list, a null call or a nameless call is not a thing the loop can run."""
+    bad = AIUnavailableError("The AI sent a reply I could not read. Try again in a moment.")
+    if not isinstance(reply, dict) or not isinstance(reply.get("content") or "", str):
+        raise bad
+    calls = reply.get("tool_calls") or []
+    if not isinstance(calls, list):
+        raise bad
+    for c in calls:
+        if not isinstance(c, dict) or not isinstance(c.get("name"), str) or not c["name"]:
+            raise bad
+        if not isinstance(c.get("id"), str) or not c["id"]:
+            c["id"] = "call-" + c["name"][:40]
+        if "arguments" not in c:
+            c["arguments"] = {}
+    return calls
+
+
+_EDIT_LOCK = threading.Lock()      # one edit of a draft at a time: the version is read, compared and written together, so two people on the same old copy cannot both win
+
+
+class StaleDraft(ValueError):
+    """The draft was changed after the person opened it: their copy is out of date (a 409)."""
+
+
+def draft_version(row: AssistantActionDB) -> str:
+    """A short fingerprint of what a draft says now (its fields and summary): it changes with every edit, so an edit or a send made from an older copy can be refused."""
+    import hashlib
+
+    return hashlib.sha1(json.dumps([row.args or {}, row.summary or ""], sort_keys=True, default=str).encode("utf-8")).hexdigest()[:12]
+
+
+_COST_KEYS = set(money_view.PO_LINE_KEYS) | {"total", "vendor_total"}
+# Deny by shape: a key that names money in any spelling (unit_cost, unitCost, price_each, total_cost, approval_limit, vendorPrice ...) or a text that carries an amount is hidden
+# from anyone who may not see PO money, so a key nobody has thought of yet cannot leak.
+_MONEY_KEY = re.compile(r"cost|price|amount|total|limit|margin|markup|expense|profit|charge|fee|budget|worth|payable|spend|paid|owed", re.I)
+_MONEY_TEXT = re.compile(r"[$€£¥]\s?\d|\d[\d,.]*\s?(?:usd|cad|cny|eur|rmb|dollars?)(?!\w)", re.I)
+
+
+def _no_costs(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {k: _no_costs(v) for k, v in value.items() if k not in _COST_KEYS and not _MONEY_KEY.search(str(k))}
+    if isinstance(value, list):
+        return [_no_costs(v) for v in value]
+    if isinstance(value, str) and _MONEY_TEXT.search(value):
+        return _MONEY_TEXT.sub("[amount hidden]", value)
+    return value
+
+
+def _view(args: Dict[str, Any], user: Dict[str, Any]) -> Dict[str, Any]:
+    """What this person may read of a draft's facts: PO prices and totals are for managers and administrators only (the same rule as the screens)."""
+    return args if money_view.sees_po_money(user) else _no_costs(args)
+
+
+def _summary_for(tool: Tool, args: Dict[str, Any], user: Dict[str, Any]) -> str:
+    shown = _view(args, user)
+    return tool.summarize(shown) if tool.summarize else f"{tool.name} {json.dumps(shown, default=str)[:400]}"
+
+
 def _propose(tool: Tool, args: Dict[str, Any], user: Dict[str, Any]) -> Dict[str, Any]:
-    summary = tool.summarize(args) if tool.summarize else f"{tool.name} {json.dumps(args)[:400]}"
+    if tool.name == "send_email":
+        from app.services import outbound_guard
+
+        outbound_guard.enforce(args)                              # a draft for a vendor or forwarder that names the customer or carries an unverified drawing is never made
+    summary = _summary_for(tool, args, user)
     with SessionLocal() as db:
         row = AssistantActionDB(user_email=user.get("email", ""), user_role=user.get("role", ""),
                                 tool=tool.name, args=args, summary=summary)
         db.add(row)
         db.commit()
-        out = {"id": row.id, "tool": tool.name, "connector": tool.connector, "summary": summary, "status": "PENDING"}
+        out = {"id": row.id, "tool": tool.name, "connector": tool.connector, "summary": summary, "status": "PENDING", "version": draft_version(row)}
     _audit(user, tool.name, args, "proposed")
     return out
 
@@ -159,14 +224,37 @@ def _plan_cards(actions: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                 buttons.insert(0, {"label": "Edit & Send Draft", "action": "edit", "action_id": a["id"]})
             buttons.append({"label": "Cancel", "action": "cancel", "action_id": a["id"]})
             kind = "proposal"
-        cards.append({"kind": kind, "title": first[:200], "summary": a["summary"][:600], "buttons": buttons, "action_id": a["id"]})
+        cards.append({"kind": kind, "title": first[:200], "summary": a["summary"][:600], "buttons": buttons, "action_id": a["id"], "version": a.get("version")})
     return cards
+
+
+# Where an answer came from, in the words a person uses; a read that worked is listed under the answer.
+_SOURCE = {
+    "find_anything": "Allied records (search)", "find_orders": "Orders", "order_detail": "Orders", "packing_slip": "Orders", "list_jobs": "Jobs", "job_detail": "Jobs",
+    "vendor_status": "Vendor jobs", "vendor_scorecard": "Vendor records", "rfq_status": "Quote requests (RFQs)", "shipment_status": "Shipments",
+    "schedule_status": "Drawing schedule (monday)", "my_alerts": "Your alerts", "mail_search": "Mail the system has read", "search_knowledge": "Allied documents",
+    "sage_lookup": "Sage 50", "sage_export_preview": "Sage export queue", "list_boards": "monday boards (app copy)", "find_board_items": "monday boards (app copy)",
+    "monday_staged": "Staged board changes", "mtr_lookup": "Material certificates", "lead_targets": "Target accounts", "exception_queue": "Review queue",
+    "reconciliation_recent": "Supplier bills", "audit_recent": "Audit trail", "notes_list": "Engineering notes", "recipes_list": "Automations",
+    "recipes_preview": "Automations", "automation_status": "Automations",
+}
+
+
+def sources_of(steps: List[Dict[str, Any]]) -> List[str]:
+    """The sources behind an answer: each read tool that worked, once, in plain words. Changes are not sources."""
+    out: List[str] = []
+    for s in steps:
+        if s.get("ok") and not s.get("proposed"):
+            label = _SOURCE.get(s.get("tool") or "")
+            if label and label not in out:
+                out.append(label)
+    return out
 
 
 def _finish(text: str, actions: List[Dict[str, Any]], steps: List[Dict[str, Any]], model: str) -> Dict[str, Any]:
     """The reply, with the cards, and one plan when several changes wait: confirm them together."""
     out: Dict[str, Any] = {"reply": text, "actions": actions, "steps": steps, "model": model,
-                           "cards": take_cards() + _plan_cards(actions)}
+                           "cards": take_cards() + _plan_cards(actions), "sources": sources_of(steps)}
     if actions:
         out["plan"] = {"action_ids": [a["id"] for a in actions], "count": len(actions), "confirm_all": len(actions) > 1}
     return out
@@ -213,7 +301,7 @@ def chat(messages: List[Dict[str, Any]], user: Dict[str, Any], progress=None) ->
     proposed: set = set()
     for _ in range(max(1, settings.ASSISTANT_MAX_STEPS)):
         reply = provider.chat(convo, specs)
-        calls = reply.get("tool_calls") or []
+        calls = _sane(reply)
         if not calls:
             text = _IMAGE.sub("", reply.get("content") or "").strip()
             if actions and not text:
@@ -269,16 +357,17 @@ def chat(messages: List[Dict[str, Any]], user: Dict[str, Any], progress=None) ->
     # Out of steps: answer from what was found, rather than dropping the lookups already done.
     try:
         final = provider.chat(convo + [{"role": "system", "content": "No more tools now. Answer from what you have."}], [])
+        _sane(final)
         text = _IMAGE.sub("", final.get("content") or "").strip()
     except AIUnavailableError:
         text = ""
     return _finish(text or "That took more lookups than I am allowed in one go. Try a narrower question.", actions, steps, provider.model)
 
 
-def edit_action(action_id: str, changes: Dict[str, Any], user: Dict[str, Any]) -> Dict[str, Any]:
+def edit_action(action_id: str, changes: Dict[str, Any], user: Dict[str, Any], version: Optional[str] = None) -> Dict[str, Any]:
     """Change a waiting proposal's fields (an email's text, say) before it is confirmed. Only the
     fields the tool declares can be changed, and only while it is still waiting."""
-    with SessionLocal() as db:
+    with _EDIT_LOCK, SessionLocal() as db:
         row = _action(action_id, user, db)
         if row.status != "PENDING":
             raise ValueError(f"This proposal is already {row.status.lower()}.")
@@ -286,6 +375,8 @@ def edit_action(action_id: str, changes: Dict[str, Any], user: Dict[str, Any]) -
             row.status, row.decided_at = "EXPIRED", workdays.now()
             db.commit()
             raise ValueError("This proposal has expired; ask again.")
+        if version and version != draft_version(row):
+            raise StaleDraft("This draft was changed after you opened it, so your edit was not saved. Reload it to see the new text, then edit again.")
         tool = all_tools().get(row.tool)
         if tool is None or not tool.write:
             raise ValueError("That action can't be edited.")
@@ -301,11 +392,16 @@ def edit_action(action_id: str, changes: Dict[str, Any], user: Dict[str, Any]) -
         missing = [r for r in tool.required if merged.get(r) in (None, "")]
         if missing:
             raise ValueError(f"{', '.join(missing)} can't be empty.")
-        row.args = merged
-        row.summary = tool.summarize(merged) if tool.summarize else row.summary
+        summary = _summary_for(tool, merged, user) if tool.summarize else row.summary
+        won = db.query(AssistantActionDB).filter(AssistantActionDB.id == row.id, AssistantActionDB.status == "PENDING").update(      # still waiting (a confirm may have just claimed it)
+            {"args": merged, "summary": summary}, synchronize_session=False)
+        if not won:
+            db.rollback()
+            raise ValueError("This proposal is no longer waiting.")
         db.commit()
-        out = {"id": row.id, "tool": row.tool, "summary": row.summary, "status": row.status,
-               "args": {k: v for k, v in merged.items() if not k.startswith("_")}}
+        db.refresh(row)
+        out = {"id": row.id, "tool": row.tool, "summary": row.summary, "status": row.status, "version": draft_version(row),
+               "args": _view({k: v for k, v in merged.items() if not k.startswith("_")}, user)}
     _audit(user, tool.name, clean, "edited")
     return out
 
@@ -342,11 +438,13 @@ def _action(action_id: str, user: Dict[str, Any], db) -> AssistantActionDB:
     return row
 
 
-def decide(action_id: str, confirm: bool, user: Dict[str, Any]) -> Dict[str, Any]:
+def decide(action_id: str, confirm: bool, user: Dict[str, Any], version: Optional[str] = None) -> Dict[str, Any]:
     with SessionLocal() as db:
         row = _action(action_id, user, db)
         if row.status != "PENDING":
             raise ValueError(f"This proposal is already {row.status.lower()}.")
+        if version and version != draft_version(row):
+            raise StaleDraft("This draft was changed after you opened it, so it was not decided. Reload it to read the new text, then send or cancel.")
         created = workdays.as_utc(row.created_at)
         if created < workdays.now() - _ttl(row):
             row.status, row.decided_at = "EXPIRED", workdays.now()
@@ -370,7 +468,7 @@ def decide(action_id: str, confirm: bool, user: Dict[str, Any]) -> Dict[str, Any
         db.commit()
         if won != 1:
             raise ValueError("This proposal was just decided by someone else.")
-        args = {k: v for k, v in row_args.items() if not k.startswith("_") or (tool_name == "send_email" and k in ("_attach", "_audience", "_origin", "_lead_id"))}      # a draft made from a job, PO or row carries its attachments, set when it was drafted and never editable
+        args = {k: v for k, v in row_args.items() if not k.startswith("_") or (tool_name == "send_email" and k in ("_attach", "_audience", "_origin", "_lead_id", "_job_id", "_rfq_id", "_po_id", "_attachments"))}      # a draft made from a job, PO or row carries its attachments, set when it was drafted and never editable
     if not confirm:
         _audit(user, tool_name, args, "cancelled")
         if row_args.get("_origin"):
@@ -485,9 +583,27 @@ def pending(user: Dict[str, Any]) -> List[Dict[str, Any]]:
                 .order_by(AssistantActionDB.created_at.desc()).limit(500).all())
         rows = [r for r in rows if _yours(r, user)]
         # The reviewer sees exactly what would go out (args), and why the system drafted it.
-        return [{"id": r.id, "tool": r.tool, "summary": r.summary, "status": r.status, "status_word": status_words.word("draft", r.status), "kind": _kind(r),
+        return [{"id": r.id, "version": draft_version(r), "tool": r.tool, "summary": r.summary, "status": r.status, "status_word": status_words.word("draft", r.status), "kind": _kind(r),
                  "from": "autopilot" if r.user_role == "AUTOPILOT" else "assistant",
-                 "args": {**{k: v for k, v in (r.args or {}).items() if not k.startswith("_")}, **({"delivery_note": note} if note and (r.args or {}).get("to") else {})},
+                 "args": {**_view({k: v for k, v in (r.args or {}).items() if not k.startswith("_")}, user), **({"delivery_note": note} if note and (r.args or {}).get("to") else {})},
                  "delivery_note": note if (r.args or {}).get("to") else None,
                  "why": list((r.args or {}).get("_why") or []), "created_at": workdays.as_utc(r.created_at).isoformat()}
                 for r in rows if workdays.as_utc(r.created_at) >= now - _ttl(r)][:500]
+
+
+def preview(action_id: str, user: Dict[str, Any]) -> Dict[str, Any]:
+    """Who a waiting draft goes to and what is attached, read before it is decided (so a bulk send can list them)."""
+    with SessionLocal() as db:
+        row = _action(action_id, user, db)
+        a = row.args or {}
+        return {"to": a.get("to") or None, "subject": a.get("subject") or None, "attachments": [str(x.get("name") or "") for x in (a.get("_attachments") or []) if isinstance(x, dict)]}
+
+
+def full(action_id: str, user: Dict[str, Any]) -> Dict[str, Any]:
+    """Everything a draft will say before it is sent: the real recipient, subject, whole text, attachment names, who it is for, and why the system drafted it."""
+    with SessionLocal() as db:
+        row = _action(action_id, user, db)
+        a = row.args or {}
+        return {"id": row.id, "version": draft_version(row), "tool": row.tool, "status": row.status, "from": "autopilot" if row.user_role == "AUTOPILOT" else "assistant", "audience": a.get("_audience") or None,
+                "to": a.get("to") or None, "subject": a.get("subject") or None, "body": a.get("body") or None, "attachments": [str(x.get("name") or "") for x in (a.get("_attachments") or []) if isinstance(x, dict)],
+                "why": list(a.get("_why") or []), "summary": row.summary, "created_at": workdays.as_utc(row.created_at).isoformat()}

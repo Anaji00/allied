@@ -29,8 +29,11 @@ import { dateTime, day, person, practice, since, words } from '@/lib/format';
 import { api, ok } from '@/lib/api/client';
 import { addVendorJob, fetchVendorJobs, syncVendorBoard, updateVendorJob } from '@/lib/opsApi';
 import { cn } from '@/lib/utils';
+import { VendorReplyDraft } from './vendor-reply-draft';
 
 type Job = {
+  /** The company page (vendor:<ref>); null when the vendor is not on the vendor list. */
+  account_id?: string | null;
   id: number;
   vendor: string;
   description?: string | null;
@@ -69,6 +72,7 @@ type Job = {
   history?: { at: string; change: string; by: string }[];
 };
 type Score = {
+  account_id?: string | null;
   vendor: string;
   otd_promise: number | null;
   otd_requested: number | null;
@@ -237,7 +241,11 @@ function Jobs({
 
   const c = data.counts ?? {};
   const columns = col.columns([
-    col.accessor('vendor', { header: 'Vendor', meta: { className: 'font-medium' } }),
+    col.accessor('vendor', {
+      header: 'Vendor',
+      meta: { className: 'font-medium' },
+      cell: (x) => <VendorName name={x.getValue()} accountId={x.row.original.account_id} />,
+    }),
     col.display({
       id: 'what',
       header: 'Order',
@@ -273,7 +281,10 @@ function Jobs({
         return <ToneBadge tone={s.tone}>{s.label}</ToneBadge>;
       },
     }),
-    col.accessor('owner_email', { header: 'Owner', cell: (x) => person(x.getValue(), employeeEmail) || '–' }),
+    col.accessor('owner_email', {
+      header: 'Owner',
+      cell: (x) => person(x.getValue(), employeeEmail) || <TakeIt job={x.row.original} />,
+    }),
     col.display({
       id: 'next',
       header: () => <span className="sr-only">Next step</span>,
@@ -399,6 +410,51 @@ function Jobs({
   );
 }
 
+/** A vendor's name; a link to its company page when the vendor is on the vendor list. */
+function VendorName({ name, accountId }: { name: string; accountId?: string | null }) {
+  if (!accountId) return <>{name}</>;
+  return (
+    <Link
+      href={`/contacts/${encodeURIComponent(accountId)}`}
+      onClick={(e) => e.stopPropagation()}
+      className="underline-offset-2 hover:underline"
+    >
+      {name}
+    </Link>
+  );
+}
+
+/** A job nobody owns yet: say so, and let the person who is looking at it take it with one press. */
+function TakeIt({ job }: { job: Job }) {
+  const client = useQueryClient();
+  const { employeeEmail, hasRole } = useAuth();
+  const take = useMutation({
+    mutationFn: () => updateVendorJob(job.id, { owner_email: employeeEmail }),
+    onSuccess: () => {
+      toast.success('It is yours now');
+      void client.invalidateQueries({ queryKey: ['vendors'] });
+    },
+    onError: (e) => toast.error('Not saved', { description: e.message }),
+  });
+  if (!hasRole('OPERATOR') || !employeeEmail) return <span className="text-muted-foreground">No owner yet</span>;
+  return (
+    <span className="inline-flex items-center gap-2 whitespace-nowrap">
+      <span className="text-muted-foreground">No owner yet</span>
+      <Button
+        size="xs"
+        variant="outline"
+        disabled={take.isPending}
+        onClick={(e) => {
+          e.stopPropagation();
+          take.mutate();
+        }}
+      >
+        Take it
+      </Button>
+    </span>
+  );
+}
+
 function JobDetail({ job: j, canEdit }: { job: Job; canEdit: boolean }) {
   const client = useQueryClient();
   const { employeeEmail } = useAuth();
@@ -442,6 +498,7 @@ function JobDetail({ job: j, canEdit }: { job: Job; canEdit: boolean }) {
           Suggested next step: {j.assessment?.next_step_suggested ?? j.next_step_suggested}
         </p>
       )}
+      {canEdit && <VendorReplyDraft jobId={j.id} />}
       <Facts
         items={[
           [
@@ -648,7 +705,11 @@ function AddJob({ open, onOpenChange, onAdded }: { open: boolean; onOpenChange: 
 
 const scol = columnHelper<Score>();
 const scoreColumns = scol.columns([
-  scol.accessor('vendor', { header: 'Vendor', meta: { className: 'font-medium' } }),
+  scol.accessor('vendor', {
+    header: 'Vendor',
+    meta: { className: 'font-medium' },
+    cell: (x) => <VendorName name={x.getValue()} accountId={x.row.original.account_id} />,
+  }),
   scol.accessor('otd_promise', {
     header: 'On time',
     meta: { align: 'right' },

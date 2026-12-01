@@ -125,3 +125,22 @@ def revoked_before(email: str) -> float:
         value = 0.0
     _revoked_cache[email] = (time.monotonic(), value)
     return value
+
+
+def end_sessions(email: str, exact: bool = False) -> None:
+    """Ends every session of this person now (sign-out, or an idle manager): their access and refresh tokens made before this second stop working. A sign-in a moment later works."""
+    import math
+
+    email = _key(email)
+    cut = time.time() if exact else float(math.floor(time.time()))      # exact: a token made in this same second dies too (the idle sign-out)
+    try:
+        with SessionLocal() as db:
+            row = db.get(RefreshStateDB, email)
+            if row is None:
+                db.add(RefreshStateDB(user_email=email, latest_jti=None, latest_exp=None, revoked_before=cut, updated_at=time.time()))
+            else:
+                row.revoked_before, row.prev_jti, row.updated_at = cut, None, time.time()
+            db.commit()
+    except SQLAlchemyError as exc:
+        logger.info(f"Sessions not ended ({type(exc).__name__})")
+    _revoked_cache.pop(email, None)

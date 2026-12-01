@@ -183,6 +183,10 @@ class VendorReply(BaseModel):
     summary: str = Field(description="What the vendor said, in one short plain sentence")
     unclear: bool = Field(description="True if the reply is vague, asks a question, or gives a range or no date")
     confidence: float = Field(ge=0, le=1)
+    kind: Literal["shipped", "new_date", "slipping", "needs_info", "photos", "proforma", "other"] = Field(
+        "other", description="What kind of reply this is: shipped (already shipped), new_date (gives a ship date), slipping (says it is late or delayed), "
+                             "needs_info (asks Allied a question or needs something from Allied), photos (sent photos), proforma (sent a proforma invoice or payment request), other")
+    question: Optional[str] = Field(None, description="When kind is needs_info: the question or request, in one short sentence, without any price or amount")
 
 
 _REPLY_SYSTEM = (
@@ -331,6 +335,42 @@ def translate(text: str, target: str, source: str = "en", actor="system"):
 # ---------------------------------------------------------------------------
 
 
+class ThreadPoint(BaseModel):
+    text: str = Field(description="One short plain sentence taken from the thread, without any price or amount")
+    source: int = Field(description="The number of the message in the thread that says it (the number in square brackets at the start of the line)")
+
+
+class ThreadSummary(BaseModel):
+    engineer_needs: List[ThreadPoint] = Field(description="What the engineers say they need")
+    blocked: List[ThreadPoint] = Field(description="What is stuck or waiting, and on whom")
+    management_decides: List[ThreadPoint] = Field(description="Questions or choices that are management's to decide")
+
+
+def summarize_thread(numbered_text: str, reference=None, actor="system"):
+    """A thread of comments and notes (already numbered, already in English where a translation exists) in three short lists, each point pointing at the message it came from."""
+    system = (
+        f"{_COMPANY} You read a job's discussion between engineers, the office and vendors and sort it for a manager into three short lists: what the engineers need, "
+        "what is blocked or waiting (and on whom), and what management must decide. Use only what the messages say; never invent. Every point cites the number of the message "
+        "it came from. Copy any dimension, tolerance or quantity exactly as written. Leave a list empty if the thread says nothing for it."
+    )
+    fenced, rule = fence(numbered_text[:24000])
+    return _run(
+        "thread_summary",
+        lambda r: f"Thread summary: {len(r.engineer_needs)} need(s), {len(r.blocked)} blocked, {len(r.management_decides)} decision(s)",
+        lambda p: p.structured(system + rule, fenced, ThreadSummary),
+        input={"thread": numbered_text[:4000]},
+        needs_review=True,  # a summary is only a reading aid: a person checks it against the messages
+        reference=reference,
+        actor=actor,
+    )
+
+
+class FollowUp(BaseModel):
+    what: str = Field(description="One thing someone must do after the call, in a short plain sentence, without any price or amount")
+    owner: Optional[str] = Field(None, description="Who does it, as said in the call (a first name, a role or 'Allied' / 'the caller'); null if nobody was named")
+    due: Optional[str] = Field(None, description="When it is due as YYYY-MM-DD, only if a date or day was actually said; otherwise null")
+
+
 class CallSummary(BaseModel):
     caller_name: str
     company: str
@@ -341,13 +381,16 @@ class CallSummary(BaseModel):
     action_items: List[str]
     callback_needed: bool
     urgency: Literal["low", "normal", "high"]
+    follow_ups: List[FollowUp] = Field(default_factory=list, description="The same action items, each with who does it and by when, only as said in the call")
 
 
 def summarize_call(transcript: str, from_number: str = "", reference=None, actor="system"):
     system = (
         f"{_COMPANY} You turn a phone call transcript into a short message for the right person. "
         "Report only what was said; never invent names, numbers or promises. A caller placing an order, "
-        "changing an order, asking for a price or complaining always needs a callback."
+        "changing an order, asking for a price or complaining always needs a callback. "
+        "List each thing someone must do in follow_ups with who does it and when it is due, using only what was said: "
+        "an owner or a date nobody mentioned stays null; never write a price in a follow-up."
     )
     fenced, rule = fence(transcript[:30000])
     system += rule

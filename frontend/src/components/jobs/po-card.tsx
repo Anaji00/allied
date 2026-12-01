@@ -8,7 +8,7 @@ import Link from 'next/link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Download, Loader2, Plus, Trash2 } from 'lucide-react';
-import { Field, NativeSelect } from '@/components/data/filters';
+import { Field } from '@/components/data/filters';
 import { ToneBadge, type Tone } from '@/components/data/tone-badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -45,18 +45,8 @@ const norm = (l: Partial<Line> & { qty?: number | string }): Line => ({
   net_kg: l.net_kg ?? '',
   cert_required: l.cert_required ?? false,
 });
-/** The currency is never assumed: when the purchase order has none recorded, amounts show as plain numbers with a note. */
-const CURRENCIES = ['USD', 'CAD', 'CNY', 'EUR', 'GBP', 'JPY', 'MXN', 'AUD'];
-const cash = (po: { currency?: string | null }, v: unknown) =>
-  po.currency
-    ? moneyNamed(v, po.currency)
-    : Number.isFinite(Number(v))
-      ? Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-      : '–';
 export type PO = {
   id: number | string;
-  currency?: string | null;
-  currency_source?: string | null;
   job_id?: number | string;
   po_number?: string | null;
   vendor: string;
@@ -182,11 +172,8 @@ export function PurchaseOrders({ job }: { job: Job }) {
               <span className="font-mono text-xs">{p.po_number || 'Number on approval'}</span>
               <span className="font-medium">{p.vendor}</span>
               <ToneBadge tone={st.tone}>{st.label}</ToneBadge>
-              {full && hasRole('OPERATOR') && p.lines && p.lines.length > 0 && (
-                <span className="ml-auto tabular-nums">
-                  {cash(p, total(p.lines))}
-                  {!p.currency && <span className="ml-1 text-xs text-muted-foreground">(currency not recorded)</span>}
-                </span>
+              {full && hasRole('MANAGER') && p.lines && p.lines.length > 0 && (
+                <span className="ml-auto tabular-nums">{moneyNamed(total(p.lines))}</span>
               )}
             </div>
             {full && p.lines && p.lines.length > 0 && (
@@ -195,7 +182,7 @@ export function PurchaseOrders({ job }: { job: Job }) {
                   <tr>
                     <th className="py-1 pr-2 font-medium">Qty</th>
                     <th className="py-1 pr-2 font-medium">What</th>
-                    {hasRole('OPERATOR') && <th className="py-1 text-right font-medium">Unit cost</th>}
+                    <th className="py-1 text-right font-medium">{hasRole('MANAGER') ? 'Unit cost' : 'Price'}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -232,7 +219,9 @@ export function PurchaseOrders({ job }: { job: Job }) {
                           );
                         })()}
                       </td>
-                      {hasRole('OPERATOR') && <td className="py-1 text-right tabular-nums">{cash(p, l.unit_cost)}</td>}
+                      <td className="py-1 text-right tabular-nums">
+                        {hasRole('MANAGER') ? moneyNamed(l.unit_cost) : <span className="text-xs text-muted-foreground">manager only</span>}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -369,12 +358,14 @@ export function PurchaseOrders({ job }: { job: Job }) {
                   </Button>
                 )}
                 {hasRole('OPERATOR') && p.status !== 'DRAFT' && <FreightRfqButton poId={Number(p.id)} />}
-                <Button size="xs" variant="ghost" disabled={pdf.isPending} onClick={() => pdf.mutate(p)}>
-                  {pdf.isPending ? <Loader2 className="animate-spin" /> : <Download />} PDF
-                </Button>
+                {hasRole('MANAGER') && (
+                  <Button size="xs" variant="ghost" disabled={pdf.isPending} onClick={() => pdf.mutate(p)}>
+                    {pdf.isPending ? <Loader2 className="animate-spin" /> : <Download />} PDF
+                  </Button>
+                )}
               </div>
             )}
-            {hasRole('OPERATOR') && p.status !== 'DRAFT' && <BillMatch poId={Number(p.id)} />}
+            {hasRole('MANAGER') && p.status !== 'DRAFT' && <BillMatch poId={Number(p.id)} />}
           </article>
         );
       })}
@@ -410,7 +401,7 @@ function EditPO({ po, onClose, onSaved }: { po: PO; onClose: () => void; onSaved
   const [shipVia, setShipVia] = useState(po.ship_via ?? '');
   const [goodThru, setGoodThru] = useState(po.good_thru ?? '');
   const [email, setEmail] = useState(po.vendor_email ?? '');
-  const [currency, setCurrency] = useState(po.currency ?? '');
+  const { hasRole: can } = useAuth();
   const [incoterm, setIncoterm] = useState(po.incoterm ?? '');
   const [incotermPlace, setIncotermPlace] = useState(po.incoterm_place ?? '');
   const setLine = (i: number, patch: Partial<Line>) => setLines((cur) => cur.map((l, j) => (j === i ? { ...l, ...patch } : l)));
@@ -443,7 +434,8 @@ function EditPO({ po, onClose, onSaved }: { po: PO; onClose: () => void; onSaved
                 .map((l) => ({
                   quantity: Number(l.quantity) || 0,
                   description: l.description.trim(),
-                  unit_cost: Number(l.unit_cost) || 0,
+                  // Prices are for managers: an operator's edit never sends one, so it can never change or blank a price.
+                  ...(can('MANAGER') ? { unit_cost: Number(l.unit_cost) || 0 } : {}),
                   ...(l.revision?.trim() ? { revision: l.revision.trim() } : {}),
                   ...(l.hts_code?.trim() ? { hts_code: l.hts_code.trim() } : {}),
                   ...(l.origin?.trim() ? { origin: l.origin.trim() } : {}),
@@ -457,7 +449,6 @@ function EditPO({ po, onClose, onSaved }: { po: PO; onClose: () => void; onSaved
         ship_via: shipVia,
         good_thru: goodThru,
         vendor_email: email,
-        currency,
         ...(incoterm.trim() ? { incoterm: incoterm.trim() } : {}),
         ...(incotermPlace.trim() ? { incoterm_place: incotermPlace.trim() } : {}),
       });
@@ -485,26 +476,6 @@ function EditPO({ po, onClose, onSaved }: { po: PO; onClose: () => void; onSaved
             save.mutate();
           }}
         >
-          <Field
-            label={
-              po.currency_source === 'payment schedule' && !po.currency ? 'Currency' : 'Currency (not assumed: leave blank if unknown)'
-            }
-          >
-            <NativeSelect
-              aria-label="Currency"
-              className="h-8 w-auto"
-              value={currency}
-              disabled={po.status !== 'DRAFT'}
-              onChange={(e) => setCurrency(e.target.value)}
-            >
-              <option value="">Not recorded</option>
-              {CURRENCIES.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </NativeSelect>
-          </Field>
           <fieldset disabled={po.status !== 'DRAFT'} className="m-0 grid min-w-0 gap-2 border-0 p-0 disabled:opacity-70">
             <div
               className="grid grid-cols-[4.5rem_minmax(0,1fr)_5rem_6.5rem_auto] gap-2 text-xs font-medium text-muted-foreground"
@@ -540,7 +511,9 @@ function EditPO({ po, onClose, onSaved }: { po: PO; onClose: () => void; onSaved
                 <Input
                   aria-label="Unit cost"
                   inputMode="decimal"
-                  value={String(l.unit_cost)}
+                  disabled={!can('MANAGER')}
+                  placeholder={can('MANAGER') ? undefined : 'manager only'}
+                  value={can('MANAGER') ? String(l.unit_cost) : ''}
                   onChange={(e) => setLine(i, { unit_cost: e.target.value.replace(/[^\d.]/g, '') })}
                 />
                 <Button

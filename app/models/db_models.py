@@ -118,6 +118,9 @@ class OrderDB(Base):
     sage_exported_at = Column(DateTime(timezone=True), nullable=True)
     # The same for the order's vendor POs, which go to Sage in their own file.
     sage_po_exported_at = Column(DateTime(timezone=True), nullable=True)
+    retired_at = Column(DateTime(timezone=True), nullable=True)               # a manager retired it (a test or demo record): hidden from the lists, reversible, audited
+    retired_by = Column(String(256), nullable=True)
+    retired_reason = Column(String(256), nullable=True)
 
 
 # ---------------------------------------------------------------------------
@@ -267,6 +270,11 @@ class VendorJobDB(Base):
     promised_original = Column(String(10), nullable=True)
     promised_on = Column(String(10), nullable=True)
     shipped_on = Column(String(10), nullable=True)
+    po_received_on = Column(String(10), nullable=True)                        # the vendor confirmed it has the PO
+    lead_start_on = Column(String(10), nullable=True)                         # the day the vendor's lead time starts (deposit paid, drawings approved)
+    eta_on = Column(String(10), nullable=True)                                # the arrival date, as a real date
+    last_chased_on = Column(String(10), nullable=True)
+    next_chase_on = Column(String(10), nullable=True)
     need_by = Column(String(10), nullable=True)  # set by hand; otherwise worked out from the project
     customer_due = Column(String(10), nullable=True)  # the customer's date, when no project is linked
     slips = Column(Integer, nullable=False, default=0)
@@ -310,6 +318,14 @@ class RfqDB(Base):
     notes = Column(Text, nullable=True)
     history = Column(JSON, nullable=False, default=list)
     source = Column(String(16), nullable=False, default="manual")  # manual, email, assistant
+    retired_at = Column(DateTime(timezone=True), nullable=True)               # a manager retired it (a test or demo record): hidden from the lists, reversible, audited
+    retired_by = Column(String(256), nullable=True)
+    retired_reason = Column(String(256), nullable=True)
+    last_follow_up_at = Column(DateTime(timezone=True), nullable=True)        # when someone last chased this quote
+    followup_outcome = Column(String(16), nullable=True)                      # CHASED, KEPT, CLOSED: the person's choice for an old quote, never automatic
+    followup_note = Column(String(500), nullable=True)
+    followup_by = Column(String(256), nullable=True)
+    followup_at = Column(DateTime(timezone=True), nullable=True)
     created_by = Column(String(256), nullable=True)
 
 
@@ -482,6 +498,12 @@ class MailLogDB(Base):
     handled_by = Column(String(256), nullable=True)
     handled_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), default=_utcnow, nullable=False)
+    # Which company page this mail belongs to (see services/mail_accounts.py). Empty until the matcher or a person sets it.
+    account_id = Column(String(120), nullable=True, index=True)            # "customer:C-100", the same id as /accounts
+    account_match = Column(String(8), nullable=True)                        # matched | maybe | none
+    matched_by = Column(String(8), nullable=True)                           # domain | alias | manual
+    matched_at = Column(DateTime(timezone=True), nullable=True)
+    linked_by = Column(String(320), nullable=True)                          # the person who linked it by hand
 
 
 class AutomationRecipeDB(Base):
@@ -730,6 +752,9 @@ class JobDB(Base):
     closed_at = Column(DateTime(timezone=True), nullable=True)
     created_by = Column(String(256), nullable=True)
     created_at = Column(DateTime(timezone=True), default=_utcnow)
+    retired_at = Column(DateTime(timezone=True), nullable=True)               # a manager retired it (a test or demo record): hidden from the lists, reversible, audited
+    retired_by = Column(String(256), nullable=True)
+    retired_reason = Column(String(256), nullable=True)
     monday_board_id = Column(String(32), nullable=True)                      # the monday item this job is linked to (set only by a person, or by making the job from / pushing it to that item)
     monday_item_id = Column(String(32), nullable=True)
 
@@ -1354,3 +1379,36 @@ class SageImportRowDB(Base):
     action = Column(String(8), nullable=False)                               # CREATED, UPDATED, CLOSED, UNDONE
     before = Column(JSON, nullable=True)
     created_at = Column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+class MailAccountRejectionDB(Base):
+    """A sender a person said is NOT this company: the matcher never suggests that pair again."""
+
+    __tablename__ = "mail_account_rejections"
+    __table_args__ = (UniqueConstraint("sender", "account_id", name="ux_mail_rejection"),)
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    sender = Column(String(320), nullable=False, index=True)
+    account_id = Column(String(120), nullable=False)
+    rejected_by = Column(String(320), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+class QualityEventDB(Base):
+    """A defect, a remake or a credit, as fields instead of notes: what happened, on which job and vendor, and how it ended."""
+
+    __tablename__ = "quality_events"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    kind = Column(String(12), nullable=False)                                # DEFECT, REMAKE, CREDIT
+    job_id = Column(Integer, nullable=True, index=True)
+    order_ref = Column(String(64), nullable=True)
+    vendor = Column(String(256), nullable=True)
+    customer = Column(String(256), nullable=True)
+    description = Column(String(1000), nullable=False, default="")
+    amount = Column(Numeric(14, 2), nullable=True)                           # USD, managers only
+    status = Column(String(10), nullable=False, default="OPEN")              # OPEN, CLOSED
+    outcome = Column(String(500), nullable=True)
+    created_by = Column(String(320), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=_utcnow, nullable=False)
+    closed_by = Column(String(320), nullable=True)
+    closed_at = Column(DateTime(timezone=True), nullable=True)

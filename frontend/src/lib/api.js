@@ -56,6 +56,7 @@ export async function authFetch(url, options = {}) {
       url: String(url),
       sentToken: sent,
       detail: typeof body?.detail === 'string' ? body.detail : '',
+      code: res.headers.get('X-Auth-Code') || '',
     });
     if (refreshed) {
       _accessToken = refreshed;

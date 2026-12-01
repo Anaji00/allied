@@ -191,7 +191,7 @@ def title_block(data: bytes) -> Dict[str, Any]:
             if e.dxftype() == "INSERT":
                 for a in e.attribs:
                     tag = str(a.dxf.tag or "").strip()
-                    text = str(a.dxf.text or "").replace("\P", "\n").strip()
+                    text = str(a.dxf.text or "").replace(chr(92) + "P", "\n").strip()
                     if tag and text and tag.lower() not in {k.lower() for k in attrs}:
                         attrs[tag] = text
     lower = {k.lower().replace(" ", "_"): v for k, v in attrs.items()}

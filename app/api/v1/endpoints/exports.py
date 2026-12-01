@@ -7,6 +7,7 @@ from typing import Any, Dict, List
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
+from app.core.clock import business_today
 from app.core.audit import audit_log
 from app.core.security import require_operator, require_viewer
 from app.services import exports
@@ -21,7 +22,7 @@ def _file(fmt: str, name: str, title: str, cols, rows, user: dict) -> Response:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     audit_log("EXPORT_DOWNLOADED", "export", name, actor_email=user.get("email", "unknown"), actor_role=user.get("role", ""),
               detail=f"{fmt}, {min(len(rows), exports.MAX_ROWS)} rows")
-    fname = f"allied_{re.sub(r'[^a-z0-9]+', '-', name.lower()).strip('-')}_{date.today().isoformat()}.{fmt.lower()}"
+    fname = f"allied_{re.sub(r'[^a-z0-9]+', '-', name.lower()).strip('-')}_{business_today().isoformat()}.{fmt.lower()}"
     return Response(content=data, media_type=exports.FORMATS[fmt.lower()],
                     headers={"Content-Disposition": f'attachment; filename="{fname}"', "Cache-Control": "no-store"})
 

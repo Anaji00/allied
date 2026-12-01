@@ -175,8 +175,8 @@ def test_phone_links_can_not_be_forged_reused_or_moved_to_another_draft(day, cli
     assert client.post(url.format(ids[1]), data={**good, "decision": "send"}).status_code == 403  # another draft
     assert client.post(url.format(ids[0]), data={**good, "decision": "launch"}).status_code == 400
     assert client.get(url.format(ids[0]), params=good).status_code == 200
-    assert client.post(url.format(ids[0]), data={**good, "decision": "send"}).status_code == 200
-    assert client.post(url.format(ids[0]), data={**good, "decision": "send"}).status_code == 409      # used once
+    assert client.post(url.format(ids[0]), data={**good, "decision": "send", "v": quick._version(ids[0])}).status_code == 200
+    assert client.post(url.format(ids[0]), data={**good, "decision": "send", "v": quick._version(ids[0])}).status_code == 409      # used once
     assert len(day["sent"]) == 1
 
 

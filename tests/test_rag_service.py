@@ -90,7 +90,7 @@ def test_cache_api_endpoints():
 def _confirm(proposal):
     """Copilot changes come back as a card; confirming it carries the action out."""
     assert proposal["status"] == "needs_confirmation"
-    done = client.post(f"/api/v1/assistant/actions/{proposal['action']['id']}", json={"confirm": True}).json()
+    done = client.post(f"/api/v1/assistant/actions/{proposal['action']['id']}", json={"confirm": True, "version": proposal["action"]["version"]}).json()
     assert done["status"] == "DONE", done
     return done["result"]["data"]
 

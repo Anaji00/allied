@@ -106,7 +106,7 @@ export function CompanyNamesTool() {
         )}
       </form>
       <ul className="grid divide-y rounded-lg border bg-card text-[13px]">
-        {(q.data ?? []).length === 0 && <li className="px-3 py-3 text-muted-foreground">No companies yet.</li>}
+        {(q.data ?? []).length === 0 && <li className="px-3 py-3 text-muted-foreground">Not set up yet. Pick a name from a board below to say which company it is.</li>}
         {(q.data ?? []).map((a) => (
           <li key={a.id} className="grid gap-1.5 px-3 py-2.5">
             <span className="font-medium">

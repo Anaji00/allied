@@ -1,12 +1,12 @@
 """Every email the mailbox reader has seen, and what was done with each."""
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 
 from app.core.security import require_manager, require_operator, require_viewer
-from app.services import mail_log, mail_reply
+from app.services import mail_accounts, mail_log, mail_reply
 from app.services.mailbox_poller import mailbox_poller
 
 router = APIRouter()
@@ -17,10 +17,11 @@ def list_mail(category: Optional[str] = Query(None, max_length=32), needs_action
               q: Optional[str] = Query(None, max_length=100), direction: Optional[str] = Query(None, max_length=16),
               days: int = Query(30, ge=1, le=365), limit: int = Query(200, ge=1, le=1000),
               tag: Optional[str] = Query(None, max_length=32), include_quiet: bool = False,
-              mine: bool = Query(False, description="Only mail the signed-in person is on (sender, To or Cc)"), user: dict = Depends(require_operator)) -> Dict[str, Any]:
+              mine: bool = Query(False, description="Only mail the signed-in person is on (sender, To or Cc)"),
+              account_id: str = Query("", max_length=120, description="Only mail linked to this company page (customer:C-100, vendor:V-1)"), user: dict = Depends(require_operator)) -> Dict[str, Any]:
     """Quiet mail (newsletters, auto-replies, bounces, invites, notifications, sent mail and the
     first-start backlog) is left out unless include_quiet, or asked for by category."""
-    return {**mail_log.list_mail(category, needs_action, q, direction, days, limit, tag, include_quiet, user.get("email", "") if mine else ""),
+    return {**mail_log.list_mail(category, needs_action, q, direction, days, limit, tag, include_quiet, user.get("email", "") if mine else "", account_id),
             "reader": mailbox_poller.status()}
 
 
@@ -40,6 +41,59 @@ def mail_status(_user: dict = Depends(require_viewer)) -> Dict[str, Any]:
     else:
         reason, connected = "Connected: " + str(st.get("detail") or "the mailbox is being read."), True
     return {"connected": connected, "reason": reason, "polling": {"running": bool(st.get("running")), "every_seconds": st.get("poll_seconds"), "folders": st.get("folders")}}
+
+
+class AccountRef(BaseModel):
+    id: str
+    name: str
+
+
+class MailAccountView(BaseModel):
+    account: Optional[AccountRef] = None
+    account_match: str                       # matched | maybe | none
+    matched_by: Optional[str] = None         # domain | alias | manual
+    candidates: List[AccountRef] = []
+
+
+class LinkBody(BaseModel):
+    account_id: str
+    remember: bool = False                   # also add this sender to the company so its mail is matched automatically (a manager)
+
+
+class UnlinkBody(BaseModel):
+    remember_rejection: bool = False         # never suggest this company for this sender again
+
+
+class RelinkResult(BaseModel):
+    dry_run: bool
+    matched: int
+    maybe: int
+    none: int
+    skipped_manual: int
+    skipped_internal: int
+    would_change: int
+
+
+def _acct_call(fn, *a):
+    try:
+        return fn(*a)
+    except mail_accounts.MailAccountError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.message)
+
+
+@router.post("/relink", response_model=RelinkResult, summary="Run the company matcher over the mail log (a manager). dry_run=true (the default) changes nothing and returns the counts; a manual link is never changed")
+def relink(dry_run: bool = Query(True), _user: dict = Depends(require_manager)) -> Dict[str, Any]:
+    return mail_accounts.relink(dry_run)
+
+
+@router.post("/{mail_id}/link-account", response_model=MailAccountView, summary="Say which company this email belongs to ({account_id, remember?}); remember=true also adds the sender to that company (a manager). Nothing is sent or changed in the mailbox")
+def link_account(mail_id: int, body: LinkBody, user: dict = Depends(require_operator)) -> Dict[str, Any]:
+    return _acct_call(mail_accounts.link, mail_id, body.account_id, body.remember, user)
+
+
+@router.post("/{mail_id}/unlink", response_model=MailAccountView, summary="Take this email off its company page ({remember_rejection?}); with remember_rejection the matcher never suggests that company for this sender again")
+def unlink_account(mail_id: int, body: UnlinkBody = UnlinkBody(), user: dict = Depends(require_operator)) -> Dict[str, Any]:
+    return _acct_call(mail_accounts.unlink, mail_id, body.remember_rejection, user)
 
 
 @router.post("/{mail_id}/handled", summary="Mark an email that needed a person as dealt with")

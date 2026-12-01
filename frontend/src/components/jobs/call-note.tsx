@@ -9,11 +9,21 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Textarea } from '@/components/ui/textarea';
 import { authFetch } from '@/lib/api';
+import { versionsFor } from '@/lib/assistant-api';
+import { SuggestionCard } from '@/components/ai/suggestion-card';
 
 type Action = { label: string; method: string; path: string; body?: unknown };
 type Note = {
   note?: string;
-  summary?: { caller?: string; company?: string; reason?: string; callback_needed?: boolean; urgency?: string; action_items?: string[] };
+  summary?: {
+    caller?: string;
+    company?: string;
+    reason?: string;
+    callback_needed?: boolean;
+    urgency?: string;
+    action_items?: string[];
+    follow_ups?: { what: string; owner?: string | null; due?: string | null }[];
+  };
   message?: string;
   confirm?: Action;
   dismiss?: Action;
@@ -60,10 +70,14 @@ export function CallNote({ jobRef, onClose }: { jobRef: string; onClose: () => v
   });
   const decide = useMutation({
     mutationFn: async (a: Action) => {
+      // Posting the note is a confirm, so it carries the version of the draft as it is now; a stale one is refused with a sentence.
+      const id = /\/assistant\/actions\/([^/?]+)$/.exec(a.path)?.[1];
+      const version = id && a.method === 'POST' ? (await versionsFor([decodeURIComponent(id)]))[decodeURIComponent(id)] : undefined;
+      const payload = version ? { ...((a.body as Record<string, unknown>) ?? {}), version } : a.body;
       const res = await authFetch(a.path, {
         method: a.method,
-        headers: a.body ? { 'Content-Type': 'application/json' } : undefined,
-        body: a.body ? JSON.stringify(a.body) : undefined,
+        headers: payload ? { 'Content-Type': 'application/json' } : undefined,
+        body: payload ? JSON.stringify(payload) : undefined,
       });
       if (!res.ok) throw await fail(res);
       return a;
@@ -149,6 +163,24 @@ export function CallNote({ jobRef, onClose }: { jobRef: string; onClose: () => v
               </ul>
             )}
             {note.note && <p className="whitespace-pre-line rounded-md bg-muted/40 p-3">{note.note}</p>}
+            {(s?.follow_ups ?? []).length > 0 && (
+              <SuggestionCard title="Follow-ups it heard" source={note.note ?? null} sourceLabel="The call note">
+                <ul className="grid gap-1">
+                  {s!.follow_ups!.map((f, i) => (
+                    <li key={i}>
+                      <span className="font-medium">{f.what}</span>
+                      <span className="text-muted-foreground">
+                        {' '}
+                        · who: {f.owner ?? 'not said'} · by: {f.due ?? 'no date said'}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  These are only suggestions. Nothing is created from them. Add the ones you want as tasks yourself.
+                </p>
+              </SuggestionCard>
+            )}
           </div>
         )}
         <DialogFooter>

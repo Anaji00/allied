@@ -1,0 +1,11 @@
+# Litestream: streams the live database's write-ahead log to a second folder, so a copy is minutes old instead of a day old.
+# It runs ONLY as the "litestream" service in docker-compose.yml (profile "replica"), beside the backend, on the same data volume.
+# Never run it from Windows against the bind mount, and never point it at the real file from a script or test.
+dbs:
+  - path: /app/data/allied_enterprise.db
+    replicas:
+      - type: file
+        path: /replica
+        sync-interval: 1s
+        retention: 72h
+        snapshot-interval: 6h

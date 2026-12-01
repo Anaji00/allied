@@ -147,12 +147,16 @@ def test_rate_limited_call_falls_back_to_the_second_engine():
 def test_provider_choice_and_fallback_setting(monkeypatch):
     monkeypatch.setattr(settings, "AI_PROVIDER", "groq")
     monkeypatch.setattr(settings, "AI_FALLBACK_PROVIDER", "")
-    assert isinstance(providers.get_provider(), GroqProvider)
+    def real(p):                                           # every hosted engine is wrapped by the masking layer; look at the engine inside
+        assert isinstance(p, providers.MaskingProvider)
+        return p.inner
+
+    assert isinstance(real(providers.get_provider()), GroqProvider)
     monkeypatch.setattr(settings, "AI_FALLBACK_PROVIDER", "ollama")
-    chosen = providers.get_provider()
+    chosen = real(providers.get_provider())
     assert isinstance(chosen, FallbackProvider) and chosen.fallback.name == "ollama"
     monkeypatch.setattr(settings, "AI_PROVIDER", "ollama")
-    assert isinstance(providers.get_provider(), providers.OllamaProvider)
+    assert isinstance(real(providers.get_provider()), providers.OllamaProvider)
 
 
 def test_recordings_are_transcribed_by_groq_whisper(monkeypatch):

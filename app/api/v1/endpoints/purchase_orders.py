@@ -38,10 +38,16 @@ def one(po_id: int, _user: dict = Depends(require_viewer)) -> Dict[str, Any]:
         _fail(exc)
 
 
+def _hide(po: Dict[str, Any], user: dict) -> Dict[str, Any]:
+    from app.core.money_view import hide_po
+
+    return hide_po(po, user)
+
+
 @router.patch("/{po_id}", summary="Change lines, terms, ship via, good-thru or the vendor email until it is sent")
 def change(po_id: int, body: Dict[str, Any] = Body(...), user: dict = Depends(require_operator)) -> Dict[str, Any]:
     try:
-        return purchase_orders.update(po_id, body, user)
+        return _hide(purchase_orders.update(po_id, body, user), user)
     except (LookupError, jobs.JobError, ValueError, TypeError) as exc:
         _fail(exc)
 
@@ -49,13 +55,13 @@ def change(po_id: int, body: Dict[str, Any] = Body(...), user: dict = Depends(re
 @router.post("/{po_id}/approve", summary="A manager approves it (400 until the design is approved); the PO number is assigned now")
 def approve(po_id: int, user: dict = Depends(require_manager)) -> Dict[str, Any]:
     try:
-        return purchase_orders.approve(po_id, user)
+        return _hide(purchase_orders.approve(po_id, user), user)
     except (LookupError, jobs.JobError, ValueError) as exc:
         _fail(exc)
 
 
-@router.get("/{po_id}/pdf", summary="The purchase order as a PDF in Allied's layout")
-def pdf(po_id: int, _user: dict = Depends(require_viewer)) -> Response:
+@router.get("/{po_id}/pdf", summary="The purchase order as a PDF in Allied's layout, with its prices (managers and administrators)")
+def pdf(po_id: int, _user: dict = Depends(require_manager)) -> Response:
     try:
         raw = purchase_orders.get(po_id)["po_number"] or f"draft_{po_id}"
         name = re.sub(r"[^A-Za-z0-9._-]+", "_", str(raw)).strip("_") or f"draft_{po_id}"
@@ -97,7 +103,7 @@ def packing_list(po_id: int, destination: str = Query("", max_length=2, descript
 
 
 @router.get("/{po_id}/bill-match", summary="The PO's lines next to the supplier bills checked against it, with the differences (quantity, unit price, freight) as figures")
-def bill_match(po_id: int, user: dict = Depends(require_operator)) -> Dict[str, Any]:
+def bill_match(po_id: int, user: dict = Depends(require_manager)) -> Dict[str, Any]:
     from app.core.money_view import hide_po
     from app.services import bill_match as bm
 
@@ -114,7 +120,7 @@ def email_draft(po_id: int, body: Dict[str, Any] = Body(default={}), user: dict 
         ids = body.get("file_ids") if isinstance(body, dict) else None
         if ids is not None and (not isinstance(ids, list) or not all(isinstance(i, int) for i in ids)):
             raise jobs.JobError("file_ids must be a list of file numbers.")
-        return purchase_orders.email_draft(po_id, user, ids)
+        return _hide(purchase_orders.email_draft(po_id, user, ids), user)
     except (LookupError, jobs.JobError, ValueError) as exc:
         _fail(exc)
 
@@ -122,7 +128,7 @@ def email_draft(po_id: int, body: Dict[str, Any] = Body(default={}), user: dict 
 @router.post("/{po_id}/resolve-send", summary="A manager settles a PO whose send was interrupted: it did go ({sent: true}) or it did not")
 def resolve_send(po_id: int, body: Dict[str, Any] = Body(...), user: dict = Depends(require_manager)) -> Dict[str, Any]:
     try:
-        return purchase_orders.resolve_send(po_id, bool(body.get("sent")), user)
+        return _hide(purchase_orders.resolve_send(po_id, bool(body.get("sent")), user), user)
     except (LookupError, jobs.JobError, ValueError) as exc:
         _fail(exc)
 
@@ -132,7 +138,7 @@ def cancel(po_id: int, body: Dict[str, Any] = Body(...), user: dict = Depends(re
     try:
         if not isinstance(body.get("reason"), str):
             raise jobs.JobError("Give the reason as text.")
-        return purchase_orders.cancel(po_id, body["reason"], user)
+        return _hide(purchase_orders.cancel(po_id, body["reason"], user), user)
     except (LookupError, jobs.JobError, ValueError) as exc:
         _fail(exc)
 
@@ -140,7 +146,7 @@ def cancel(po_id: int, body: Dict[str, Any] = Body(...), user: dict = Depends(re
 @router.post("/{po_id}/revision-ack", summary="Record which drawing revision the vendor acknowledged for one line: {line, revision, by}")
 def revision_ack(po_id: int, body: Dict[str, Any] = Body(...), user: dict = Depends(require_operator)) -> Dict[str, Any]:
     try:
-        return purchase_orders.record_revision_ack(po_id, body.get("line"), body.get("revision"), body.get("by"), user)
+        return _hide(purchase_orders.record_revision_ack(po_id, body.get("line"), body.get("revision"), body.get("by"), user), user)
     except (LookupError, jobs.JobError, ValueError) as exc:
         _fail(exc)
 
@@ -148,7 +154,7 @@ def revision_ack(po_id: int, body: Dict[str, Any] = Body(...), user: dict = Depe
 @router.patch("/{po_id}/customs", summary="Customs details by line ({lines: [{line, hts_code, origin, uom, net_kg, cert_required}], incoterm, incoterm_place}) on an approved or sent PO; lines are not resent")
 def customs(po_id: int, body: Dict[str, Any] = Body(...), user: dict = Depends(require_operator)) -> Dict[str, Any]:
     try:
-        return purchase_orders.set_customs(po_id, body, user)
+        return _hide(purchase_orders.set_customs(po_id, body, user), user)
     except (LookupError, jobs.JobError, ValueError, TypeError) as exc:
         _fail(exc)
 
@@ -156,6 +162,6 @@ def customs(po_id: int, body: Dict[str, Any] = Body(...), user: dict = Depends(r
 @router.post("/{po_id}/acknowledge", summary="Mark a sent purchase order as acknowledged by the vendor")
 def acknowledge(po_id: int, user: dict = Depends(require_operator)) -> Dict[str, Any]:
     try:
-        return purchase_orders.acknowledge(po_id, user)
+        return _hide(purchase_orders.acknowledge(po_id, user), user)
     except (LookupError, jobs.JobError, ValueError) as exc:
         _fail(exc)

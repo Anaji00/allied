@@ -462,7 +462,12 @@ def check_file(job_id: int, file_id: int, user: Dict[str, Any], extra_terms: Any
             before["findings"].append({"page": 0, "where": "file name", "term": _has(f.filename, terms)[0]})
         out, report = redact(data, ext, terms)
         after = scan(out, ext, terms)
-        in_page = len([f for f in before["findings"] if f["where"] in ("text", "picture text", "mtext", "attdef", "attrib", "dimension", "attribute")])
+        if ext == "pdf":                                                                                  # a second look by a different method: the finished file's structure, not the customer's words
+            from app.services import redaction_verify
+
+            for prob in redaction_verify.structure_problems(out):
+                after = {**after, "findings": after["findings"] + [{"page": prob["page"], "where": "cleaned file: " + prob["where"], "term": ""}]}
+        in_page =len([f for f in before["findings"] if f["where"] in ("text", "picture text", "mtext", "attdef", "attrib", "dimension", "attribute")])
         if report.get("painted", 0) < (1 if in_page else 0) or (ext == "pdf" and report.get("painted", 0) < len({(f["page"], fold(f["term"])) for f in before["findings"] if f["where"] in ("text", "picture text")})):
             after = {**after, "findings": after["findings"] + [{"page": 0, "where": "not everything found could be painted", "term": ""}]}
         findings = before["findings"]
@@ -607,3 +612,65 @@ def vendor_block(file_id: Any) -> Optional[str]:
     except Exception:  # noqa: BLE001 - if it cannot be checked it is not sent
         return "The redaction check could not run, so this drawing was not sent."
     return f"{name} has not been checked for the customer's details. Run the redaction check on it (or have an engineer attest it) before it goes to a vendor."
+
+
+OPEN_VALID_HOURS = 4
+
+
+def _opened_list(findings: Any, sha: str = "") -> List[str]:
+    """Who opened the cleaned copy: only an open made in the last few hours, and (when the file's fingerprint is given) of this very file. An older or other-file open does not count."""
+    from datetime import timedelta
+
+    out: List[str] = []
+    for f in (findings or []):
+        if not (isinstance(f, dict) and f.get("kind") == "opened"):
+            continue
+        try:
+            at = datetime.fromisoformat(str(f.get("at")))
+            at = at if at.tzinfo else at.replace(tzinfo=timezone.utc)
+        except (TypeError, ValueError):
+            continue                                                       # an open with no time does not count
+        if datetime.now(timezone.utc) - at > timedelta(hours=OPEN_VALID_HOURS):
+            continue
+        if sha and f.get("sha") != sha:
+            continue
+        out.append(str(f.get("by") or "").lower())
+    return out
+
+
+def open_redacted(artifact_id: int, user: Dict[str, Any]) -> Dict[str, Any]:
+    """The cleaned copy's bytes, for a person to look at, and a record that THIS person opened it just now, of this exact file (the Verify button needs that). Only a cleaned or verified copy has one."""
+    with SessionLocal() as db:
+        a = db.get(RedactedArtifactDB, artifact_id)
+        if a is None:
+            raise RedactionError(404, "No such redaction record.")
+        if not a.redacted_file_id or a.status not in ("CLEAN", "VERIFIED"):
+            raise RedactionError(409, "There is no cleaned copy to open: this record is not cleaned.")
+        fid = a.redacted_file_id
+    f, data = _load(fid)
+    who = str(user.get("email") or "").lower()
+    sha = hashlib.sha256(data).hexdigest()
+    with SessionLocal() as db:
+        a = db.get(RedactedArtifactDB, artifact_id)
+        if who:
+            kept = [x for x in (a.findings or []) if not (isinstance(x, dict) and x.get("kind") == "opened" and str(x.get("by") or "").lower() == who)]      # one record per person, always the latest
+            a.findings = kept + [{"kind": "opened", "by": who, "at": _now().isoformat(), "sha": sha}]
+            db.commit()
+    return {"filename": f.filename, "content": data}
+
+
+def require_opened(artifact_id: int, user: Dict[str, Any]) -> None:
+    """Verifying means a person has looked at the cleaned copy: refused (409) until this person has opened it."""
+    with SessionLocal() as db:
+        a = db.get(RedactedArtifactDB, artifact_id)
+        if a is None:
+            raise RedactionError(404, "No such redaction record.")
+        fid = a.redacted_file_id
+        sha = ""
+        if a.method == "AUTO" and fid:
+            try:
+                sha = hashlib.sha256(_load(fid)[1]).hexdigest()
+            except Exception:  # noqa: BLE001 - a file that cannot be read cannot have been opened
+                sha = "?"
+        if a.method == "AUTO" and str(user.get("email") or "").lower() not in _opened_list(a.findings, sha):
+            raise RedactionError(409, "Open the cleaned drawing and look at it first, then verify it. Verify means you have seen that it shows nothing of the customer.")

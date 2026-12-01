@@ -74,7 +74,15 @@ export type LeadSettings = {
   templates: Record<string, Template>;
 };
 export type Dnc = { id: number; kind: string; value: string; reason?: string | null; added_by?: string | null; created_at?: string };
-export type Draft = { lead_id: number; template: string; to: string; subject: string; body: string; action_id?: string | number | null; next_touch_at?: string | null };
+export type Draft = {
+  lead_id: number;
+  template: string;
+  to: string;
+  subject: string;
+  body: string;
+  action_id?: string | number | null;
+  next_touch_at?: string | null;
+};
 
 /** One call to the leads routes. A failure carries the server's own plain sentence. */
 export async function leads<T = unknown>(path: string, method = 'GET', body?: unknown): Promise<T> {

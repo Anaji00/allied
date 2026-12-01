@@ -1,5 +1,6 @@
 'use client';
 
+import { DifferencesInWords } from './differences-in-words';
 import { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -237,6 +238,7 @@ export function DrawingCompare() {
               </div>
             </div>
           )}
+          <DifferencesInWords result={r as unknown as Record<string, unknown>} />
 
           <div className="overflow-x-auto rounded-lg border">
             <table className="w-full min-w-[420px] text-[13px]">

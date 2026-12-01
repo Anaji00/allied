@@ -121,7 +121,14 @@ export function AuthProvider({ children }) {
   const user = session?.user;
   const userRole = user?.role || 'GUEST';
 
-  const logoutEmployee = useCallback(() => setSession(EMPTY_SESSION), []);
+  const logoutEmployee = useCallback(() => {
+    // Ask the server to end this person's sessions (best effort), then forget the token here whatever it answers.
+    const token = _session?.access_token;
+    if (token) {
+      void fetch('/api/v1/auth/logout', { method: 'POST', headers: { Authorization: `Bearer ${token}` }, keepalive: true }).catch(() => undefined);
+    }
+    setSession(EMPTY_SESSION);
+  }, []);
 
   // Give api.js a way to refresh the access token when the API rejects it.
   // This only registers a callback on an external module, so it belongs in an
@@ -227,7 +234,7 @@ export function AuthProvider({ children }) {
     const endSession = (reason, why) => {
       logRefresh({ trigger: 'sign-out', did: reason });
       setSession(EMPTY_SESSION);
-      const text = why && /password was changed/i.test(why) ? why : `Your session ended: ${reason}. Sign in again.`;
+      const text = why && /password was changed|idle/i.test(why) ? why : `Your session ended: ${reason}. Sign in again.`;
       try {
         sessionStorage.setItem('allied.signin.notice', text);
       } catch {
@@ -236,7 +243,7 @@ export function AuthProvider({ children }) {
       toast.error(text, { id: 'session-ended' });
     };
 
-    setUnauthorizedHandler(async ({ url, sentToken, detail } = {}) => {
+    setUnauthorizedHandler(async ({ url, sentToken, detail, code } = {}) => {
       // Signed out (here or on another tab): nothing to renew.
       if (!_session) return null;
       const current = _session?.access_token;
@@ -244,6 +251,11 @@ export function AuthProvider({ children }) {
       if (!sentToken || (current && sentToken !== current)) {
         logRefresh({ trigger: `401 on ${url}`, status: 'none', did: sentToken ? 'retried with the newer token' : 'request had no token yet; retried without renewing' });
         return current || null;
+      }
+      // A manager or administrator who sat idle is signed out by the server; say so plainly and do not try to renew.
+      if (code === 'idle_signed_out') {
+        endSession('you were idle for a while', detail);
+        return null;
       }
       if (/password was changed|no longer exists/i.test(detail || '')) {
         endSession('the account changed', detail);

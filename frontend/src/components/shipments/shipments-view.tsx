@@ -77,7 +77,9 @@ export function ShipmentsView() {
 
   // A link straight to a shipment opens a view that lists it.
   const linked = id != null ? all.find((s) => s.id === id) : undefined;
-  const fallback: View = groups.attention.length || !data ? 'attention' : 'active';
+  // When every active shipment "needs attention" the chip says nothing, so it is left out until some do not.
+  const attentionSameAsAll = Boolean(data) && groups.attention.length > 0 && groups.attention.length === groups.active.length;
+  const fallback: View = (groups.attention.length || !data) && !attentionSameAsAll ? 'attention' : 'active';
   const current: View = view ?? (linked && !groups[fallback].includes(linked) ? (isFinished(linked) ? 'finished' : 'active') : fallback);
 
   // Filtering trails the typing slightly, so letters appear at once on a slow PC.
@@ -182,7 +184,16 @@ export function ShipmentsView() {
           value={current}
           onChange={(v) => void setView(v)}
           options={[
-            { value: 'attention', label: 'Needs attention', count: data ? groups.attention.length : undefined, tone: 'warn' },
+            ...(attentionSameAsAll
+              ? []
+              : [
+                  {
+                    value: 'attention' as const,
+                    label: 'Needs attention',
+                    count: data ? groups.attention.length : undefined,
+                    tone: 'warn' as const,
+                  },
+                ]),
             { value: 'active', label: 'All active', count: data ? groups.active.length : undefined },
             { value: 'arriving', label: 'Arriving this week', count: data ? groups.arriving.length : undefined },
             { value: 'finished', label: 'Finished', count: data ? groups.finished.length : undefined },

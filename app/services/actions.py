@@ -26,9 +26,9 @@ _COST = frozenset({"internal$"})                  # costs and margins: Allied ma
 # which attachment kinds may go to which audience
 ATTACH_FOR = {"po_pdf": {"internal", "vendor"}, "design_file": {"internal", "vendor"}, "commercial_invoice": {"internal", "forwarder"},
               "packing_list": {"internal", "forwarder"}, "packing_slip": {"internal", "customer"}, "board_export": {"internal"}, "drawing_overlay": {"internal", "vendor"},
-              "payment_doc": {"internal", "vendor"}, "po_file": {"internal", "vendor"}}
+              "payment_doc": {"internal", "vendor"}, "po_file": {"internal", "vendor"}, "quote_pdf": {"internal", "customer"}}
 _ATTACH_LABEL = {"po_pdf": "Purchase order PDF", "design_file": "Drawing", "commercial_invoice": "Commercial invoice", "packing_list": "Packing list",
-                 "packing_slip": "Packing slip", "board_export": "This row as a CSV file", "drawing_overlay": "Drawing comparison overlay", "payment_doc": "Wire copy or proforma", "po_file": "File on this PO's job"}
+                 "packing_slip": "Packing slip", "board_export": "This row as a CSV file", "drawing_overlay": "Drawing comparison overlay", "payment_doc": "Wire copy or proforma", "po_file": "File on this PO's job", "quote_pdf": "Quotation"}
 
 
 class ActionError(ValueError):
@@ -433,6 +433,13 @@ def resolve_attachments(specs: Any, audience: str, user: Dict[str, Any]) -> List
 
             try:
                 out.append(vendor_payments.payment_doc_bytes(int(i)))
+            except Exception as exc:  # noqa: BLE001
+                raise ActionError(str(getattr(exc, "message", exc)))
+        elif t == "quote_pdf":
+            from app.services import customer_quote
+
+            try:
+                out.append({"filename": str(spec.get("name") or "Quotation.pdf"), "content": customer_quote.pdf_bytes(int(i)), "mime": "application/pdf"})
             except Exception as exc:  # noqa: BLE001
                 raise ActionError(str(getattr(exc, "message", exc)))
         elif t == "po_file":

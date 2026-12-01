@@ -123,7 +123,7 @@ def test_a_signed_link_shows_the_draft_and_only_a_post_decides(client, monkeypat
     with SessionLocal() as db:
         assert db.get(AssistantActionDB, aid).status == "PENDING"            # opening it changed nothing
     assert client.get(f"/api/v1/assistant/quick/{aid}", params={**t, "s": "0" * 40}).status_code == 403
-    assert client.post(f"/api/v1/assistant/quick/{aid}", data={**t, "decision": "send"}).status_code == 200
+    assert client.post(f"/api/v1/assistant/quick/{aid}", data={**t, "decision": "send", "v": quick._version(aid)}).status_code == 200
     with SessionLocal() as db:
         assert db.get(AssistantActionDB, aid).status in ("DONE", "FAILED")   # mail is off in tests: drafted
     again = client.post(f"/api/v1/assistant/quick/{aid}", data={**t, "decision": "send"})

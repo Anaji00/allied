@@ -456,3 +456,61 @@ Each has a one-line done-test. "Staged" means shown to a person; nothing here wr
 ---
 
 *Sources used (web, standard search; all read 17 Nov 2026):* Section 232 reference and law-firm briefings ([Green Worldwide guide](https://www.greenworldwide.com/wp-content/uploads/2026/10/Updated-Section-232-Metals-Reference-Guide-V3.0-UPDATED-6.8.26.pdf), [Mondaq](https://www.mondaq.com/unitedstates/international-trade-investment/1776076/new-section-232-tariff-overhaul-winners-losers-and-unintended-consequences), [Foley](https://www.foley.com/insights/publications/2026/05/what-every-multinational-should-know-about-the-new-rules-for-section-232-tariffs-on-steel-aluminum-and-copper-derivatives/), [Thompson Coburn](https://www.thompsoncoburn.com/insights/74-april-2-2026-new-proclamation-makes-major-revisions-to-section-232-tariffs-on-steel-aluminum-copper/), [Thomson Reuters](https://www.thomsonreuters.com/en-us/help/onesource-global-trade/regulatory-insights/2026/june-25th/new-us-sec-232-301-tariffs-ior-reform)); Canada and USMCA ([PwC Canada](https://www.pwc.com/ca/en/services/tax/publications/tax-insights/us-tariffs-steel-aluminum-copper-imports-update-2026.html), [SteelOrbis](https://www.steelorbis.com/steel-news/latest-news/us-opens-section-232-tariff-adjustment-pathway-for-north-american-steel-producers-1450594.htm)); Section 301 ([EcoVadis](https://ecovadis.com/blog/section-301-china-tariffs/), [Tariff Center ch. 69](https://tariffcenter.ai/chapter/69)); ISF and origin marking ([ExFreight](https://www.exfreight.com/what-is-isf-102-complete-guide-to-importer-security-filing-for-us-imports/), [19 CFR 134](https://chanrobles.com/usa/uslaws/cfr/title19/19-1.0.1.1.28.php)); anti-dumping ([Federal Register 2023](https://www.govinfo.gov/content/pkg/FR-2023-10-10/html/2023-22368.htm)); inspection ([Pro QC](https://proqc.com/china/inspection-and-audit-services/), [Maple Sourcing](https://www.maplesourcing.com/how-to-perform-quality-control-checks-in-chinese-factories.html)); landed cost ([Ship4wd](https://ship4wd.com/logistics-shipping/how-to-calculate-landed-cost), [Clearit](https://clearitusa.com/?p=11069)); scorecards ([SourceDay](https://sourceday.com/blog/supplier-performance-metrics/)); monday ([PeerSpot](https://peerspot.com/questions/what-needs-improvement-with-monday-com)); Sage ([Sage Community Hub](https://communityhub.sage.com/us/sage50_us/f/general-discussion/180192/product-update)); Buy America ([National Archives](https://www.archives.gov/grants/baba)). Most are vendor or law-firm summaries; confirm every rate against the Federal Register, HTSUS and CBP notices.
+
+---
+
+## Board map (read 17 Nov 2026; refresh pending a new sign-in on 26 Nov)
+
+*Board-reader notes. Source: the app's Boards screen, view only, read 17 Nov 2026. A re-read on 26 Nov found the pane signed out; I did not type a password, so counts below are the 17 Nov counts. "App field" is my reading of the app's fields and is not re-checked against code: senior-swe should confirm. Customer names are kept out of this section on purpose.*
+
+**Boards and ids:** 2026 Orders 18394243717; Engineering Team Board 1657858464; Open RFQs 1657738509; 2025 Orders 8256958924; Athish's Board 7384682515; Daily Work Schedule 18395246042; Project Follow Up 7409330692; Customer Visit Tracker (doc) 7385110079.
+
+### Columns, meaning, app field
+**2026 Orders** (also 2025 Orders, which has only Name, Description, Customer PO#, Vendor, Allied PO#, Status, ETS, ETA, PO received, Notes, Timeline):
+| Column | Meaning | App field |
+|---|---|---|
+| Name | customer plant, e.g. a plant code like `XX-SITE` | customer (parsed from the name) |
+| Description | the part | job description |
+| Customer PO# | the plant's own order number; several vendor POs can share one | order customer reference; check it is carried on vendor jobs |
+| Vendor | vendor contact or company, text | vendor (no company/country link) |
+| Allied PO# | Allied's PO to the vendor; batches like `8904-12` | PO number |
+| Status | 17 labels, see below | job status |
+| ETA | arrival date typed by hand (e.g. "11/17") | shipment arrival; lacks a proper date |
+| PO received | date the plant's order arrived | lacks (ordered_on is Vendor PO Issued) |
+| Notes | the chase log: "11/16 - Asked for update", problems, ship-to notes | comments only; lacks structured chase dates |
+| DWG Approval | date vendor's shop drawing approved | Gate 1 date |
+| Vendor PO Issued | date PO went to vendor | ordered_on |
+| Lead Start | date vendor started (after deposit) | lacks |
+| Vendor Lead | days the vendor quoted | quoted lead days |
+| VENDOR ETS, Vendor Days Left | vendor ship date, days left (formulas) | promised date; computed by the app |
+| Target Date, Cust Lead, Customer Days Left | customer date = PO issued + weeks (formulas; weeks default 9, open jobs 4 to 19) | customer due; computed |
+| Payment | text such as "30% - $576.00 - 11/9 50% - $x - date" | payment tranche lines |
+| Payment Status | Paid in Full / Partially Paid / Needs Full Payment | computed from tranches |
+| Vendor Type | Fabricator or Supplier | lacks |
+
+**Engineering Team Board:** Name (part), Customer, Engineer (one or two people), Scan Date, Status, Estimate finish, Actual Completion. App: milestone owner, status, due, done; lacks Customer and Scan Date as fields.
+**Open RFQs:** Name (part), Customer, Bidding vendors (names), Last follow up (date), Status, Notes. App: RFQ subject, customer, vendor, status; lacks "last follow up".
+**Daily Work Schedule:** Name, Date, Customer, Task, Comments, Last Updated. Unused (5 rows, last 4 Aug 2026).
+**Athish's Board:** Name, Customer, Status, Scan Date, Cost (each), Comments. App lacks the quoted price per part.
+**Project Follow Up:** Name, Dropdown (customer), Due Date, Comments. Unused (3 rows, 2025).
+
+### Status labels and groups
+- **2026/2025 Orders status (17):** FABRICATION, WAITING ON QUOTE, STUCK, WAITING ON RECEIPT, WAITING ON PI, WAITING ON DRAWING APPROVAL, SHIPPED, AWAITING INVOICE, ON HOLD, NEED PICS APPROVED, NEED UPDATED PO, NEED MARK UP, NEED PO, EXPECTING PICS, WAITING ON PO, DONE, SEND TO JANE. Groups 2026: Manufacturing 31, Shipping 21, Payment 50, Done 160. Groups 2025: "Group Title" 25, "Shiped" 339 (sic).
+- **Engineering status:** Need to Scan, Scanned, Working on it, Sent for Review, Sent to Shop, Complete, Athish to Follow, Paused. Group: "Drawing Needed" (371).
+- **Open RFQs status:** Waiting on drawing, Waiting on vendor quote, Waiting on Freight, Need revised quote, Need markup, Stuck, Need quote checked. Group: "Open RFQs" (6).
+- **Athish's Board status:** In Engineering, RFQ, Quote Sent, Purchased, Not Going to Purhcase (sic). Group "Scanned Project Tracker 2024" (96 of 106 rows seen).
+- **Daily Work Schedule task:** Inspection, Create Quote, Get DWG Completed, Waiting on Vendor, Admin, Lunch. Group "DMS OPS".
+- Payment Status labels: Paid in Full, Partially Paid, Needs Full Payment. Vendor Type: Fabricator, Supplier.
+
+### Who appears (counts as of 17 Nov)
+- **Vendors on 2026 Orders (names as written):** HELEN, KINGCERA, KWS, NIBROCK, BURT, GRACE, NANCY, WILLIAM, COR-MET, DUKE, HOLLY FAB, LEILA, LEWIS, REPAREX, UNIVERSAL, EUTECTIC, POSTLE, METALS DEPOT, MCMASTER-CARR, TRI FAB, INDUSTRIAL REPS, MASS FLOW SOURCING, CONTROL CONCEPTS, AADFW, plus contacts ANNA, JIM, JOHN, MAX, HEIDI, YIMING, VICKY, ORTHMAN: about 32 names. **Open jobs (31):** HELEN 13, NIBROCK 3, KWS 3, BURT 3, KINGCERA 2, NANCY 2, one each DUKE, GRACE, LEILA, LEWIS, HOLLY FAB. Full-board counts per vendor were not refreshed.
+- **Customers:** about 40 plant names in about a dozen customer families; one family is about half of the 2026 board (132 of 269 items in the backup count). Spelling variants are common.
+- **Forwarders and carriers: none are named on any board.** Shipping notes mention "DDU to Dallas", "shipped from AWS" (Allied's office), "shipping via air" on about six rows, and a grinder (Commerce Grinding) and two fabricators as ship-to stops.
+
+### How each step is tracked today
+- **Quote:** Athish's ledger (Cost each, Quote Sent / Purchased / Not Going to Purchase) and Open RFQs (Bidding vendors, Last follow up). No quote number or sent date; 52 of 106 ledger rows have no outcome.
+- **PO:** one row per vendor PO on 2026 Orders (Allied PO#, Vendor PO Issued, Vendor Lead). Batch POs use suffixes (`-2`, `-12`).
+- **Gate 1:** the "DWG Approval" date and the status WAITING ON DRAWING APPROVAL. **Gate 2:** statuses EXPECTING PICS / NEED PICS APPROVED; no date column.
+- **Payments:** the Payment text lines (percent, amount, date) and Payment Status; credits ("crate credit") typed into the same cell.
+- **Shipping:** status SHIPPED, a hand-typed ETA, and free-text notes; no forwarder, container, B/L or free-time fields.
+- **Invoicing:** group "Payment", status AWAITING INVOICE (49 rows; delivered, not yet billed).

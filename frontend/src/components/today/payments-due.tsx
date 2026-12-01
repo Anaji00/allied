@@ -21,7 +21,7 @@ type Due = {
 };
 
 /** For managers: every vendor payment step that is due and not yet paid, oldest first, in each vendor's own currency. It only reads. */
-export function PaymentsDue() {
+export function PaymentsDue({ hideEmpty = false }: { hideEmpty?: boolean } = {}) {
   const { hasRole } = useAuth();
   const q = useQuery({
     queryKey: ['payments', 'due-list'],
@@ -39,6 +39,7 @@ export function PaymentsDue() {
     },
   });
   if (!hasRole('MANAGER') || !q.data) return null;
+  if (hideEmpty && q.data.length === 0) return null;
   return (
     <section className="grid gap-2 rounded-lg border bg-card p-4" aria-label="Vendor payments due">
       <h2 className="text-sm font-semibold">Vendor payments due</h2>

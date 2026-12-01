@@ -1,5 +1,7 @@
 'use client';
 
+import { BringInPeople } from './bring-in-people';
+import { TestAlertFor } from './test-alert-for';
 import { useMemo, useState } from 'react';
 import { parseAsStringLiteral, useQueryState } from 'nuqs';
 import Link from 'next/link';
@@ -192,6 +194,7 @@ function History() {
           <Button size="sm" variant="outline" onClick={() => setTesting(true)}>
             <Bell /> Send me a test alert
           </Button>
+          <TestAlertFor />
           {hasRole('OPERATOR') && (
             <Button size="sm" variant="outline" disabled={check.isPending} onClick={() => check.mutate()}>
               {check.isPending ? <Loader2 className="animate-spin" /> : <ScanSearch />}
@@ -505,6 +508,7 @@ function Contacts() {
             </Button>
           )}
         </div>
+        {isAdmin && <BringInPeople />}
         <DataTable
           label="Who gets told"
           columns={contactColumns}
@@ -512,7 +516,12 @@ function Contacts() {
           getRowId={(c) => c.email}
           onSelect={isAdmin ? (c) => setEditing({ ...EMPTY_CONTACT, ...c, phone: c.phone ?? '' }) : undefined}
           minWidth={640}
-          empty={<EmptyState title="No one is set up yet">Alerts go to each job’s owner by email.</EmptyState>}
+          empty={
+            <EmptyState title="No one is set up yet">
+              Not set up yet. Alerts go to each job’s owner by email. To tell someone else too, press Add a person and choose how they are
+              told.
+            </EmptyState>
+          }
         />
         {isAdmin && <p className="text-xs text-muted-foreground">Click a person to change how they’re told.</p>}
       </div>

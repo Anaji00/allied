@@ -28,6 +28,18 @@ def _backups_ok() -> bool:
         return False
 
 
+def _replica_item() -> Dict[str, Any]:
+    from app.services import replica
+
+    r = replica.status()
+    if not r["configured"]:
+        return _item("replica", "optional", "A live copy of the database (replica)", False,
+                     "Backups are nightly: a failure could lose up to a day of work.",
+                     "Optional: start the replica service (docker compose --profile replica up -d) and set LITESTREAM_HOST_DIR to a folder on another disk or share.")
+    return _item("replica", "recommended", "A live copy of the database (replica)", r["ok"], r["note"],
+                 "Start the replica service (docker compose --profile replica up -d) and check the disk or share is connected.")
+
+
 def _email_plays_on_auto() -> List[str]:
     """The autopilot plays that write to vendors or customers and are set to go without a person's OK."""
     from app.services.coordination import autopilot
@@ -83,6 +95,7 @@ def checklist() -> Dict[str, Any]:
               "A broken disk or a bad update could lose everything, with no copy to go back to.", "Leave BACKUP_ENABLED on; check System > Backups, or run one now."),
         _item("backup_copy", "needed", "A second copy of the backups (another disk or share)", _has("BACKUP_COPY_DIR"),
               "Every backup is on the same disk as the database: if that disk fails, both are gone.", "Set BACKUP_COPY_DIR to a folder on another disk or a share you control (not a cloud-synced folder)."),
+        _replica_item(),
         _item("po_limit", "needed", "Purchase order approval limit", _has("PO_APPROVAL_LIMIT"),
               "A manager can approve a purchase order of any size; nothing needs an administrator.", "Set PO_APPROVAL_LIMIT to the largest amount a manager may approve. Above it, only an administrator can."),
         _item("autopilot_auto", "needed", "Emails written by the autopilot wait for a person", not _email_plays_on_auto(),

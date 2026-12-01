@@ -5,6 +5,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Tuple
 
+from app.core.clock import business_today
 from app.config import settings
 from app.core.exceptions import DualSidedTransactionError
 from app.core.logging import logger
@@ -100,22 +101,25 @@ class OrderOrchestrator:
         transactions this system committed -- treating those as duplicates
         would block legitimate new orders that reuse a historical PO number.
         """
+        import re
+
+        def key(v: Any) -> str:
+            # One key for "PO 4455", "PO4455", "po-04455", "PO-4455-" and a Unicode hyphen: letters and digits only, leading zeros dropped.
+            from app.services import redaction
+
+            return re.sub(r"(?<!\d)0+(?=\d)", "", redaction.fold(v))
+
         po = (customer_po_number or "").strip().upper()
-        if not po:
+        wanted = key(po)
+        if not wanted or not customer_id:       # a customer that is not matched to the master never finds another customer's order
             return None
 
         try:
-            from sqlalchemy import func
-
             from app.core.database import SessionLocal
             from app.models.db_models import OrderDB
 
             with SessionLocal() as db:
-                # Normalised on both sides: " po-1 " and "PO-1" are one PO.
-                query = db.query(OrderDB).filter(func.upper(func.trim(OrderDB.customer_po_number)) == po)
-                if customer_id:  # two customers can use the same PO number
-                    query = query.filter(OrderDB.customer_id == str(customer_id))
-                row = query.first()
+                row = next((r for r in db.query(OrderDB).filter(OrderDB.customer_id == str(customer_id)).order_by(OrderDB.id) if key(r.customer_po_number) == wanted), None)  # two customers can use the same PO number
                 if row:
                     return {
                         "order_id": row.order_id,
@@ -353,7 +357,7 @@ class OrderOrchestrator:
         master_order = MasterOrder(
             order_id=order_id,
             customer_po_number=request.customer_po_number,
-            po_date=request.po_date or date.today(),
+            po_date=request.po_date or business_today(),
             customer=customer_details,
             shipping=shipping_details,
             line_items=resolved_lines,

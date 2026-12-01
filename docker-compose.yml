@@ -28,6 +28,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        # 1 = build the optional Docling document reader into the image (about 2 GB bigger). Without it the app reads pages with Tesseract only.
+        WITH_DOCLING: ${WITH_DOCLING:-0}
     image: allied-backend:latest
     env_file:
       - path: .env
@@ -47,14 +50,37 @@ services:
       DB_DIR: /app/data
       # The real database file may be opened and migrated only by this service: nothing else sets this.
       ALLIED_ALLOW_REAL_DB: "1"
+      LITESTREAM_REPLICA_DIR: ${LITESTREAM_HOST_DIR:+/replica}
+      LITESTREAM_MAX_AGE_MINUTES: ${LITESTREAM_MAX_AGE_MINUTES:-15}
     ports:
       # BACKEND_PORT if 8000 is taken on this machine (the frontend reaches the backend inside Docker either way).
       - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
     volumes:
       - ./data:/app/data
       - ./output:/app/output
+      # Read-only view of the live copy, so the app can say how old it is (an empty placeholder until the replica is set up).
+      - ${LITESTREAM_HOST_DIR:-./.replica-off}:/replica:ro
     restart: unless-stopped
     stop_grace_period: 30s
+    logging: *logging
+    networks: [ allied ]
+
+  litestream:
+    # OPTIONAL near-live copy of the database. Off unless started with: docker compose --profile replica up -d
+    # Set LITESTREAM_HOST_DIR to a folder on ANOTHER disk or a share you control (never a cloud-synced folder: the copy holds logins and prices).
+    # Restore into a NEW file, never over the live one: scripts/replica_restore.sh.
+    profiles: [ replica ]
+    image: litestream/litestream:0.3.13
+    command: replicate -config /etc/litestream.yml
+    user: "10001:10001"
+    volumes:
+      - ./data:/app/data
+      - ${LITESTREAM_HOST_DIR:-./.replica-off}:/replica
+      - ./deploy/litestream.yml:/etc/litestream.yml:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
     logging: *logging
     networks: [ allied ]
 

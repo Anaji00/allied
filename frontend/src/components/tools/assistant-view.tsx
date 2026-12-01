@@ -20,6 +20,7 @@ import { AutomationsTool, ExportBoardTool, OrderStatusTool, SuspectedOrdersTool 
 import { BillHistoryTool, MyNotificationsTool, ScorecardTool } from './records-tools';
 import { CompanyNamesTool } from '@/components/organize/company-names';
 import { LandedCostTool, TariffRates } from './landed-cost';
+import { TariffImport } from './tariff-import';
 import { Tasks } from './tasks';
 
 type Tool = { key: string; title: string; line: string; ai: boolean };
@@ -40,11 +41,11 @@ const ELSEWHERE: [string, string, string][] = [
   ['Part names', 'inside New order, in the check step', '/toolkit?tab=parts'],
   ['Where is my order?', 'the order lookup', '/toolkit?tab=status'],
   ['Export a board', 'one board as Excel, CSV or PDF', '/toolkit?tab=export'],
-  ['Bills checked, and test or duplicate orders', 'in the Control room', '/toolkit?tab=bills'],
-  ['Company names', 'under Contacts', '/contacts?section=companies'],
+  ['Bills checked, and test or duplicate orders', 'in the Admin', '/toolkit?tab=bills'],
+  ['Company names', 'under Admin, Names to tidy', '/admin/names'],
   ['Landed cost and markup (managers)', 'what a vendor quote costs landed', '/toolkit?tab=landed'],
   ['My notifications', 'in your account menu', '/toolkit?tab=notifications'],
-  ['Automations and what the AI suggested', 'in the Control room', '/admin/automations'],
+  ['Automations and what the AI suggested', 'in the Admin', '/admin/automations'],
   ['Email', 'under Secretary', '/secretary/mail'],
 ];
 const ALL_KEYS = [
@@ -117,6 +118,7 @@ export function AssistantView() {
       <div className="grid gap-4">
         <LandedCostTool />
         <TariffRates />
+        <TariffImport />
       </div>
     ),
     bills: <BillHistoryTool />,

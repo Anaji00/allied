@@ -74,10 +74,13 @@ def record(message_id: str, folder: str, sender: str, sender_name: str, recipien
                          thread_key=(thread_key or message_id)[:200]))
         try:
             db.commit()
-            return True
         except IntegrityError:
             db.rollback()
             return False
+    from app.services import mail_accounts
+
+    mail_accounts.assign_on_write(message_id)                      # which company page this mail belongs to (by rule; never raises)
+    return True
 
 
 def _queue_state(r: "MailLogDB") -> Dict[str, Any]:
@@ -99,12 +102,22 @@ def _as_dict(r: MailLogDB) -> Dict[str, Any]:
             "received_at": r.received_at.isoformat() if r.received_at else None, "direction": r.direction,
             "category": r.category, "tags": [t for t in (r.tags or "").split(",") if t], "thread_key": r.thread_key,
             "summary": r.summary, "outcome": r.outcome, "needs_action": r.needs_action,
-            "handled_by": r.handled_by, "handled_at": r.handled_at.isoformat() if r.handled_at else None, "queue": _queue_state(r)}
+            "handled_by": r.handled_by, "handled_at": r.handled_at.isoformat() if r.handled_at else None, "queue": _queue_state(r), **_account_fields(r)}
+
+
+def _account_fields(r: MailLogDB) -> Dict[str, Any]:
+    """The company this mail belongs to ({id, name} or None), how sure we are, and up to 3 candidates when it is only a maybe. A problem here never hides the mail."""
+    try:
+        from app.services import mail_accounts
+
+        return mail_accounts.view(r)
+    except Exception:  # noqa: BLE001
+        return {"account": None, "account_match": "none", "matched_by": None, "candidates": []}
 
 
 def list_mail(category: Optional[str] = None, needs_action: Optional[bool] = None, q: Optional[str] = None,
               direction_: Optional[str] = None, days: int = 30, limit: int = 200, tag: Optional[str] = None,
-              include_quiet: bool = False, mine: str = "") -> Dict[str, Any]:
+              include_quiet: bool = False, mine: str = "", account_id: str = "") -> Dict[str, Any]:
     """The feed. Noise (newsletters, auto-replies, bounces, invites, notifications) and the
     backlog logged on first start are left out unless include_quiet or asked for by category."""
     since = datetime.now(timezone.utc) - timedelta(days=days)
@@ -119,6 +132,8 @@ def list_mail(category: Optional[str] = None, needs_action: Optional[bool] = Non
                                      MailLogDB.tags.like(f"%,{tag}"), MailLogDB.tags.like(f"%,{tag},%")))
         if direction_:
             query = query.filter(MailLogDB.direction == direction_)
+        if account_id:
+            query = query.filter(MailLogDB.account_id == account_id[:120])
         if needs_action is not None:
             query = query.filter(MailLogDB.needs_action.is_(needs_action), MailLogDB.handled_at.is_(None) if needs_action else True)
         if q:

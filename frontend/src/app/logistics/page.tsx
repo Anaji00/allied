@@ -3,7 +3,7 @@ import { RowsSkeleton } from '@/components/data/states';
 import { SecretaryTabs } from '@/components/shell/secretary-tabs';
 import { LogisticsHome } from '@/components/logistics/logistics-home';
 
-export const metadata = { title: 'Freight and shipping' };
+export const metadata = { title: 'Shipping' };
 
 export default function Page() {
   return (

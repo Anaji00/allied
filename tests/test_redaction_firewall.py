@@ -233,6 +233,11 @@ def test_the_api_check_verify_and_roles(auth_enforced):
     assert r.status_code == 200 and r.json()["status"] == "CLEAN"
     aid = r.json()["id"]
     assert c.post(f"/api/v1/redaction/{aid}/verify", headers=h("ops.red@allied.test", "OPERATOR")).status_code == 403
+    unopened = c.post(f"/api/v1/redaction/{aid}/verify", headers=h("boss2.red@allied.test", "MANAGER"))
+    assert unopened.status_code == 409 and "Open the cleaned drawing" in unopened.json()["detail"]                    # Verify needs the person to have opened the cleaned copy
+    opened = c.get(f"/api/v1/redaction/{aid}/redacted-file", headers=h("boss2.red@allied.test", "MANAGER"))
+    assert opened.status_code == 200 and opened.content[:4] == b"%PDF"
+    assert c.post(f"/api/v1/redaction/{aid}/verify", headers=h("boss3.red@allied.test", "MANAGER")).status_code == 409           # another person's opening does not count
     assert c.post(f"/api/v1/redaction/{aid}/verify", headers=h("boss2.red@allied.test", "MANAGER")).status_code == 200
     got = c.get(f"/api/v1/redaction/job/{job_id}", headers=h("ops.red@allied.test", "OPERATOR")).json()
     assert got["enforced"] is True and got["artifacts"][0]["status"] == "VERIFIED"

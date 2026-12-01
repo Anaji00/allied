@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy import func
 
+from app.core.clock import business_tz
 from app.core.database import SessionLocal
 from app.core import status_words
 from app.core.logging import logger
@@ -281,7 +282,7 @@ def job_checks(p: Dict[str, Any], today: Optional[Any] = None) -> List[Dict[str,
     from app.config import settings
     from app.services.coordination import packets
 
-    today = today or datetime.now(ZoneInfo(settings.BUSINESS_TZ)).date()
+    today = today or datetime.now(business_tz()).date()
     docs = []
     for entry in (p.get("checked") if "checked" in p else p.get("docs")) or []:       # odd shapes (None, strings, non-dict facts) are skipped, never raised on
         try:
@@ -403,6 +404,7 @@ def _view(row: JobDB, full: bool = True, staff: bool = True) -> Dict[str, Any]:
            "next_steps": _next_steps(row, p, done), "checks": job_checks(p),
            "ball": b, "updated_at": _iso(row.closed_at or row.design_approved_at or row.created_at)}
     if full:
+        out.update(fulfilment_path(row.id))
         out["stages"] = stage_history(row, p, done)
         so = ({"number": row.sales_order_number if staff else None, "customer_reference": p["order_ref"]}
               if row.sales_order_number else None)      # our own sales order number is internal: staff see it, nobody else
@@ -420,6 +422,22 @@ def _documents(job_id: int, staff: bool) -> Dict[str, Any]:
     return {"items": docs, "found": packets.found(docs)}
 
 
+def fulfilment_path(job_id: int) -> Dict[str, Any]:
+    """{fulfilment_path, fulfilment_path_note}: how this job's goods move, from the shipments already recorded for its purchase orders (a shipment is named for its vendor PO, "PO 1234", and carries its
+    pipeline): US_OFFICE_PARCEL, US_MOUNTAIN_MOVERS or CN_FREIGHT_FORWARDER. null when no shipment has a pipeline yet, or when the shipments disagree (the note says so). Nothing is guessed."""
+    from app.models.db_models import PurchaseOrderDB, ShipmentDB, ShipmentPipelineDB
+
+    with SessionLocal() as db:
+        refs = [f"PO {p.po_number}" for p in db.query(PurchaseOrderDB).filter(PurchaseOrderDB.job_id == job_id, PurchaseOrderDB.po_number.isnot(None), PurchaseOrderDB.status != "CANCELLED")]
+        ids = [s.id for s in db.query(ShipmentDB).filter(ShipmentDB.reference.in_(refs))] if refs else []
+        found = sorted({p.pipeline for p in db.query(ShipmentPipelineDB).filter(ShipmentPipelineDB.shipment_id.in_(ids))}) if ids else []
+    if len(found) == 1:
+        return {"fulfilment_path": found[0], "fulfilment_path_note": None}
+    if len(found) > 1:
+        return {"fulfilment_path": None, "fulfilment_path_note": "This job's shipments use different routes (" + ", ".join(found) + "), so none is shown as the one route."}
+    return {"fulfilment_path": None, "fulfilment_path_note": None}
+
+
 def get(job: Any, staff: bool = True) -> Dict[str, Any]:
     with SessionLocal() as db:
         row = _find(db, job)
@@ -433,7 +451,7 @@ def list_jobs(stage: str = "", owner: str = "", q: str = "", limit: int = 50, of
     if stage and stage.upper() not in STAGES:
         raise JobError(f"Unknown stage '{stage[:24]}'. The stages are: {', '.join(STAGES)}.")
     with SessionLocal() as db:
-        query = db.query(JobDB)
+        query = db.query(JobDB).filter(JobDB.retired_at.is_(None))
         if q:
             like = f"%{q.strip().casefold()}%"
             query = query.filter(func.lower(JobDB.ref + " " + JobDB.title + " " + func.coalesce(JobDB.customer, "")).like(like))

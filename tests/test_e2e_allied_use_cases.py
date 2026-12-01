@@ -165,7 +165,7 @@ def test_knauf_emails_an_rfq_it_is_logged_acknowledged_from_a_phone_and_the_rfq_
     assert len(ack) == 1 and ack[0].args["to"] == "buyer@knauf-shasta.test" and rfq.number in ack[0].args["body"]
     # Karissa taps Send on her phone.
     t = quick.token(ack[0].id, REVIEWER)
-    assert client.post(f"/api/v1/assistant/quick/{ack[0].id}", data={**t, "decision": "send"}).status_code == 200
+    assert client.post(f"/api/v1/assistant/quick/{ack[0].id}", data={**t, "decision": "send", "v": quick._version(ack[0].id)}).status_code == 200
     subject, to, body = day["sent"][-1]
     assert to == [TEST_INBOX] and "Received" in subject                 # test mode: it went to the pilot inbox only
     assert rfqs.get(rfq.id)["status"] == "ACKNOWLEDGED"
@@ -206,7 +206,7 @@ def test_kingcera_is_followed_up_once_answers_and_the_new_date_sticks(day, monke
     chasers = _drafts("vendor_chaser", job_id=job["id"])
     assert len(chasers) == 1 and f"Allied PO {job['po_number']}" in chasers[0].args["subject"]
     # Karissa reviews in the Inbox and sends it with the batch action.
-    out = client.post("/api/v1/assistant/actions/batch", json={"ids": [chasers[0].id], "confirm": True}).json()
+    out = client.post("/api/v1/assistant/actions/batch", json={"ids": [chasers[0].id], "confirm": True, "versions": {chasers[0].id: __import__('app.services.assistant.agent', fromlist=['x']).draft_version(chasers[0])}}).json()
     assert out["results"][0]["status"] == "DONE" and day["sent"][-1][1] == [TEST_INBOX]
     after = {x["id"]: x for x in vendors.overview()["jobs"]}[job["id"]]["follow_up"]
     assert after["started"] and not after["due"] and after["last"] == TODAY.isoformat()
@@ -220,7 +220,7 @@ def test_kingcera_is_followed_up_once_answers_and_the_new_date_sticks(day, monke
     assert _logged(mid).category == "vendor_reply"
     update = [d for d in _drafts("vendor_reply", job_id=job["id"])]
     assert len(update) == 1 and update[0].args["promised_on"] == ship.isoformat()
-    assert client.post(f"/api/v1/assistant/actions/{update[0].id}", json={"confirm": True}).json()["status"] == "DONE"
+    assert client.post(f"/api/v1/assistant/actions/{update[0].id}", json={"confirm": True, "version": __import__('app.services.assistant.agent', fromlist=['x']).draft_version(update[0])}).json()["status"] == "DONE"
     with SessionLocal() as db:
         row = db.get(VendorJobDB, job["id"])
         assert row.promised_on == ship.isoformat() and row.acknowledged_on == TODAY.isoformat()

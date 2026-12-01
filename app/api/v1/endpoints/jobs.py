@@ -102,8 +102,10 @@ def create_po(job: str, body: Dict[str, Any] = Body(...), user: dict = Depends(r
         lines = body.get("lines")
         if lines is not None and (not isinstance(lines, list) or len(lines) > 100):
             raise jobs.JobError("Lines must be a list (at most 100).")
-        return purchase_orders.create(job, str(body.get("vendor") or ""), user, lines, str(body.get("terms") or ""), str(body.get("ship_via") or ""),
-                                      str(body.get("good_thru") or ""), str(body.get("currency") or ""))
+        from app.core.money_view import hide_po
+
+        return hide_po(purchase_orders.create(job, str(body.get("vendor") or ""), user, lines, str(body.get("terms") or ""), str(body.get("ship_via") or ""),
+                                      str(body.get("good_thru") or ""), str(body.get("currency") or "")), user)
     except (LookupError, jobs.JobError, ValueError, TypeError) as exc:
         _fail(exc)
 

@@ -93,6 +93,13 @@ def setup(_user: dict = Depends(require_manager)) -> Dict[str, Any]:
     return setup_check.checklist()
 
 
+@router.get("/replica", summary="The optional live copy of the database: how old it is, and whether that is within the limit")
+def replica_status(_user: dict = Depends(require_manager)) -> Dict[str, Any]:
+    from app.services import replica
+
+    return replica.status()
+
+
 @router.get("/backups", summary="The database backups: when the last was made, whether it passed its restore check, and the list")
 def backups_status(_user: dict = Depends(require_manager)) -> Dict[str, Any]:
     from app.services import backups

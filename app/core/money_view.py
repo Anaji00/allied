@@ -2,7 +2,7 @@
 direct call to the API returns null (not the number) for the same people. Fields are set to None, not removed, so the shapes the frontend expects stay the same.
 
 - Orders (list and one): total expense and gross margin are for managers and administrators only.
-- Purchase orders: the lines' unit costs and amounts and the totals are for staff (operators draft the PO, so they need them); a view-only sign-in sees them as null."""
+- Purchase orders: the lines' unit costs and amounts and the totals are for managers and administrators only; operators and view-only sign-ins get null (an operator can still create and edit a draft)."""
 from typing import Any, Dict, Iterable, List
 
 ORDER_KEYS = ("total_expense", "gross_margin_pct", "margin_pct", "gross_margin", "total_cost")
@@ -20,7 +20,8 @@ def sees_order_money(user: Dict[str, Any]) -> bool:
 
 
 def sees_po_money(user: Dict[str, Any]) -> bool:
-    return _role(user) in ("OPERATOR", "MANAGER", "ADMIN")
+    """Managers and administrators only (the owner's decision, 2026-11-26): an operator may draft and edit a PO, but its prices and totals come back as null."""
+    return _role(user) in ("MANAGER", "ADMIN")
 
 
 def _blank_lines(lines: Any, keys: Iterable[str]) -> None:

@@ -11,6 +11,7 @@ from datetime import date, datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, Dict, List, Optional
 
+from app.core.clock import business_today
 from app.config import settings
 from app.core.audit import audit_log
 from app.core.database import SessionLocal
@@ -83,7 +84,7 @@ def set_rate(category: str, rate_percent: Any, user: Dict[str, Any], hs_code: st
     pct = _dec(rate_percent, "rate")
     if pct > Decimal("500"):
         raise CostError(422, "A duty rate above 500 percent is not believable; check it.")
-    eff = effective_from or date.today().isoformat()
+    eff = effective_from or business_today().isoformat()
     try:
         date.fromisoformat(eff)
     except ValueError:
@@ -111,6 +112,69 @@ def list_rates() -> Dict[str, Any]:
             "warning": ("There are no tariff rates yet: every duty will read \"unknown\"." if age is None else f"The tariff table was last updated {age} days ago (limit {stale_days}). Check the rates before you rely on them.") if stale else None}
 
 
+ISO_COUNTRIES = frozenset("AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW".split())
+
+
+def _safe_cell(v: str) -> str:
+    """A text cell that starts like a formula (= + - @) is neutralised so a spreadsheet never runs it."""
+    return ("'" + v) if v[:1] in ("=", "+", "-", "@") else v
+
+
+def import_rates_csv(text: str, user: Dict[str, Any], commit: bool = False) -> Dict[str, Any]:
+    """Load a tariff table from a CSV the owner supplies (columns: category, hs_code, country, rate_percent, effective_from, note). Nothing is invented: only rows in the file are used.
+    With commit false it only CHECKS the file and says what it would add; with commit true it adds the rows, and only when every row is good (all or nothing). A row identical to one already there is skipped."""
+    import csv
+
+    raw = str(text or "").lstrip("﻿")
+    if len(raw) > 500_000:
+        raise CostError(413, "That file is too large for a tariff table.")
+    rows = list(csv.DictReader(io.StringIO(raw)))
+    if not rows:
+        raise CostError(422, "The file has no rows. The first line must name the columns: category, hs_code, country, rate_percent, effective_from, note.")
+    head = {str(k or "").strip().lower() for k in rows[0].keys()}
+    if "rate_percent" not in head or not ({"category", "hs_code"} & head):
+        raise CostError(422, "The file needs a rate_percent column and a category or hs_code column.")
+    if len(rows) > 2000:
+        raise CostError(422, "Load at most 2,000 rates at a time.")
+    with SessionLocal() as db:
+        have = {(r.category.casefold(), (r.hs_code or ""), (r.country or ""), f"{r.rate_percent:.2f}", r.effective_from or "") for r in db.query(TariffRateDB).all()}
+    good: List[Dict[str, Any]] = []
+    problems: List[str] = []
+    skipped = 0
+    for n, row in enumerate(rows, start=2):
+        r = {str(k or "").strip().lower(): (v or "").strip() for k, v in row.items() if k}
+        cat = _safe_cell(" ".join((r.get("category") or r.get("hs_code") or "").split())[:120])
+        try:
+            ctry = r.get("country", "").strip().upper()
+            if ctry and ctry not in ISO_COUNTRIES:
+                raise CostError(422, f"the country must be a 2-letter code like CN or US (not '{r.get('country', '')[:20]}')")
+            if not cat:
+                raise CostError(422, "no category or HS code")
+            pct = _dec(r.get("rate_percent"), "rate")
+            if pct > Decimal("500"):
+                raise CostError(422, "a duty above 500 percent is not believable")
+            eff = r.get("effective_from") or business_today().isoformat()
+            date.fromisoformat(eff)
+        except (CostError, ValueError) as exc:
+            problems.append(f"Line {n}: {getattr(exc, 'message', None) or 'the date must be YYYY-MM-DD'}")
+            continue
+        key = (cat.casefold(), r.get("hs_code", "")[:16], ctry, f"{pct.quantize(CENT):.2f}", eff)
+        if key in have:
+            skipped += 1
+            continue
+        have.add(key)
+        good.append({"category": cat, "hs_code": _safe_cell(r.get("hs_code", "")), "country": ctry, "rate_percent": f"{pct.quantize(CENT):.2f}", "effective_from": eff, "note": _safe_cell(r.get("note", ""))})
+    out = {"rows": len(rows), "would_add": len(good), "already_there": skipped, "problems": problems[:50], "committed": False, "preview": good[:20]}
+    if commit:
+        if problems:
+            raise CostError(422, "Nothing was loaded: fix these first. " + " ".join(problems[:5]))
+        for g in good:
+            set_rate(g["category"], g["rate_percent"], user, g["hs_code"], g["country"], g["effective_from"], g["note"])
+        out["committed"] = True
+        audit_log(action="TARIFF_TABLE_LOADED", resource_type="TARIFF_RATE", resource_id="csv", actor_email=user.get("email", ""), actor_role=user.get("role", ""), detail=f"{len(good)} rates loaded from a file")
+    return out
+
+
 def delete_rate(rate_id: int, user: Dict[str, Any]) -> None:
     with SessionLocal() as db:
         r = db.get(TariffRateDB, rate_id)
@@ -123,7 +187,7 @@ def delete_rate(rate_id: int, user: Dict[str, Any]) -> None:
 
 def rate_for(category: str = "", hs_code: str = "", country: str = "", as_of: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """The rate in force on the as-of date for an HS code or a category (an HS code match wins; a rate for a country wins over a general one), or None: unknown."""
-    as_of = as_of or date.today().isoformat()
+    as_of = as_of or business_today().isoformat()
     cat, hs, ctry = (category or "").strip().casefold(), (hs_code or "").strip().replace(".", ""), (country or "").strip().upper()
     with SessionLocal() as db:
         rows = [r for r in db.query(TariffRateDB).all() if (r.effective_from or "0000-00-00") <= as_of]
@@ -191,7 +255,7 @@ def compute(lines: List[Dict[str, Any]], freight: Any = None, currency: str = "U
         price = _q(landed * (Decimal(100) + m) / Decimal(100))
         tier_rows.append({"name": f"Tier {k}", "markup_percent": f"{m:f}", "price": _s(price), "margin": _s(price - landed), "firm": not left_out and not stale_used,
                           "note": note})
-    return {"currency": cur_code, "as_of": as_of or date.today().isoformat(), "lines": out_lines, "goods": _s(goods), "tariff_total": _s(duty_known), "tariff_unknown": unknown, "freight": _s(fr),
+    return {"currency": cur_code, "as_of": as_of or business_today().isoformat(), "lines": out_lines, "goods": _s(goods), "tariff_total": _s(duty_known), "tariff_unknown": unknown, "freight": _s(fr),
             "freight_unknown": freight_unknown, "landed_total": _s(landed), "landed_note": note, "tiers": tier_rows, "needs_confirm": NEEDS_CONFIRM if confirm else None,
             "tariff_table": {"stale": bool(list_rates()["stale"] or stale_used), "rate_used_is_old": stale_used}}
 
@@ -214,6 +278,8 @@ def get_sheet(sheet_id: int) -> Dict[str, Any]:
     with SessionLocal() as db:
         s = db.get(LandedCostSheetDB, sheet_id)
         if s is None:
+            raise CostError(404, "No such landed cost sheet.")
+        if isinstance(s.lines, dict):                                   # a quote sheet (see quote_sheets.py) lives in the same table but is not a landed cost sheet
             raise CostError(404, "No such landed cost sheet.")
         left_out = [x for x, flag in (("duty", s.tariff_unknown), ("freight", s.freight is None)) if flag]
         return {"id": s.id, "job_id": s.job_id, "rfq_id": s.rfq_id, "vendor_quote_ref": s.vendor_quote_ref, "currency": s.currency, "lines": s.lines or [], "freight": _s(s.freight), "freight_unknown": s.freight is None,

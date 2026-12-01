@@ -10,6 +10,32 @@ from app.services.assistant.tools import Tool, _s
 record_tools._RECORD_WORDS.update({"customer": "customer", "client": "customer", "vendor": "vendor", "supplier": "vendor"})
 
 
+_PRICE_KEYS = ("unit_cost", "amount", "cost", "price", "extended_cost", "unit_price", "total")
+
+
+def _carry_prices(existing: Any, new: Any) -> List[Any]:
+    """The new lines with the price of each existing line kept, for a person who cannot read prices: they change quantities, descriptions and items, never prices,
+    and a replaced list must not wipe what a manager entered. A line is matched by its description (then by position); a brand new line has no price yet."""
+    old = [x for x in (existing or []) if isinstance(x, dict)]
+    used: set = set()
+    out: List[Any] = []
+    for i, ln in enumerate(new if isinstance(new, list) else []):
+        if not isinstance(ln, dict):
+            out.append(ln)
+            continue
+        text = str(ln.get("description") or ln.get("item") or "").strip().casefold()
+        hit = next((j for j, o in enumerate(old) if j not in used and text and text in (str(o.get("description") or "").split(chr(10))[0].strip().casefold(), str(o.get("item") or "").strip().casefold())), None)
+        if hit is None and i < len(old) and i not in used and len(new) == len(old):
+            hit = i
+        clean = {k: v for k, v in ln.items() if k not in _PRICE_KEYS}
+        if hit is not None:
+            used.add(hit)
+            if old[hit].get("unit_cost") is not None:                      # the amount is worked out again from the new quantity
+                clean["unit_cost"] = old[hit]["unit_cost"]
+        out.append(clean)
+    return out
+
+
 def _check_po_lines(a: Dict[str, Any], user: Dict[str, Any]) -> None:
     from app.services import records
     from app.services.coordination import purchase_orders
@@ -20,6 +46,10 @@ def _check_po_lines(a: Dict[str, Any], user: Dict[str, Any]) -> None:
     lines = a.get("lines")
     if not isinstance(lines, list) or not lines or len(lines) > 100:
         raise ValueError("Give the lines as a list of {description, quantity, unit_cost}.")
+    from app.core.money_view import sees_po_money
+
+    if not sees_po_money(user):
+        lines = a["lines"] = _carry_prices(po.get("lines"), lines)
     purchase_orders._typed_lines(lines)                      # a bad line is refused now, so a card is only made for lines that will be saved
     a["ref"] = str(po["id"])
 
@@ -27,8 +57,14 @@ def _check_po_lines(a: Dict[str, Any], user: Dict[str, Any]) -> None:
 def edit_po_lines(args: Dict[str, Any], user: Dict[str, Any]) -> Dict[str, Any]:
     from app.services.coordination import purchase_orders
 
-    po = purchase_orders.update(int(args["ref"]), {"lines": args["lines"]}, user)
-    return {"done": f"Purchase order {po['po_number'] or po['id']} now has {len(po['lines'])} line(s), total {po['total']:,.2f}.", "ref": str(po["id"])}
+    from app.core.money_view import sees_po_money
+    from app.services import records
+
+    lines = args["lines"] if sees_po_money(user) else _carry_prices(records._read("po", str(args["ref"])).get("lines"), args["lines"])      # the price may have been set since the card was made
+    po = purchase_orders.update(int(args["ref"]), {"lines": lines}, user)
+
+    total = f", total {po['total']:,.2f}" if sees_po_money(user) else ""            # an operator edits the lines but never reads the prices back
+    return {"done": f"Purchase order {po['po_number'] or po['id']} now has {len(po['lines'])} line(s){total}.", "ref": str(po["id"])}
 
 
 def _check_rfq_items(a: Dict[str, Any], user: Dict[str, Any]) -> None:
@@ -41,12 +77,18 @@ def _check_rfq_items(a: Dict[str, Any], user: Dict[str, Any]) -> None:
     if not isinstance(items, list) or len(items) > 100 or not all(isinstance(i, dict) and str(i.get("description") or "").strip() for i in items):
         raise ValueError("Give the items as a list of {description, quantity, unit}.")
     for i in items:
+        from decimal import Decimal
+
+        from app.services import board_edit
+
+        if i.get("quantity") in (None, ""):
+            continue
         try:
-            q = float(str(i.get("quantity", 1)).replace(",", "")) if i.get("quantity") not in (None, "") else 1.0
+            q = Decimal(board_edit._number(str(i.get("quantity")), "the quantity"))          # the same rule as every other number: no 1e5, 1_000 or foreign digits
         except ValueError:
-            raise ValueError(f"'{str(i.get('quantity'))[:20]}' is not a quantity.") from None
-        if not (0 < q < 1e9):
-            raise ValueError("A quantity must be more than zero.")
+            raise ValueError(f"'{str(i.get('quantity'))[:20]}' is not a quantity (write it like 12 or 1,200.5).") from None
+        if not (Decimal("0.0001") <= q < Decimal(10) ** 9):
+            raise ValueError("A quantity must be more than zero and under a billion.")
 
 
 def edit_rfq_items(args: Dict[str, Any], user: Dict[str, Any]) -> Dict[str, Any]:

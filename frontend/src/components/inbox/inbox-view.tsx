@@ -154,14 +154,19 @@ export function InboxView() {
   function decideMany(list: InboxItem[], confirm: boolean) {
     const drafts = list.filter((i) => i.draft);
     if (!drafts.length) return;
-    if (confirm && !window.confirm(`Send ${drafts.length} email${drafts.length === 1 ? '' : 's'} to real people? You can undo for a few seconds.`)) return;
+    if (
+      confirm &&
+      !window.confirm(`Send ${drafts.length} email${drafts.length === 1 ? '' : 's'} to real people? You can undo for a few seconds.`)
+    )
+      return;
     const restore = foldAway(drafts);
     const byId = new Map(drafts.map((i) => [i.draft!.id, i.key]));
     const n = drafts.length;
     queue(`${confirm ? 'Sent' : 'Cancelled'} ${n} draft${n === 1 ? '' : 's'}`, {
       dropOnLeave: confirm,
       commit: async (keepalive) => {
-        const failed = await decideDrafts([...byId.keys()], confirm, keepalive);
+        const versions = Object.fromEntries(drafts.flatMap((i) => (i.draft?.version ? [[i.draft.id, i.draft.version]] : [])));
+        const failed = await decideDrafts([...byId.keys()], confirm, keepalive, versions);
         await refresh('drafts');
         if (failed.length) {
           restore(failed.map((f) => byId.get(f.id)!).filter(Boolean));
@@ -232,7 +237,9 @@ export function InboxView() {
   );
   useHotkeys('space', () => selected?.draft && !selected.draft.row && togglePick(selected), { preventDefault: true }, [selected]);
   // Shift+Enter: the picked drafts, or else every draft of the open one's kind.
-  useHotkeys('shift+enter', () => {
+  useHotkeys(
+    'shift+enter',
+    () => {
       const list = pickedItems.length ? pickedItems : sameKind;
       if (list.length === 1) decideMany(list, true);
     },
@@ -481,7 +488,13 @@ function ItemDetail({
 
       {item.draft?.row && <RowDraft key={item.draft.id} id={item.draft.id} row={item.draft.row} onDone={() => void refresh('drafts')} />}
       {item.draft?.email?.body !== undefined && (
-        <EmailDraftEditor key={item.draft.id} id={item.draft.id} email={item.draft.email} onSaved={() => void refresh('drafts')} />
+        <EmailDraftEditor
+          key={item.draft.id}
+          id={item.draft.id}
+          version={item.draft.version ?? undefined}
+          email={item.draft.email}
+          onSaved={() => void refresh('drafts')}
+        />
       )}
       {item.draft?.attachments && item.draft.attachments.length > 0 && (
         <p className="text-xs text-muted-foreground">
@@ -534,10 +547,12 @@ function ItemDetail({
 
 function EmailDraftEditor({
   id,
+  version,
   email,
   onSaved,
 }: {
   id: string;
+  version?: string;
   email: { to?: string; subject?: string; body?: string };
   onSaved: () => void;
 }) {
@@ -550,7 +565,7 @@ function EmailDraftEditor({
   async function save() {
     setSaving(true);
     try {
-      await editDraft(id, { to, subject, body });
+      await editDraft(id, { to, subject, body }, version);
       toast.success('Draft updated');
       setEditing(false);
       onSaved();

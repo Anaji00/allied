@@ -6,6 +6,7 @@
 !migrations/
 !alembic.ini
 !requirements.txt
+!requirements-docling.txt
 !docker/
 
 **/__pycache__

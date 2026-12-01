@@ -7,7 +7,16 @@ import { api, ok } from '@/lib/api/client';
 export type Role = 'projects' | 'vendors' | 'rfqs' | 'reference' | 'doc';
 export const TRACKED: Role[] = ['projects', 'vendors', 'rfqs'];
 
-export type BoardSummary = { board_id: string; name: string; role: Role; label: string; read_at: string | null; items: number };
+export type BoardSummary = {
+  board_id: string;
+  name: string;
+  role: Role;
+  label: string;
+  read_at: string | null;
+  items: number;
+  /** When an item on the board last changed on monday. Boards with none for 90 days fold under "More boards". Missing: nothing is folded. */
+  last_changed_at?: string | null;
+};
 
 export type Column = {
   id: string;
@@ -64,6 +73,8 @@ export type Board = {
   items: Item[];
   /** Columns blank in every row, as the server sees it; the table leaves them out. */
   empty_columns?: string[];
+  /** Extra read-only columns the app works out for this kind of board; each row's `app` object holds the value under `key`. */
+  app_columns?: { key: string; title: string }[];
 };
 
 export function useBoards() {

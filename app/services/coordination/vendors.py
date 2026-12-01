@@ -31,7 +31,7 @@ from app.services.coordination import workdays
 from app.services.coordination.shipments import _date_ok, _day
 
 MODES = ("SEA", "AIR", "TRUCK")
-DATE_FIELDS = ("ordered_on", "requested_on", "acknowledged_on", "promised_on", "shipped_on", "need_by", "customer_due")
+DATE_FIELDS = ("ordered_on", "requested_on", "acknowledged_on", "promised_on", "shipped_on", "need_by", "customer_due", "po_received_on", "lead_start_on", "eta_on", "last_chased_on", "next_chase_on")
 TEXT_FIELDS = ("vendor", "description", "project_item_id", "po_number", "owner_email", "status")
 ALERT_KEYS = ("vendor-late:", "vendor-risk:", "vendor-noack:", "vendor-checkin:")
 # The last read of the vendor board, so other checks on the same board don't read it again.
@@ -181,9 +181,13 @@ def _assess_core(j: Dict[str, Any], project: Optional[Dict[str, Any]], card: Opt
         if expected is None and forecast:
             expected, basis = forecast, forecast_basis
 
+    from app.services.coordination import sailing
+
+    sail = sailing.sails_on(j, expected)                          # the weekly sailing day, when the vendor is overseas by sea: ready on Friday means it sails next Thursday
+    ship = sail or expected
     out: Dict[str, Any] = {"need_by": need.isoformat() if need else None, "need_source": need_source,
-                           "expected": expected.isoformat() if expected else None, "expected_basis": basis,
-                           "slack_days": (need - expected).days if (need and expected) else None,
+                           "expected": expected.isoformat() if expected else None, "expected_basis": basis, "sails_on": sail.isoformat() if sail else None,
+                           "slack_days": (need - ship).days if (need and ship) else None,
                            "days_late": None, "reasons": []}
     if _day(j.get("shipped_on")):
         out["state"] = "shipped"
@@ -198,17 +202,20 @@ def _assess_core(j: Dict[str, Any], project: Optional[Dict[str, Any]], card: Opt
         out["days_late"] = (on - committed).days
         said = "promised" if promised else f"quoted {j['quoted_lead_days']} days from {_nice(ordered)}, so due"
         reasons.append(f"{said} {_nice(committed)}, not shipped ({out['days_late']} days late)")
-    if need and expected and expected > need:
+    if need and ship and ship > need:
         if state != "late":
             state = "will_miss"
         whose = "the customer" if need_source and need_source.startswith("customer") else "the project"
-        reasons.append(f"the vendor says {_nice(expected)}; it must ship by {_nice(need)} for {whose}")
+        if sail and not (expected > need):
+            reasons.append(f"the vendor says {_nice(expected)}, but it only sails on {sailing.day_name()}s, so it sails {_nice(sail)}; it must ship by {_nice(need)} for {whose}")
+        else:
+            reasons.append(f"the vendor says {_nice(expected)}; it must ship by {_nice(need)} for {whose}")
     elif need and promised and forecast and history >= settings.VENDOR_HISTORY_MIN_JOBS and forecast > need and state == "on_track":
         state = "at_risk"
         reasons.append(f"promise is in time, but this vendor usually takes longer (forecast {_nice(forecast)})")
-    elif need and expected and state == "on_track" and (need - expected).days < settings.VENDOR_BUFFER_DAYS // 2:
+    elif need and ship and state == "on_track" and (need - ship).days < settings.VENDOR_BUFFER_DAYS // 2:
         state = "at_risk"
-        reasons.append(f"only {(need - expected).days} day{'s' if (need - expected).days != 1 else ''} of slack before the ship-by date")
+        reasons.append(f"only {(need - ship).days} day{'s' if (need - ship).days != 1 else ''} of slack before the ship-by date" + (f" (it sails on {sailing.day_name()} {_nice(sail)})" if sail else ""))
     # A board with no confirmation column can't show one, so it isn't chased for it.
     tracks_ack = j.get("source") != "monday" or bool(settings.VENDOR_ACK_COLUMN_ID)
     if tracks_ack and not j.get("acknowledged_on") and not promised and ordered:

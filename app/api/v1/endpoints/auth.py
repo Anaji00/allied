@@ -16,6 +16,8 @@ from app.core.security import (
     get_current_user,
     hash_password,
     require_admin,
+    require_manager,
+    require_viewer,
     verify_password,
 )
 from app.core.audit import audit_event
@@ -220,6 +222,16 @@ def _audit_refresh_refused(db: Session, token: str, http: Request, why: str, now
         return
 
 
+@router.post("/logout", response_model=dict, summary="Sign out: every session of this person ends now on the server (their refresh tokens stop working), not just on this screen")
+def logout(user: dict = Depends(require_viewer), db: Session = Depends(get_db)) -> dict:
+    from app.core import refresh_state
+
+    refresh_state.end_sessions(user.get("email", ""))
+    audit_event(db=db, action="LOGOUT", resource_type="USER", resource_id=str(user.get("email", ""))[:200], actor_email=str(user.get("email", ""))[:200], actor_role=str(user.get("role", "")), facility="HQ",
+                detail="sessions ended by the person", ip_address="")
+    return {"ok": True, "message": "You are signed out everywhere."}
+
+
 @router.post("/refresh", response_model=dict, summary="Refresh an access token")
 def refresh_token(request: RefreshRequest, http: Request, db: Session = Depends(get_db)):
     """Exchanges a valid refresh token for a new access token.
@@ -373,6 +385,13 @@ def _profile(user: UserDB) -> UserProfile:
         is_active=bool(user.is_active),
         last_login=user.last_login.isoformat() if user.last_login else None,
     )
+
+
+@router.post("/users/import", summary="Bring in staff login accounts from a pasted list (name,email,role; a header row is optional). A preview unless commit is true. A manager may add viewers and operators, managers and administrators need an administrator; an existing person is never changed; no password is shown or stored in plain text, so nobody can sign in until an administrator sets a first password; nothing is sent")
+def import_users(body: dict, manager: dict = Depends(require_manager)):
+    from app.services import staff_accounts_import
+
+    return staff_accounts_import.run(body.get("text"), bool(body.get("commit")), manager)
 
 
 @router.get("/users", response_model=list[UserProfile], summary="List user accounts (Admin only)")

@@ -1,17 +1,6 @@
-import { Suspense } from 'react';
-import { RowsSkeleton } from '@/components/data/states';
-import { SecretaryHome } from '@/components/secretary/secretary-home';
-import { SecretaryTabs } from '@/components/shell/secretary-tabs';
+import { redirect } from 'next/navigation';
 
-export const metadata = { title: 'Secretary' };
-
+// Today is the start page. The old "Start here" tiles are still at /secretary/start.
 export default function Page() {
-  return (
-    <>
-      <SecretaryTabs />
-      <Suspense fallback={<RowsSkeleton rows={6} />}>
-        <SecretaryHome />
-      </Suspense>
-    </>
-  );
+  redirect('/inbox');
 }
