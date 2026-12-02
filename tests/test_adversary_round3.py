@@ -128,6 +128,14 @@ def test_rambles_and_mixed_language_hedges_never_confirm(said):
     assert voice.voice_intent(said) != "confirm"
 
 
+def _vers(*ids):
+    """The version of each waiting draft, as the screen would send it with a spoken yes."""
+    from app.core.database import SessionLocal as _SL
+    from app.models.db_models import AssistantActionDB as _A
+    with _SL() as db:
+        return {i: agent.draft_version(db.get(_A, i)) for i in ids}
+
+
 def test_voice_stop_while_a_po_confirm_waits_cancels_it_and_leaves_the_po_alone():
     _, j = _job()
     po = purchase_orders.create(j["id"], "STOPCO", BOSS)
@@ -135,7 +143,7 @@ def test_voice_stop_while_a_po_confirm_waits_cancels_it_and_leaves_the_po_alone(
     out = voice.command(BOSS, transcript="stop", confirm_ids=[aid])
     assert out["voice_intent"] == "cancel"
     assert purchase_orders.get(po["id"])["status"] == "DRAFT"
-    again = voice.command(BOSS, transcript="yes", confirm_ids=[aid])                       # a stale yes after the stop
+    again = voice.command(BOSS, transcript="yes", confirm_ids=[aid], confirm_versions=_vers(aid))                       # a stale yes after the stop
     assert purchase_orders.get(po["id"])["status"] == "DRAFT" and again["tool_actions_executed"][0]["status"] == "SKIPPED"
 
 
@@ -143,7 +151,7 @@ def test_voice_yes_for_a_po_whose_design_is_not_approved_fails_plainly():
     _, j = _job(approved=False)
     po = purchase_orders.create(j["id"], "NODESIGN", BOSS)
     aid = agent._propose(tools.TOOLS["approve_po"], {"po_id": po["id"]}, BOSS)["id"]
-    out = voice.command(BOSS, transcript="yes", confirm_ids=[aid])
+    out = voice.command(BOSS, transcript="yes", confirm_ids=[aid], confirm_versions=_vers(aid))
     assert purchase_orders.get(po["id"])["status"] == "DRAFT" and out["tool_actions_executed"][0]["status"] in ("FAILED", "SKIPPED")
 
 

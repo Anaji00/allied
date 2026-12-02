@@ -96,6 +96,8 @@ def checklist() -> Dict[str, Any]:
         _item("backup_copy", "needed", "A second copy of the backups (another disk or share)", _has("BACKUP_COPY_DIR"),
               "Every backup is on the same disk as the database: if that disk fails, both are gone.", "Set BACKUP_COPY_DIR to a folder on another disk or a share you control (not a cloud-synced folder)."),
         _replica_item(),
+        _item("vendor_default_owner", "recommended", "Default owner for vendor jobs (Athish or Doug)", _has("VENDOR_DEFAULT_OWNER_EMAILS"),
+              "A late vendor order with no owner on the board names nobody: its drafts go to the reviewers with no person named.", "Set VENDOR_DEFAULT_OWNER_EMAILS to the email of the person who should own vendor jobs nobody has claimed (more than one may be listed; the first is named)."),
         _item("po_limit", "needed", "Purchase order approval limit", _has("PO_APPROVAL_LIMIT"),
               "A manager can approve a purchase order of any size; nothing needs an administrator.", "Set PO_APPROVAL_LIMIT to the largest amount a manager may approve. Above it, only an administrator can."),
         _item("autopilot_auto", "needed", "Emails written by the autopilot wait for a person", not _email_plays_on_auto(),

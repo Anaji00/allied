@@ -73,6 +73,20 @@ def _week(on: date) -> str:
     return f"{year}w{week}"
 
 
+def default_vendor_owner() -> Optional[str]:
+    """The first person in VENDOR_DEFAULT_OWNER_EMAILS (nobody when it is blank)."""
+    for e in (settings.VENDOR_DEFAULT_OWNER_EMAILS or "").split(","):
+        if "@" in e.strip():
+            return e.strip().lower()
+    return None
+
+
+def vendor_owner(j: Dict[str, Any]) -> Optional[str]:
+    """The owner of a vendor job: the one on the line, else the default vendor owner, else nobody."""
+    own = (j.get("owner_email") or "").strip()
+    return own if own and not alerts.is_placeholder(own) else default_vendor_owner()
+
+
 def reviewers(owner: Optional[str] = None) -> List[str]:
     """Who confirms a draft. Never empty: a draft nobody can see would never be sent or cancelled."""
     if owner and not alerts.is_placeholder(owner) and (settings.AUTOPILOT_REVIEW_BY or "").strip().lower() == "owner":
@@ -347,7 +361,7 @@ def play_vendor_watchdog(on: date) -> List[Intent]:
     for j in vendors.overview(on)["jobs"]:
         try:
             if j.get("bad_dates"):
-                out.append(Intent("alert", f"vendor-watch-bad-date:{j['id']}", f"Vendor line {j['id']} has a date out of range", to=reviewers(j.get("owner_email")),
+                out.append(Intent("alert", f"vendor-watch-bad-date:{j['id']}", f"Vendor line {j['id']} has a date out of range", to=reviewers(vendor_owner(j)),
                                   title=f"Fix a date on the {j['vendor']} line", body=f"{j['vendor']}: {j.get('description') or j.get('po_number') or j['id']} has a date the watchdog cannot read, so it is not watched. Correct the date."))
                 continue
             t = j.get("watchdog")
@@ -361,11 +375,11 @@ def play_vendor_watchdog(on: date) -> List[Intent]:
             if _leaks(j, body):                                                # the part description holds the customer's name or our SO number: the check-in says "your order" instead
                 body, scrubbed = watchdog_body(j, t, part="your order"), True
                 if _leaks(j, body):
-                    out.append(Intent("alert", f"vendor-watch-leak:{j['id']}:{t['due_on']}:{t['tier']}", f"Check-in for {j['vendor']} PO {po} not drafted", to=reviewers(j.get("owner_email")),
+                    out.append(Intent("alert", f"vendor-watch-leak:{j['id']}:{t['due_on']}:{t['tier']}", f"Check-in for {j['vendor']} PO {po} not drafted", to=reviewers(vendor_owner(j)),
                                       title=f"A check-in to {j['vendor']} was held back", body="Something in the order's details names the customer, so no email was drafted. Write it by hand."))
                     continue
             why = [f"{TIER_WORDS[t['tier']].capitalize()}: ship date {t['due_on']}", f"Order: PO {po}, {j['vendor']}"] + (["The part description named the customer or our order number, so the email says \"your order\""] if scrubbed else []) + list(j.get("reasons") or [])
-            out.append(Intent("draft", key, f"Check in with {j['vendor']} on PO {po} ({TIER_WORDS[t['tier']]})", to=reviewers(j.get("owner_email")), tool="send_email",
+            out.append(Intent("draft", key, f"Check in with {j['vendor']} on PO {po} ({TIER_WORDS[t['tier']]})", to=reviewers(vendor_owner(j)), tool="send_email",
                               args={"to": email, "subject": f"Allied PO {po}: ship date check-in", "body": body, "_job_id": j["id"], "_po_date": j.get("ordered_on"),
                                     "_tier": t["tier"], "_why": [w for w in why if not _leaks(j, w)]}))
             if j.get("monday_item_id") and j.get("board_id"):
@@ -425,11 +439,12 @@ def vendor_chase(j: Dict[str, Any], on: date, manual: bool = False) -> Optional[
         f"PO sent {j['ordered_on']}; follow up after {follow['wait_days']} days ({follow['wait_basis']})",
         f"Last chaser sent {follow['last']}" if follow.get("last") else "No chaser sent yet",
         "Asked for from the board" if manual else "",
+        (f"No owner is named on this line, so it is handed to {default_vendor_owner()} (the default vendor owner)" if not (j.get("owner_email") or "").strip() and default_vendor_owner() else ""),
         f"Order: {j.get('description') or '-'}, PO {po}, {j['vendor']}"]
     waited = (on - date.fromisoformat(j["ordered_on"])).days
     key = f"vendor-followup:{j['id']}:{on.isoformat() if manual else j['ordered_on']}"
     return Intent("draft", key, f"Ask {j['vendor']} when PO {po} ships (PO sent {days_text(waited)} ago)",
-                  to=reviewers(j.get("owner_email")), tool="send_email",
+                  to=reviewers(vendor_owner(j)), tool="send_email",
                   args={"to": email, "subject": f"Allied PO {po}: ship date?", "body": vendor_chase_body(j, on),
                         "_job_id": j["id"], "_po_date": j["ordered_on"], "_manual": manual,
                         "_why": [w for w in why if w]})

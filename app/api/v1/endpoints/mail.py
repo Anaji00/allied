@@ -2,7 +2,7 @@
 
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query, status
 from pydantic import BaseModel
 
 from app.core.security import require_manager, require_operator, require_viewer
@@ -87,12 +87,12 @@ def relink(dry_run: bool = Query(True), _user: dict = Depends(require_manager)) 
 
 
 @router.post("/{mail_id}/link-account", response_model=MailAccountView, summary="Say which company this email belongs to ({account_id, remember?}); remember=true also adds the sender to that company (a manager). Nothing is sent or changed in the mailbox")
-def link_account(mail_id: int, body: LinkBody, user: dict = Depends(require_operator)) -> Dict[str, Any]:
+def link_account(body: LinkBody, mail_id: int = Path(..., ge=1, le=2**31 - 1), user: dict = Depends(require_operator)) -> Dict[str, Any]:
     return _acct_call(mail_accounts.link, mail_id, body.account_id, body.remember, user)
 
 
 @router.post("/{mail_id}/unlink", response_model=MailAccountView, summary="Take this email off its company page ({remember_rejection?}); with remember_rejection the matcher never suggests that company for this sender again")
-def unlink_account(mail_id: int, body: UnlinkBody = UnlinkBody(), user: dict = Depends(require_operator)) -> Dict[str, Any]:
+def unlink_account(mail_id: int = Path(..., ge=1, le=2**31 - 1), body: UnlinkBody = UnlinkBody(), user: dict = Depends(require_operator)) -> Dict[str, Any]:
     return _acct_call(mail_accounts.unlink, mail_id, body.remember_rejection, user)
 
 

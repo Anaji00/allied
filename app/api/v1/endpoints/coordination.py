@@ -556,7 +556,14 @@ def save_contact(body: ContactIn, _user: dict = Depends(require_admin)):
 def paste_contacts(body: Dict[str, Any] = Body(...), user: dict = Depends(require_manager)):
     from app.services import staff_paste
 
-    return staff_paste.paste(body.get("text"), bool(body.get("commit")), user)
+    try:
+        commit = staff_paste.flag(body.get("commit"))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    try:
+        return staff_paste.paste(body.get("text"), commit, user)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
 
 
 @alerts_router.post("/test", summary="Send myself a test alert on every channel I use")

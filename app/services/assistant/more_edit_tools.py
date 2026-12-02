@@ -36,6 +36,13 @@ def _carry_prices(existing: Any, new: Any) -> List[Any]:
     return out
 
 
+def _fingerprint(value: Any) -> str:
+    import hashlib
+    import json
+
+    return hashlib.sha1(json.dumps(value, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:12]
+
+
 def _check_po_lines(a: Dict[str, Any], user: Dict[str, Any]) -> None:
     from app.services import records
     from app.services.coordination import purchase_orders
@@ -50,6 +57,7 @@ def _check_po_lines(a: Dict[str, Any], user: Dict[str, Any]) -> None:
 
     if not sees_po_money(user):
         lines = a["lines"] = _carry_prices(po.get("lines"), lines)
+    a["_base"] = _fingerprint(po.get("lines"))              # the lines this card was made from: a change made on the screen since then is not overwritten
     purchase_orders._typed_lines(lines)                      # a bad line is refused now, so a card is only made for lines that will be saved
     a["ref"] = str(po["id"])
 
@@ -60,7 +68,10 @@ def edit_po_lines(args: Dict[str, Any], user: Dict[str, Any]) -> Dict[str, Any]:
     from app.core.money_view import sees_po_money
     from app.services import records
 
-    lines = args["lines"] if sees_po_money(user) else _carry_prices(records._read("po", str(args["ref"])).get("lines"), args["lines"])      # the price may have been set since the card was made
+    now = records._read("po", str(args["ref"])).get("lines")
+    if args.get("_base") and args["_base"] != _fingerprint(now):
+        raise ValueError("This purchase order changed since the card was made, so nothing was saved. Open it, check the lines, and ask me again.")
+    lines = args["lines"] if sees_po_money(user) else _carry_prices(now, args["lines"])      # the price may have been set since the card was made
     po = purchase_orders.update(int(args["ref"]), {"lines": lines}, user)
 
     total = f", total {po['total']:,.2f}" if sees_po_money(user) else ""            # an operator edits the lines but never reads the prices back
@@ -73,6 +84,7 @@ def _check_rfq_items(a: Dict[str, Any], user: Dict[str, Any]) -> None:
     r = records._read("rfq", str(a.get("ref") or ""))
     if r.get("closed_at"):
         raise ValueError("This RFQ is closed, so what it asks for can't change.")
+    a["_base"] = _fingerprint(r.get("items"))
     items = a.get("items")
     if not isinstance(items, list) or len(items) > 100 or not all(isinstance(i, dict) and str(i.get("description") or "").strip() for i in items):
         raise ValueError("Give the items as a list of {description, quantity, unit}.")
@@ -92,8 +104,11 @@ def _check_rfq_items(a: Dict[str, Any], user: Dict[str, Any]) -> None:
 
 
 def edit_rfq_items(args: Dict[str, Any], user: Dict[str, Any]) -> Dict[str, Any]:
+    from app.services import records
     from app.services.coordination import rfqs
 
+    if args.get("_base") and args["_base"] != _fingerprint(records._read("rfq", str(args["ref"])).get("items")):
+        raise ValueError("This quote request changed since the card was made, so nothing was saved. Open it, check what it asks for, and ask me again.")
     r = rfqs.update(str(args["ref"]), {"items": args["items"]}, user)
     return {"done": f"{r['number']} now asks for {len(r.get('items') or [])} item(s).", "ref": r["number"]}
 

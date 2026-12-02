@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
@@ -101,7 +102,14 @@ export function JobsView() {
         getRowId={(j) => String(j.id)}
         onSelect={(j) => router.push(`/jobs/${encodeURIComponent(j.ref)}`)}
         empty={
-          <EmptyState title="No jobs yet">
+          <EmptyState
+            title="No jobs yet"
+            action={
+              <Link href="/orders?tab=rfqs" className="rounded-md border px-3 py-1.5 text-sm font-medium hover:bg-muted">
+                Go to the quote requests
+              </Link>
+            }
+          >
             Open a quote request and press “Open the job” to start one. It then follows the work to the shipment.
           </EmptyState>
         }

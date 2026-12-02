@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { parseAsBoolean, parseAsInteger, parseAsString, parseAsStringLiteral, useQueryState, useQueryStates } from 'nuqs';
 import { useQueryClient } from '@tanstack/react-query';
@@ -433,7 +434,16 @@ function OrderList() {
                   onSelect={open}
                   minWidth={860}
                   empty={
-                    <EmptyState title={q || view !== 'all' || vendor ? 'No orders match' : 'No orders yet'}>
+                    <EmptyState
+                      title={q || view !== 'all' || vendor ? 'No orders match' : 'No orders yet'}
+                      action={
+                        q || view !== 'all' || vendor ? undefined : (
+                          <Link href="/orders?new=true" className="rounded-md border px-3 py-1.5 text-sm font-medium hover:bg-muted">
+                            Add an order
+                          </Link>
+                        )
+                      }
+                    >
                       {q || view !== 'all' || vendor
                         ? 'Try a shorter search or another filter.'
                         : 'Orders appear here once an order email is read or an order is created.'}

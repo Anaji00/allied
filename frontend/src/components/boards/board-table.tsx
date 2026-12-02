@@ -1,5 +1,6 @@
 'use client';
 
+import { ask } from '@/lib/ask';
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
@@ -499,8 +500,11 @@ export function BoardTable({
                                     <DropdownMenuItem
                                       className="text-bad"
                                       onClick={() => {
-                                        if (window.confirm(`Archive “${item.name}”? It waits as a change for a manager to send to monday.`))
-                                          drag.rowAction(item, 'archive');
+                                        void ask(`Archive “${item.name}”? It waits as a change for a manager to send to monday.`).then(
+                                          (yes) => {
+                                            if (yes) drag.rowAction(item, 'archive');
+                                          },
+                                        );
                                       }}
                                     >
                                       Archive this row…

@@ -209,9 +209,20 @@ export function TodayView() {
       )}
       <BallCard />
       {rows.length === 0 && grouped.length === 0 ? (
-        <p className="rounded-lg border bg-card px-4 py-6 text-center text-sm text-muted-foreground">
-          Nothing is waiting on you. Enjoy the quiet.
-        </p>
+        <div className="grid justify-items-center gap-3 rounded-lg border bg-card px-4 py-6 text-center">
+          <p className="text-sm text-muted-foreground">Nothing is waiting on you. A good time to start something:</p>
+          <div className="flex flex-wrap justify-center gap-2">
+            <Link href="/orders?tab=rfqs&new=true" className="rounded-md border px-3 py-1.5 text-sm font-medium hover:bg-muted">
+              Log a quote request
+            </Link>
+            <Link href="/jobs" className="rounded-md border px-3 py-1.5 text-sm font-medium hover:bg-muted">
+              Open the jobs
+            </Link>
+            <Link href="/toolkit?tab=status" className="rounded-md border px-3 py-1.5 text-sm font-medium hover:bg-muted">
+              Where is a customer’s order?
+            </Link>
+          </div>
+        </div>
       ) : (
         <ul className="grid divide-y rounded-lg border bg-card" aria-label="Waiting on you">
           {rows.map((r) => (

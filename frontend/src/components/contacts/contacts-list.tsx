@@ -63,7 +63,18 @@ export function ContactsList({ kind }: { kind: 'customer' | 'vendor' | 'carrier'
         className="max-w-xs"
       />
       {rows.length === 0 ? (
-        <EmptyState title={`No ${kind}s found`}>Try a shorter search.</EmptyState>
+        <EmptyState
+          title={`No ${kind}s found`}
+          action={
+            q ? (
+              <button type="button" className="rounded-md border px-3 py-1.5 text-sm font-medium hover:bg-muted" onClick={() => setQ('')}>
+                Clear the search
+              </button>
+            ) : undefined
+          }
+        >
+          Try a shorter search.
+        </EmptyState>
       ) : (
         <div className="overflow-x-auto rounded-lg border bg-card">
           <table className="w-full border-collapse text-[13px]">

@@ -121,11 +121,11 @@ def _month_name(word: str) -> Optional[int]:
 def _guess_year(month: int, day: int, year: Optional[int], today: date, said: str) -> date:
     if year is not None:
         return _real(year, month, day, said)
-    for y in range(today.year, today.year + 5):                        # "feb 29" is the next leap day, not an error in a year that has none
+    for y in range(today.year, today.year + 2):                        # this year, or next year: "feb 29" in December before a leap year is that leap day
         try:
             d = _real(y, month, day, said)
         except ValueError:
-            if y == today.year + 4:
+            if y == today.year + 1:
                 raise
             continue
         if y == today.year and (today - d).days > 60:

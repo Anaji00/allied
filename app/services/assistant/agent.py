@@ -42,7 +42,12 @@ _RULES = (
         "Propose a change only when the user asked for it, and say it is waiting for their confirmation.\n"
         "- Board changes (a cell, a new row, a comment) are only STAGED for a manager to push to monday; say so. First find the row with "
         "find_board_items; if several match, ask which one; never invent an id, a column or a value the user did not say.\n"
-        "- Be brief: short sentences and short lists. Dates as e.g. Tue 3 Nov. No images or links."
+        "- Be brief: at most three short lines, or a short list. Dates as e.g. Tue 3 Nov. No images or links. End with the source in a few words "
+        "(for example: Source: Jobs board) and, when there is one, the next step in one short line.\n"
+        "- Answer in the language the user wrote in (Spanish, Mandarin, Vietnamese...), but keep names, references and tool arguments exactly as they are.\n"
+        "- 'do that again', 'the other one', 'same for ...': use the conversation above. If it is still not clear which one, ask one short question; never guess.\n"
+        "- If a tool says your role cannot see a number, say so in one line and name who can (a manager); never estimate it.\n"
+        "- You never create or change login accounts or roles. Say an administrator does that on the Admin page."
 )
 
 
@@ -97,8 +102,17 @@ def _clip(text: str) -> str:
     return text if len(text) <= limit else text[:limit] + f"\n(cut: {len(text) - limit} more characters)"
 
 
+def _head_tail(text: str, limit: int = 4000) -> str:
+    """A long message keeps its start and its end (a pasted email, then the question typed under it), with the cut said in words."""
+    if len(text) <= limit:
+        return text
+    mark = f"\n[... {len(text) - limit + 40} characters from the middle were cut ...]\n"
+    room = limit - len(mark)
+    return text[: room // 2] + mark + text[-(room - room // 2):]
+
+
 def _history(messages: List[Dict[str, Any]]) -> List[Dict[str, str]]:
-    keep = [{"role": m["role"], "content": str(m.get("content") or "")[:4000]}
+    keep = [{"role": m["role"], "content": _head_tail(str(m.get("content") or ""))}
             for m in messages if isinstance(m, dict) and m.get("role") in ("user", "assistant") and m.get("content")]
     return keep[-settings.ASSISTANT_HISTORY_MESSAGES:]
 
@@ -171,6 +185,23 @@ def _no_costs(value: Any) -> Any:
 def _view(args: Dict[str, Any], user: Dict[str, Any]) -> Dict[str, Any]:
     """What this person may read of a draft's facts: PO prices and totals are for managers and administrators only (the same rule as the screens)."""
     return args if money_view.sees_po_money(user) else _no_costs(args)
+
+
+def shown_summary(row: AssistantActionDB, user: Dict[str, Any]) -> str:
+    """The card's text as THIS person may read it. The stored text was written for whoever made the card (a manager sees a price in it); anyone else, or the same person
+    after a demotion, gets it built again from the facts without prices, so a stored summary never carries money to a role that cannot see it."""
+    if money_view.sees_po_money(user):
+        return row.summary
+    tool = all_tools().get(row.tool)
+    try:
+        if tool is not None and tool.summarize:
+            return tool.summarize(_no_costs(dict(row.args or {})))
+    except Exception:  # noqa: BLE001 - a summary that cannot be rebuilt is shown without its numbers
+        pass
+    return _MONEY_NUMBER.sub("[amount hidden]", _MONEY_TEXT.sub("[amount hidden]", row.summary or ""))
+
+
+_MONEY_NUMBER = re.compile(r"(?<![\w.])\d{1,3}(?:,\d{3})*\.\d{2}(?![\w])|(?<![\w.])\d+\.\d{2}(?![\w])")
 
 
 def _summary_for(tool: Tool, args: Dict[str, Any], user: Dict[str, Any]) -> str:
@@ -400,7 +431,7 @@ def edit_action(action_id: str, changes: Dict[str, Any], user: Dict[str, Any], v
             raise ValueError("This proposal is no longer waiting.")
         db.commit()
         db.refresh(row)
-        out = {"id": row.id, "tool": row.tool, "summary": row.summary, "status": row.status, "version": draft_version(row),
+        out = {"id": row.id, "tool": row.tool, "summary": shown_summary(row, user), "status": row.status, "version": draft_version(row),
                "args": _view({k: v for k, v in merged.items() if not k.startswith("_")}, user)}
     _audit(user, tool.name, clean, "edited")
     return out
@@ -468,7 +499,7 @@ def decide(action_id: str, confirm: bool, user: Dict[str, Any], version: Optiona
         db.commit()
         if won != 1:
             raise ValueError("This proposal was just decided by someone else.")
-        args = {k: v for k, v in row_args.items() if not k.startswith("_") or (tool_name == "send_email" and k in ("_attach", "_audience", "_origin", "_lead_id", "_job_id", "_rfq_id", "_po_id", "_attachments"))}      # a draft made from a job, PO or row carries its attachments, set when it was drafted and never editable
+        args = {k: v for k, v in row_args.items() if not k.startswith("_") or (tool_name in ("edit_po_lines", "edit_rfq_items") and k == "_base") or (tool_name == "send_email" and k in ("_attach", "_audience", "_origin", "_lead_id", "_job_id", "_rfq_id", "_po_id", "_attachments"))}      # a draft made from a job, PO or row carries its attachments, set when it was drafted and never editable
     if not confirm:
         _audit(user, tool_name, args, "cancelled")
         if row_args.get("_origin"):
@@ -583,7 +614,7 @@ def pending(user: Dict[str, Any]) -> List[Dict[str, Any]]:
                 .order_by(AssistantActionDB.created_at.desc()).limit(500).all())
         rows = [r for r in rows if _yours(r, user)]
         # The reviewer sees exactly what would go out (args), and why the system drafted it.
-        return [{"id": r.id, "version": draft_version(r), "tool": r.tool, "summary": r.summary, "status": r.status, "status_word": status_words.word("draft", r.status), "kind": _kind(r),
+        return [{"id": r.id, "version": draft_version(r), "tool": r.tool, "summary": shown_summary(r, user), "status": r.status, "status_word": status_words.word("draft", r.status), "kind": _kind(r),
                  "from": "autopilot" if r.user_role == "AUTOPILOT" else "assistant",
                  "args": {**_view({k: v for k, v in (r.args or {}).items() if not k.startswith("_")}, user), **({"delivery_note": note} if note and (r.args or {}).get("to") else {})},
                  "delivery_note": note if (r.args or {}).get("to") else None,
@@ -606,4 +637,4 @@ def full(action_id: str, user: Dict[str, Any]) -> Dict[str, Any]:
         a = row.args or {}
         return {"id": row.id, "version": draft_version(row), "tool": row.tool, "status": row.status, "from": "autopilot" if row.user_role == "AUTOPILOT" else "assistant", "audience": a.get("_audience") or None,
                 "to": a.get("to") or None, "subject": a.get("subject") or None, "body": a.get("body") or None, "attachments": [str(x.get("name") or "") for x in (a.get("_attachments") or []) if isinstance(x, dict)],
-                "why": list(a.get("_why") or []), "summary": row.summary, "created_at": workdays.as_utc(row.created_at).isoformat()}
+                "why": list(a.get("_why") or []), "summary": shown_summary(row, user), "created_at": workdays.as_utc(row.created_at).isoformat()}

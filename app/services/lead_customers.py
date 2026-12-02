@@ -5,8 +5,11 @@ and the lead's status changes only when `mark_won` is true.
 A second call for the same lead returns the same account (`created` false): the link is remembered as a tag on the lead. A company that already looks like an existing account (same name, a listed alias,
 or the same mail domain) is not duplicated: the call answers 409 with the candidates unless an account is chosen (`account_id`) or a manager forces a new one with a reason (`force_new`)."""
 import re
+import threading
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
+
+from sqlalchemy.exc import IntegrityError
 
 from app.core.audit import audit_log
 from app.core.database import SessionLocal
@@ -20,6 +23,18 @@ class MakeCustomerError(Exception):
     def __init__(self, status: int, message: str, extra: Optional[Dict[str, Any]] = None):
         super().__init__(message)
         self.status, self.message, self.extra = status, message, extra or {}
+
+
+def _flag(body: Dict[str, Any], key: str) -> bool:
+    """A yes/no field: a real true/false (or the exact words true/false). Anything else is refused, because "false" or "0" read as true would mark a lead Won when the caller said no."""
+    v = body.get(key)
+    if v is None or isinstance(v, bool):
+        return bool(v)
+    if isinstance(v, int) and v in (0, 1):
+        return bool(v)
+    if isinstance(v, str) and v.strip().lower() in ("true", "false"):
+        return v.strip().lower() == "true"
+    raise MakeCustomerError(422, f"{key} must be true or false.")
 
 
 def _manager(user: Dict[str, Any]) -> bool:
@@ -76,14 +91,23 @@ def _account_view(ref: str) -> Dict[str, Any]:
     return {"id": accounts.account_id("customer", row["ref"]), "name": row["name"], "kind": "customer"}
 
 
+_LOCK = threading.Lock()
+
+
 def make_customer(lead_id: int, body: Dict[str, Any], user: Dict[str, Any]) -> Dict[str, Any]:
+    """One call at a time (the app runs as one process), so a double click or five quick taps make one account: the later calls find the link the first one made and answer `created: false`."""
+    with _LOCK:
+        return _make_customer(lead_id, body, user)
+
+
+def _make_customer(lead_id: int, body: Dict[str, Any], user: Dict[str, Any]) -> Dict[str, Any]:
     from app.services import accounts
 
     body = body if isinstance(body, dict) else {}
     account_id = body.get("account_id")
-    force_new = bool(body.get("force_new"))
+    force_new = _flag(body, "force_new")
     reason = " ".join(str(body.get("reason") or "").split())[:300]
-    mark_won = bool(body.get("mark_won"))
+    mark_won = _flag(body, "mark_won")
     sage_id = str(body.get("sage_customer_id") or "").strip()
     owner = str(body.get("owner") or "").strip().lower()
     if sage_id and not _SAGE_ID.fullmatch(sage_id):
@@ -139,6 +163,14 @@ def make_customer(lead_id: int, body: Dict[str, Any], user: Dict[str, Any]) -> D
                                        notes=f"From lead #{lead_snapshot['id']}; source: {contact_snapshot['source'] or 'manual'}; consent: {contact_snapshot['consent'] or 'none recorded'}"[:500], created_by=user.get("email")))
         if done_ref is None and not db.query(RecordTagDB).filter(RecordTagDB.item_kind == "lead", RecordTagDB.item_ref == str(lead_snapshot["id"]), RecordTagDB.tag.like(_TAG + "%")).first():
             db.add(RecordTagDB(item_kind="lead", item_ref=str(lead_snapshot["id"]), tag=(_TAG + str(ref))[:40], added_by=user.get("email")))
+            try:
+                db.flush()
+            except IntegrityError:                                                                    # a second call at the same moment made the link first: answer from that one
+                db.rollback()
+                first = _linked_ref(db, lead_snapshot["id"])
+                if first is None:
+                    raise MakeCustomerError(409, "This lead is being made into a customer by another request. Try again in a moment.")
+                return {"account": _account_view(first), "lead": {"id": lead_snapshot["id"], "status": db.get(LeadDB, lead_snapshot["id"]).status}, "created": False, "linked_existing": True, "duplicate_candidates": []}
         lead = db.get(LeadDB, lead_snapshot["id"])
         if mark_won and lead.status != "Won":
             lead.status = "Won"

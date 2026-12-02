@@ -390,8 +390,16 @@ def _profile(user: UserDB) -> UserProfile:
 @router.post("/users/import", summary="Bring in staff login accounts from a pasted list (name,email,role; a header row is optional). A preview unless commit is true. A manager may add viewers and operators, managers and administrators need an administrator; an existing person is never changed; no password is shown or stored in plain text, so nobody can sign in until an administrator sets a first password; nothing is sent")
 def import_users(body: dict, manager: dict = Depends(require_manager)):
     from app.services import staff_accounts_import
+    from app.services.staff_paste import flag as staff_paste_flag
 
-    return staff_accounts_import.run(body.get("text"), bool(body.get("commit")), manager)
+    try:
+        commit = staff_paste_flag(body.get("commit"))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    try:
+        return staff_accounts_import.run(body.get("text"), commit, manager)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
 
 
 @router.get("/users", response_model=list[UserProfile], summary="List user accounts (Admin only)")

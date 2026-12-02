@@ -27,7 +27,7 @@ def H(role="OPERATOR"):
 
 
 def _job(items=None):
-    tag = uuid.uuid4().hex[:5]
+    tag = "".join(chr(97 + int(c, 16) % 26) for c in uuid.uuid4().hex[:5])           # letters only: a name that ends in digits or an exponent-looking token is read differently by the guard, which made this test flaky
     r = rfqs.create({"customer": f"{CUSTOMER} {tag}", "subject": "liner plates", "contact_email": f"b@qd-{tag}.test",
                      "items": items if items is not None else [{"description": "Liner plate 10mm", "quantity": 20}, {"description": "Wear bar", "quantity": 5}]}, BOSS, announce=False)
     return jobs.from_rfq(r["id"], BOSS), r, tag

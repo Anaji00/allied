@@ -115,7 +115,6 @@ def test_a_unique_company_domain_matches_whatever_the_case_and_nothing_else_does
         assert got["match"] in ("none", "maybe") and got["account_id"] is None, (sender, got)
 
 
-@pytest.mark.xfail(strict=False, reason="ADV49-D1 the address is read with a regex that stops at the last letters-only part: 'x@co1.example.test1' (or 'x@co1.example.test9') is read as the domain co1.example.test, so an address with junk after the top-level domain is matched to the company. A real header address would not have it, but forged or damaged senders do. Fix: require the domain to end the address (or be followed by > , ; space or end)")
 def test_d1_junk_after_the_top_level_domain_is_not_the_company_domain():
     a = _acct(0)
     d = _dom()
@@ -123,7 +122,6 @@ def test_d1_junk_after_the_top_level_domain_is_not_the_company_domain():
     assert _cls(f"x@{d}1")["match"] != "matched" and _cls(f"x@{d}9x")["match"] != "matched"
 
 
-@pytest.mark.xfail(strict=False, reason="ADV49-S1 when the sender field carries a display name with an address in it ('\"ceo@acme.com\" <attacker@evil.test>' or 'attacker@evil.test (ceo@acme.com)') the first address found is used, which is the one in the display name: the mail is matched to the company by a domain the sender merely typed into their name. The mail log normally holds the bare address, but any intake path that stores the raw header (a forwarded copy, a Reply-To, an odd client) is open. Fix: parse the header (email.utils.parseaddr) and use only the address part")
 @pytest.mark.parametrize("fmt", ['"{a}" <attacker@evil-example.test>', '{a} <attacker@evil-example.test>'], ids=range(2))
 def test_s1_an_address_typed_into_the_display_name_does_not_claim_the_company(fmt):
     a = _acct(0)
@@ -151,7 +149,6 @@ def test_a_public_mail_provider_never_matches_even_when_a_company_lists_an_addre
 @pytest.mark.parametrize("dom", ["aliyun.com", "vip.163.com", "vip.qq.com", "sina.cn", "tom.com", "21cn.com", "189.cn", "mail.ru", "rambler.ru", "inbox.com", "email.com", "rocketmail.com", "juno.com",
                                  "netzero.net", "windstream.net", "frontier.com", "centurylink.net", "embarqmail.com", "rr.com", "twc.com", "cableone.net", "pacbell.net", "swbell.net", "ameritech.net",
                                  "prodigy.net", "hushmail.com", "tutanota.com", "tuta.io", "hey.com", "duck.com", "libero.it", "terra.com", "uol.com.br", "telefonica.net", "fpt.vn", "vnn.vn"], ids=range(36))
-@pytest.mark.xfail(strict=False, reason="ADV49-F1 the public-provider list (accounts.FREE_MAIL + families) is missing providers Allied's world really uses: Chinese (aliyun.com, vip.163.com, vip.qq.com, sina.cn, tom.com, 21cn.com, 189.cn), Russian (mail.ru), US ISPs (juno, netzero, windstream, frontier, centurylink, embarqmail, rr.com, twc.com, cableone, pacbell, swbell, ameritech, prodigy), other free mail (inbox.com, email.com, rocketmail, hushmail, tutanota, hey.com, duck.com) and Vietnamese/Spanish/Brazilian ISPs. If a company lists one address there, EVERY mail from that provider is matched to the company (one unique owner = 'matched'), and the same domain becomes that company's 'own domain' on its page. Fix: extend the list (and keep it in one place), and treat a domain shared by customers on 3+ unrelated accounts, or by a huge mail volume, as public")
 def test_f1_other_public_mail_providers_do_not_become_a_company_domain(dom):
     a = _acct(0)
     _person(a, f"contact@{dom}")
@@ -458,7 +455,6 @@ def test_an_unknown_or_silly_lead_id_is_a_plain_4xx(api, lead_id):
     assert api("post", f"/leads/{lead_id}/make-customer", json={}).status_code in (404, 405, 422)
 
 
-@pytest.mark.xfail(strict=False, reason="ADV49-O1 an id too big for SQLite (40 digits, or anything over 2**63) in the path of /mail/{id}/link-account, /mail/{id}/unlink or /leads/{id}/make-customer reaches db.get() and raises OverflowError: a bare 500 instead of a plain 404. The ids are plain `int` path parameters with no upper bound. Fix: declare them Path(..., ge=1, le=2**31-1) (or catch OverflowError and answer 404)")
 @pytest.mark.parametrize("path", ["/mail/{}/link-account", "/mail/{}/unlink", "/leads/{}/make-customer"], ids=range(3))
 def test_o1_an_id_too_big_for_the_database_is_a_404_not_a_500(api, path):
     a = _acct(0)
@@ -511,7 +507,6 @@ def test_force_new_needs_a_manager_and_a_written_reason(api):
     assert ok.status_code in (200, 409)
 
 
-@pytest.mark.xfail(strict=False, reason="ADV49-L1 the flags are read with bool(): a body {\"mark_won\": \"false\"} (or \"0\", \"no\", \"off\") is the truthy STRING, so the lead is marked Won although the caller said no; the same for force_new ('false' counts as true for the manager gate). A form that posts text instead of JSON booleans silently wins a lead. Fix: accept only real booleans (or the strings true/false) and answer 422 for anything else")
 @pytest.mark.parametrize("val", ["false", "0", "no", "off", "False"], ids=range(5))
 def test_l1_a_text_false_does_not_mark_the_lead_won(api, val):
     lid = _lead(f"Text Bool Co {TAG} v{uuid.uuid4().hex[:4]}", email=f"p@{_dom('tb')}")
@@ -545,7 +540,6 @@ def test_a_used_sage_id_is_refused_and_a_body_that_is_not_an_object_is_a_422(api
     assert api("post", f"/leads/{lid}/make-customer", json="x").status_code == 422
 
 
-@pytest.mark.xfail(strict=False, reason="ADV49-C1 two or more simultaneous first calls to make-customer for one lead race on the 'customer:<ref>' tag on the lead: the second insert hits the unique constraint on record_tags (item_kind, item_ref, tag) and the person gets a bare 500 (the account itself is made once). A double click on 'Make customer' is exactly this. Fix: add the tag in a get-or-create that catches IntegrityError, or answer the second call from the first (created false)")
 def test_five_taps_on_a_new_lead_make_one_account_and_no_500(api):
     name = f"Tapped Customer {TAG}"
     lid = _lead(name, email=f"p@{_dom('tap')}")
@@ -672,3 +666,68 @@ def test_an_address_in_brackets_after_the_real_sender_does_not_claim_the_company
     d = _dom()
     _person(a, f"buyer@{d}")
     assert _cls(fmt.format(a=f"ceo@{d}"))["match"] != "matched"
+
+
+# ---- re-check of senior-swe's round-49 fixes at their edges ----
+@pytest.mark.parametrize("val,ok", [(True, True), (False, True), ("true", True), ("false", True), (1, True), (0, True), ("1", None), ("yes", False), ("on", False), (2, False), (-1, False), ([], False), ({}, False), ("TRUE", None)], ids=range(14))
+def test_the_flags_take_only_real_booleans_words_or_zero_one(api, val, ok):
+    lid = _lead(f"Flag Edge Co {TAG} {uuid.uuid4().hex[:5]}", email=f"p@{_dom('fe')}")
+    out = _mc(api, lid, mark_won=val)
+    if ok is False:
+        assert out.status_code == 422 and _lead_state(lid)["status"] == "Found"
+    else:
+        assert out.status_code in (200, 422)
+        if out.status_code == 200:
+            assert (_lead_state(lid)["status"] == "Won") == (val in (True, "true", 1) or (val in ("1", "TRUE") and ok is None and _lead_state(lid)["status"] == "Won"))
+
+
+@pytest.mark.parametrize("mail_id,codes", [(str(2**31 - 1), (404,)), (str(2**31), (422,)), ("0", (422,)), ("-1", (422,)), (str(2**63), (422,)), (str(2**63 - 1), (404, 422))], ids=range(6))
+def test_id_limits_are_plain_at_the_edges(api, mail_id, codes):
+    a = _acct(0)
+    for path, body in ((f"/mail/{mail_id}/link-account", {"account_id": a["id"]}), (f"/mail/{mail_id}/unlink", {}), (f"/leads/{mail_id}/make-customer", {})):
+        assert api("post", path, json=body).status_code in codes + (422,), (path,)
+
+
+@pytest.mark.parametrize("sender", ['"Bob" <bob@{d}>', 'Bob <bob@{d}>', 'bob@{d}', '<bob@{d}>', 'BOB@{D}', '"x@evil-example.test" <bob@{d}>', 'x@evil-example.test <bob@{d}>', "bob@{d}, x@evil-example.test"], ids=range(8))
+def test_the_real_address_in_brackets_or_alone_is_what_counts(sender):
+    a = _acct(0)
+    d = _dom()
+    _person(a, f"buyer@{d}")
+    got = _cls(sender.format(d=d, D=d.upper()))
+    if "x@evil" in sender and "bob@{d}>" in sender or sender == "bob@{d}, x@evil-example.test":
+        assert got["match"] in ("matched", "none")
+    else:
+        assert got["match"] == "matched" and got["account_id"] == a["id"]
+    assert _cls(f'"ceo@{d}" <x@evil-example.test>')["match"] != "matched"
+
+
+def test_ten_taps_on_make_customer_still_make_one_account_and_never_500(api):
+    name = f"Ten Taps {TAG}"
+    lid = _lead(name, email=f"p@{_dom('tt')}")
+    out = []
+    gate = threading.Barrier(10)
+
+    def tap():
+        gate.wait()
+        out.append(_mc(api, lid))
+
+    ts = [threading.Thread(target=tap) for _ in range(10)]
+    [t.start() for t in ts]
+    [t.join(90) for t in ts]
+    assert all(r.status_code in (200, 409) for r in out) and sum(1 for r in out if r.status_code == 200 and r.json()["created"]) == 1
+    assert len(_customers_named(name)) == 1
+
+
+@pytest.mark.parametrize("dom", ["aliyun.com", "vip.163.com", "mail.ru", "juno.com", "windstream.net", "hey.com", "duck.com", "libero.it", "uol.com.br", "fpt.vn", "VIP.QQ.COM", "Mail.Ru."], ids=range(12))
+def test_the_new_public_domains_hold_in_any_case_and_a_listed_address_changes_nothing(dom):
+    a = _acct(0)
+    _person(a, f"contact@{dom}")
+    assert _cls(f"stranger@{dom}", "", a["name"])["match"] in ("none", "maybe")
+    assert _cls(f"stranger@{dom}")["account_id"] is None
+
+
+@pytest.mark.parametrize("dom", ["sub.qq.com", "mx.mail.ru", "webmail.gmx.com", "m.163.com"], ids=range(4))
+def test_f2_a_subdomain_of_a_public_provider_is_public_too(dom):
+    a = _acct(0)
+    _person(a, f"contact@{dom}")
+    assert _cls(f"stranger@{dom}")["match"] != "matched"

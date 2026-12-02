@@ -263,10 +263,10 @@ def quick_page(action_id: str, e: str = "", x: str = "", s: str = ""):
         row = db.get(AssistantActionDB, action_id)
         if row is None or not agent._yours(row, who):
             return _html("<h1>No such draft.</h1>", 404)
-        status_, summary, args, version = row.status, row.summary, dict(row.args or {}), agent.draft_version(row)       # the page sends back the version it showed
+        status_, summary, args, version = row.status, agent.shown_summary(row, who), dict(row.args or {}), agent.draft_version(row)       # the page sends back the version it showed
     if status_ != "PENDING":
         return _html(f"<h1>Already {escape(status_.lower())}.</h1><p>Nothing more to do.</p>")
-    shown = {k: v for k, v in args.items() if not k.startswith("_")}
+    shown = agent._view({k: v for k, v in args.items() if not k.startswith("_")}, who)
     email_part = ""
     if {"to", "subject", "body"} <= set(shown):
         email_part = (f"<div class='box'><div class='meta'>To {escape(str(shown['to']))}</div>"

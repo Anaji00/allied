@@ -73,7 +73,8 @@ def quiet(last_update: Optional[str], status: str, forwarder: Optional[str], on:
     if since is None or status in FINISHED:
         return {"quiet_days": None, "quiet_flag": ""}
     days = max(0, (on - since).days)
-    flag = f"Quiet {days} days: ask {forwarder or 'the forwarder'}" if days >= settings.SHIPMENT_QUIET_DAYS else ""
+    named = bool((forwarder or "").strip())                    # a shipment with no forwarder named has nobody to ask, so it is not "quiet": the screen says "No forwarder yet" instead
+    flag = f"Quiet {days} days: ask {forwarder.strip()}" if named and days >= settings.SHIPMENT_QUIET_DAYS else ""
     return {"quiet_days": days, "quiet_flag": flag}
 
 

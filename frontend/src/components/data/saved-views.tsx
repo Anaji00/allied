@@ -1,5 +1,6 @@
 'use client';
 
+import { ask } from '@/lib/ask';
 import { useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -132,7 +133,9 @@ export function SavedViews({ screen, className }: { screen: string; className?: 
                     className="grid size-6 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-bad"
                     onClick={(e) => {
                       e.stopPropagation();
-                      if (window.confirm(`Delete the view “${v.name}”?`)) remove.mutate(v.id);
+                      void ask(`Delete the view “${v.name}”?`).then((yes) => {
+                        if (yes) remove.mutate(v.id);
+                      });
                     }}
                   >
                     <Trash2 className="size-3.5" />

@@ -55,7 +55,7 @@ _TERMS = re.compile(r"(?i)\bnet\s*\d+(?:\s*days)?\b|\b\d{1,3}(?:\s*/\s*\d{1,3}){
 _SIGNOFF = re.compile(r"(?im)^[ \t>]*(?:regards|best regards|kind regards|warm regards|thanks|thank you|many thanks|sincerely|cheers|best|from|to|cc|bcc|sent by|signed)[ \t]*[,:]?[ \t]*\n?[ \t]*"
                       r"([A-Z][a-z'’-]+(?:[ \t]+[A-Z][a-z'’-]+){1,2})\b")                                          # a person who signs or is named in a header line, even if not in the master list
 _ORDER = re.compile(r"(?i)\b(?:po|p\.o\.|so|s\.o\.|rfq|quote|invoice|inv|order|orders|sales order|purchase order|bol|awb|container|tracking)\s*(?:no\.?|number|num|#)?\s*[-#:]?\s*#?\s*"
-                    r"([a-z]{0,3}\d{3,}[\w-]*(?:\s*(?:,|and|&|/|or)\s*[a-z]{0,3}\d{3,}[\w-]*)*)")      # only the numbers are hidden, the word stays; "orders 45009 and 45010" hides both
+                    r"([a-z]{0,3}(?:\d{3,}(?:\s\d{2,})*|\d{1,6}[-./]\d{1,6}(?:[-./]\d{1,6})*)[\w-]*(?:\s*(?:,|and|&|/|or)\s*[a-z]{0,3}\d{3,}[\w-]*)*)")      # only the numbers are hidden, the word stays; "orders 45009 and 45010" hides both
 _TRACKING = re.compile(r"\b1Z[0-9A-Z]{16}\b")
 _HEAT = re.compile(r"(?i)\b(?:heat|lot|batch|coil|serial|mtr|cert)\s*(?:no\.?|number|num|#)?\s*[:#]?\s*((?=[A-Z0-9-]*\d)[A-Z0-9][A-Z0-9-]{3,})\b")
 _PART = re.compile(r"\b(?=[A-Z0-9-]*[A-Z])(?=[A-Z0-9-]*\d)[A-Z0-9]{2,}(?:-[A-Z0-9]+)+\b|\b[A-Z]{1,4}\d{3,}[A-Z0-9]*\b")
@@ -166,6 +166,7 @@ class Masker:
         for name in names:
             if blind._fold(name) in _OWN:
                 continue
+            spans.extend(fuzzy_spans(folded, idx, name))                          # a misspelling or sound-alike of the name
             variants = list(blind._variants(name))
             words = blind._fold(name).split()
             if len(words) >= 2:
@@ -272,9 +273,12 @@ class Masker:
 
         left: List[str] = []
         probe = _OURS.sub(" ", masked)
+        folded, fidx = _fold_map(probe)
         for label, names in (("a customer name", self.customers), ("a vendor name", self.vendors)):
             if blind.found(probe, names):
                 left.append(label)
+            elif any(fuzzy_spans(folded, fidx, n, loose=True) for n in names):
+                left.append(label + " (written a little differently, so it may be misspelt)")
         checks = (
             ("an email address", lambda s: re.search(r"[\w.+-]+\s?@\s?[\w-]+\.\w{2,}", s)),
             ("a phone number", lambda s: re.search(r"\+\d[\d\s().-]{7,}\d|\(?\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}", s)),
@@ -285,6 +289,7 @@ class Masker:
             ("payment terms", lambda s: re.search(r"(?i)\bnet\s*(?:\d|" + _NUMWORD + r")|\b(?:\d|" + _NUMWORD + r")\s+days?\s+net\b|\b(?:half|third|quarter)\s+(?:up\s?front|deposit|down|in advance)\b", s)
                               or any(sum(int(x) for x in re.findall(r"\d+", m.group(0))) == 100 for m in re.finditer(r"\b\d{1,3}(?:\s*/\s*\d{1,3}){1,3}\b", s))),
             ("a ZIP code", lambda s: re.search(r"\b[A-Z]{2}[ ,]+\d{5}\b", s)),
+            ("an order number", lambda s: re.search(r"(?i)\b(?:po|p\.o\.|so|s\.o\.|rfq|quote|invoice|order|orders)\b\s*(?:no\.?|number|#)?\s*[-#:]?\s*[a-z]{0,3}\d(?:[-./]?\d){2,}", s)),
         )
         for label, test in checks:
             try:
@@ -303,6 +308,71 @@ class Masker:
         if left:
             raise AIUnavailableError("Not sent to the AI: the text still holds " + ", ".join(left) + " after masking. Nothing left Allied.")
         return masked
+
+
+# ---------------------------------------------------------------------------------------------- misspelt and sound-alike names
+_SUFFIX = {"inc", "ltd", "llc", "co", "corp", "company", "corporation", "limited", "gmbh", "sa", "plc", "lp", "incorporated", "holdings", "group"}
+_PHON = {**{c: "B" for c in "bpfv"}, **{c: "K" for c in "cgjkqsxz"}, **{c: "D" for c in "dt"}, "l": "L", "m": "M", "n": "M", "r": "R"}
+
+
+def _skeleton(s: str) -> str:
+    """A rough sound key: the consonants in groups that sound alike (b/p/f/v, c/g/j/k/q/s/x/z, d/t, m/n), vowels and h/w/y dropped, repeats collapsed. "Nye brock", "Nibrok" and "Nibrock" share one."""
+    out: List[str] = []
+    for ch in s:
+        k = _PHON.get(ch)
+        if k and (not out or out[-1] != k):
+            out.append(k)
+    return "".join(out)
+
+
+def _edit(a: str, b: str, limit: int) -> int:
+    """Edit distance, stopping early once it is over `limit` (returns limit + 1)."""
+    if abs(len(a) - len(b)) > limit:
+        return limit + 1
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+        if min(cur) > limit:
+            return limit + 1
+        prev = cur
+    return prev[-1]
+
+
+def fuzzy_spans(folded: str, idx: List[int], name: str, loose: bool = False) -> List[Tuple[int, int, str]]:
+    """Places in the folded text where a name is written a little wrong: one or two letters off (scaled by the name's length), the words run together or split, letters spread out, or a sound-alike.
+    Names under 6 letters are matched exactly only (a near match of a short name is mostly an ordinary word). `loose` is the looser test the independent check uses to BLOCK what is only a near match."""
+    from app.services.coordination import blind
+
+    words = [w for w in blind._fold(name).split() if w not in _SUFFIX] or blind._fold(name).split()
+    core = "".join(words)
+    if len(core) < 6 or core in _OWN:
+        return []
+    tol = (1 if len(core) < 10 else 2) + (1 if loose else 0)
+    sound = _skeleton(core)
+    tokens = [(m.group(), m.start(), m.end()) for m in re.finditer(r"[a-z0-9]+", folded)]
+    found: List[Tuple[int, int, str]] = []
+    n = len(words)
+    for i in range(len(tokens)):
+        for k in range(max(1, n - 1), n + 3):
+            if i + k > len(tokens):
+                break
+            win = tokens[i:i + k]
+            s = "".join(w[0] for w in win)
+            if s == core and k == n:
+                continue                                                    # written exactly: the exact matcher already has it
+            d = _edit(s, core, tol + 3)
+            if d <= tol or (len(sound) >= 4 and _skeleton(s) == sound and d <= min(3 if len(core) >= 10 else 2, max(2, -(-35 * len(core) // 100))) + (2 if loose else 0)):
+                found.append((idx[win[0][1]], idx[win[-1][2] - 1] + 1, name))
+        if all(len(w[0]) == 1 for w in tokens[i:i + 2]):                      # letters spread out: "N I B R O C K"
+            j = i
+            while j < len(tokens) and len(tokens[j][0]) == 1 and j - i < len(core) + 2:
+                j += 1
+            if j - i >= 4 and _edit("".join(w[0] for w in tokens[i:j]), core, tol) <= tol:
+                found.append((idx[tokens[i][1]], idx[tokens[j - 1][2] - 1] + 1, name))
+    return found
+
 
 
 _TOKEN_INSIDE = re.compile(r"\[(?:" + _KIND_RE + r")_\d+_[0-9a-f]{8}\]", re.I)         # never mask inside a placeholder we already made

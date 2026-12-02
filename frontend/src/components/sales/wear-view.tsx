@@ -12,14 +12,7 @@ import { Field, FilterChips, PanelHeading } from '@/components/data/filters';
 import { EmptyState, ErrorState, RowsSkeleton } from '@/components/data/states';
 import { ToneBadge, type Tone } from '@/components/data/tone-badge';
 import { Button, buttonVariants } from '@/components/ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Kbd } from '@/components/ui/kbd';
 import { useAuth } from '@/context/AuthContext';
@@ -66,7 +59,14 @@ type Scan = {
   scan_summary: string;
   alerts_dispatched: number;
   healthy_skipped: number;
-  alerts: { equipment_tag: string; customer_name: string; alert_level: string; wear_pct: number; quote_number?: string; quoted_price?: number }[];
+  alerts: {
+    equipment_tag: string;
+    customer_name: string;
+    alert_level: string;
+    wear_pct: number;
+    quote_number?: string;
+    quoted_price?: number;
+  }[];
 };
 
 type Level = 'critical' | 'warning' | 'ok';
@@ -228,7 +228,11 @@ function WearDetail({ equipment: e }: { equipment: Equipment }) {
     mutationFn: async () =>
       (await ok(
         api.POST('/api/v1/sales/predictive-wear/draft-quote', {
-          body: { equipment_tag: e.equipment_tag, apply_volume_discount_pct: Number(discount), target_delivery_weeks: Number(weeks) } as never,
+          body: {
+            equipment_tag: e.equipment_tag,
+            apply_volume_discount_pct: Number(discount),
+            target_delivery_weeks: Number(weeks),
+          } as never,
         }),
       )) as Quote,
     onError: (err) => toast.error('Couldn’t work out the quote', { description: err.message }),
@@ -246,16 +250,30 @@ function WearDetail({ equipment: e }: { equipment: Equipment }) {
           <ToneBadge tone={LEVEL[level(e)].tone}>{LEVEL[level(e)].label}</ToneBadge>
         </div>
         <p className="text-xs text-muted-foreground">
-          {e.days_in_service} of {e.expected_lifespan_days} days of service life.{' '}
-          {e.lifespan_basis_detail ?? ''}
+          {e.days_in_service} of {e.expected_lifespan_days} days of service life. {e.lifespan_basis_detail ?? ''}
         </p>
       </div>
       <Facts
         items={[
-          ['Equipment', <span key="t" className="font-mono text-xs">{e.equipment_tag}</span>],
-          ['Fitted part', <span key="i" className="font-mono text-xs">{e.installed_item_id}</span>],
+          [
+            'Equipment',
+            <span key="t" className="font-mono text-xs">
+              {e.equipment_tag}
+            </span>,
+          ],
+          [
+            'Fitted part',
+            <span key="i" className="font-mono text-xs">
+              {e.installed_item_id}
+            </span>,
+          ],
           ['Fitted', day(e.install_date)],
-          ['Replace with', <span key="s" className="font-mono text-xs">{e.suggested_replacement_sku}</span>],
+          [
+            'Replace with',
+            <span key="s" className="font-mono text-xs">
+              {e.suggested_replacement_sku}
+            </span>,
+          ],
           ['Last order', e.last_service_order || '–'],
           ['Last price', money(e.historical_unit_price)],
         ]}
@@ -285,10 +303,20 @@ function WearDetail({ equipment: e }: { equipment: Equipment }) {
           <div className="grid gap-2 border-t pt-3">
             <Facts
               items={[
-                ['Quote', <span key="n" className="font-mono text-xs">{q.quote_number}</span>],
+                [
+                  'Quote',
+                  <span key="n" className="font-mono text-xs">
+                    {q.quote_number}
+                  </span>,
+                ],
                 ['Regular price', money(q.regular_price)],
                 ['Discount', `${q.discount_applied_pct}%`],
-                ['Quoted price', <span key="p" className="font-semibold">{money(q.quoted_unit_price)}</span>],
+                [
+                  'Quoted price',
+                  <span key="p" className="font-semibold">
+                    {money(q.quoted_unit_price)}
+                  </span>,
+                ],
                 ['Delivery', `${q.target_lead_time_weeks} weeks`],
               ]}
             />
@@ -323,8 +351,8 @@ function ScanDialog({ open, onOpenChange, count }: { open: boolean; onOpenChange
         <DialogHeader>
           <DialogTitle>Quote every worn part</DialogTitle>
           <DialogDescription>
-            Works out a replacement quote, with a 5% early reorder discount and 3-week delivery, for each of the {count} parts
-            past 75% wear. Nothing is saved or sent to customers.
+            Works out a replacement quote, with a 5% early reorder discount and 3-week delivery, for each of the {count} parts past 75%
+            wear. Nothing is saved or sent to customers.
           </DialogDescription>
         </DialogHeader>
         {res && (

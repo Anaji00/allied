@@ -1,5 +1,6 @@
 'use client';
 
+import { ask } from '@/lib/ask';
 import { useRef, useState } from 'react';
 import { parseAsStringLiteral, useQueryState } from 'nuqs';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -133,8 +134,9 @@ function SageFiles() {
           busy={download.isPending && download.variables === 'sales-orders'}
           disabled={download.isPending}
           onDownload={() => {
-            if (window.confirm(`This marks ${s.sales_orders_count ?? 0} sales order(s) as sent to Sage. Continue?`))
-              download.mutate('sales-orders');
+            void ask(`This marks ${s.sales_orders_count ?? 0} sales order(s) as sent to Sage. Continue?`).then((yes) => {
+              if (yes) download.mutate('sales-orders');
+            });
           }}
         />
         <FileCard
@@ -147,8 +149,9 @@ function SageFiles() {
           busy={download.isPending && download.variables === 'purchase-orders'}
           disabled={download.isPending}
           onDownload={() => {
-            if (window.confirm(`This marks ${s.purchase_orders_count ?? 0} supplier PO line(s) as sent to Sage. Continue?`))
-              download.mutate('purchase-orders');
+            void ask(`This marks ${s.purchase_orders_count ?? 0} supplier PO line(s) as sent to Sage. Continue?`).then((yes) => {
+              if (yes) download.mutate('purchase-orders');
+            });
           }}
         />
       </div>

@@ -160,7 +160,16 @@ export function MailQueue() {
       )}
 
       {show === 'drafts' ? null : rows.length === 0 ? (
-        <EmptyState title={show === 'needs' ? 'Nothing needs a reply' : 'No mail yet'}>
+        <EmptyState
+          title={show === 'needs' ? 'Nothing needs a reply' : 'No mail yet'}
+          action={
+            show === 'needs' ? (
+              <Button size="sm" variant="outline" onClick={() => setShow('all')}>
+                See all mail
+              </Button>
+            ) : undefined
+          }
+        >
           {show === 'needs' ? 'Check All mail, or press New draft to write one. ' : ''}
           {mine
             ? 'This shows mail that reaches the shared mailbox with your address on it (to, from or copied).'

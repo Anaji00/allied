@@ -22,6 +22,7 @@ export function SeenBefore({ job }: { job: Job }) {
   const { hasRole } = useAuth();
   const [text, setText] = useState('');
   const [asked, setAsked] = useState('');
+  const [shown, setShown] = useState(false);
   const q = useQuery({
     queryKey: ['lookup', 'repeat', job.customer ?? '', asked],
     enabled: asked.length >= 2 && hasRole('OPERATOR'),
@@ -35,6 +36,15 @@ export function SeenBefore({ job }: { job: Job }) {
     },
   });
   if (!hasRole('OPERATOR')) return null;
+  // Out of the way until someone asks: most jobs are new work.
+  if (!shown)
+    return (
+      <div>
+        <Button size="sm" variant="ghost" onClick={() => setShown(true)}>
+          Have we made this before?
+        </Button>
+      </div>
+    );
   const d = q.data;
   return (
     <section className="grid gap-2 rounded-lg border bg-card p-4" aria-label="Have we made this before">

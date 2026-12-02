@@ -1,5 +1,6 @@
 'use client';
 
+import { ask } from '@/lib/ask';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -156,7 +157,9 @@ function SampleEmail() {
         className="mt-3 grid gap-3"
         onSubmit={(e) => {
           e.preventDefault();
-          if (window.confirm('This creates a real order in the app, not a practice one. Continue?')) run.mutate();
+          void ask('This creates a real order in the app, not a practice one. Continue?').then((yes) => {
+            if (yes) run.mutate();
+          });
         }}
       >
         <div className="grid gap-3 sm:grid-cols-2">

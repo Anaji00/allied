@@ -202,18 +202,26 @@ def test_a_spoken_task_is_written_out_done_and_answered_with_cards(client, scrip
     assert so in json.dumps(out["action_cards"])
 
 
+def _vers(*ids):
+    """The version of each waiting draft, as the screen would send it with a spoken yes."""
+    from app.core.database import SessionLocal as _SL
+    from app.models.db_models import AssistantActionDB as _A
+    with _SL() as db:
+        return {i: agent.draft_version(db.get(_A, i)) for i in ids}
+
+
 def test_saying_confirm_carries_out_the_waiting_changes_but_a_bare_yes_cannot_send_email_or_push_to_monday(client, scripted):
     ship = agent._propose(tools.TOOLS["create_shipment"], {"reference": "Voice box", "mode": "SEA"}, OPERATOR)
     mail = agent._propose(tools.TOOLS["send_email"], {"to": "v@v.test", "subject": "s", "body": "b"}, OPERATOR)
     push = agent._propose(tools.TOOLS["post_monday_update"], {"item_id": 1, "text": "x"}, OPERATOR)
     ids = [ship["id"], mail["id"], push["id"]]
-    spoken_yes = voice.command(OPERATOR, transcript="yes", confirm_ids=ids)
+    spoken_yes = voice.command(OPERATOR, transcript="yes", confirm_ids=ids, confirm_versions=_vers(*ids))
     assert [d["tool"] for d in spoken_yes["held"]] == ["send_email", "post_monday_update"]
     assert "send it" in spoken_yes["reply_text"] and "push to monday" in spoken_yes["reply_text"]
     assert [d["status"] for d in spoken_yes["tool_actions_executed"]] == ["DONE"]          # only the harmless one
     with SessionLocal() as db:
         assert db.get(AssistantActionDB, mail["id"]).status == "PENDING" and db.get(AssistantActionDB, push["id"]).status == "PENDING"
-    both = voice.command(OPERATOR, transcript="send it and confirm push to monday", confirm_ids=[mail["id"], push["id"]])
+    both = voice.command(OPERATOR, transcript="send it and confirm push to monday", confirm_ids=[mail["id"], push["id"]], confirm_versions=_vers(mail["id"], push["id"]))
     assert both["held"] == []
     cancelled = voice.command(OPERATOR, transcript="cancel", confirm_ids=[agent._propose(tools.TOOLS["create_shipment"], {"reference": "x"}, OPERATOR)["id"]])
     assert cancelled["tool_actions_executed"][0]["status"] == "CANCELLED"

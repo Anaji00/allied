@@ -70,25 +70,33 @@ def pdf(po_id: int, _user: dict = Depends(require_manager)) -> Response:
         _fail(exc)
 
 
-def _paper(po_id: int, destination: str, currency: str) -> Dict[str, Any]:
+def _paper(po_id: int, destination: str, currency: str, user: Dict[str, Any] = None, prices: bool = True) -> Dict[str, Any]:
+    from app.core.money_view import sees_po_money
     from app.services import import_paperwork
 
     try:
-        return import_paperwork.build(po_id, destination, currency)
+        info = import_paperwork.build(po_id, destination, currency)
     except (LookupError, jobs.JobError, ValueError) as exc:
         _fail(exc)
+    if user is not None and not sees_po_money(user):
+        if prices:                                                                  # a document that prints the prices (the commercial invoice) is for managers and administrators
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="The commercial invoice prints the purchase order's prices, so only a manager or an administrator can make it.")
+        info = dict(info)
+        info["total"] = None
+        info["lines"] = [{**ln, "unit_cost": None, "amount": None} if isinstance(ln, dict) else ln for ln in info.get("lines") or []]            # an operator sees the facts, never the PO prices
+    return info
 
 
 @router.get("/{po_id}/import-paperwork", summary="What the customs invoice and packing list for goods coming in will say, and what is still missing (China and Canada origin; destination US or CA)")
 def import_paperwork_facts(po_id: int, destination: str = Query("", max_length=2, description="US or CA; blank follows the shipment's route"), currency: str = Query("", max_length=3), _user: dict = Depends(require_operator)) -> Dict[str, Any]:
-    return _paper(po_id, destination, currency)
+    return _paper(po_id, destination, currency, _user, prices=False)
 
 
 @router.get("/{po_id}/commercial-invoice.pdf", summary="The commercial invoice for the incoming goods as a PDF; marked INCOMPLETE while anything is missing")
 def commercial_invoice(po_id: int, destination: str = Query("", max_length=2, description="US or CA; blank follows the shipment's route"), currency: str = Query("", max_length=3), _user: dict = Depends(require_operator)) -> Response:
     from app.services import import_paperwork
 
-    info = _paper(po_id, destination, currency)
+    info = _paper(po_id, destination, currency, _user)
     name = re.sub(r"[^A-Za-z0-9._-]+", "_", str(info["po_number"] or f"draft_{po_id}")).strip("_") or f"draft_{po_id}"
     return Response(import_paperwork.commercial_invoice_pdf(info), media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="CI_{name}.pdf"'})
 
@@ -97,7 +105,7 @@ def commercial_invoice(po_id: int, destination: str = Query("", max_length=2, de
 def packing_list(po_id: int, destination: str = Query("", max_length=2, description="US or CA; blank follows the shipment's route"), currency: str = Query("", max_length=3), _user: dict = Depends(require_operator)) -> Response:
     from app.services import import_paperwork
 
-    info = _paper(po_id, destination, currency)
+    info = _paper(po_id, destination, currency, _user, prices=False)
     name = re.sub(r"[^A-Za-z0-9._-]+", "_", str(info["po_number"] or f"draft_{po_id}")).strip("_") or f"draft_{po_id}"
     return Response(import_paperwork.packing_list_pdf(info), media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="PL_{name}.pdf"'})
 

@@ -110,7 +110,8 @@ def address_check(r: PurchaseOrderDB) -> Dict[str, Any]:
 
     master = master_vendors.email_for(r.vendor)
     saved = (r.vendor_email or "").strip()
-    return {"master_vendor_email": master or None, "vendor_email_mismatch": bool(master and saved and master.lower() != saved.lower())}
+    return {"master_vendor_email": master or None, "vendor_email_mismatch": bool(master and saved and master.lower() != saved.lower()),
+            "vendor_not_on_list": bool(saved and not master)}          # the list has no usable address for this vendor (not on it, ambiguous, a blank or damaged cell, or the list cannot be read): the saved address is unconfirmed
 
 
 def _as_dict(r: PurchaseOrderDB) -> Dict[str, Any]:
@@ -123,8 +124,8 @@ def _as_dict(r: PurchaseOrderDB) -> Dict[str, Any]:
             "cancelled_at": _iso(r.cancelled_at), "cancel_reason": r.cancel_reason, "incoterm": r.incoterm, "incoterm_place": r.incoterm_place,
             "customs_changed_after_send": (r.revision_marks or {}).get("customs_after_send") if isinstance(r.revision_marks, dict) and r.status in ("SENT", "ACKNOWLEDGED") else None,
             "total": lines_total(r.lines), "approval_limit": float(getattr(settings, "PO_APPROVAL_LIMIT", 0.0) or 0.0) or None,
-            "needs_admin": bool(float(getattr(settings, "PO_APPROVAL_LIMIT", 0.0) or 0.0) > 0 and lines_total(r.lines) > float(getattr(settings, "PO_APPROVAL_LIMIT", 0.0))
-                                and r.status == "DRAFT"),"approved_by_creator": _same_person(r.approved_by, r.created_by),
+            "needs_admin": bool((float(getattr(settings, "PO_APPROVAL_LIMIT", 0.0) or 0.0) > 0 and lines_total(r.lines) > float(getattr(settings, "PO_APPROVAL_LIMIT", 0.0))
+                                 or not_in_dollars(r) is not None) and r.status == "DRAFT"),"approved_by_creator": _same_person(r.approved_by, r.created_by),
             "pdf_url": f"/api/v1/purchase-orders/{r.id}/pdf", "job_ref": _job_ref_of(r.job_id),
             "missing_revision": [i + 1 for i, ln in enumerate(r.lines or []) if isinstance(ln, dict) and not ln.get("revision")]}      # lines with no drawing revision named: a warning, never a block
 
@@ -351,7 +352,16 @@ def check_lines_limit(lines: Any, user: Dict[str, Any]) -> None:
         raise jobs.JobError(f"This purchase order adds up to {total:,.2f}, over the {limit:,.2f} a manager can approve. An administrator approves it.")
 
 
+def not_in_dollars(row: PurchaseOrderDB) -> Optional[str]:
+    """The currency of a purchase order that is not in US dollars (an older CAD or CNY one), else None. The approval limit is a dollar figure and no exchange rate is applied to it."""
+    cur = (effective_currency(row).get("currency") or "").strip().upper()
+    return cur if cur and cur != "USD" else None
+
+
 def _check_limit(row: PurchaseOrderDB, user: Dict[str, Any]) -> None:
+    cur = not_in_dollars(row)
+    if cur and user.get("role") != "ADMIN":
+        raise jobs.JobError(f"This purchase order is in {cur}, not US dollars. The approval limit is in dollars and no exchange rate is applied, so only an administrator can approve a purchase order that is not in dollars.")
     check_lines_limit(row.lines, user)
 
 
@@ -447,7 +457,7 @@ def email_draft(po_id: int, user: Dict[str, Any], file_ids: Optional[List[int]] 
     """Queues the vendor email (PO PDF + the job's design files) for a person to OK. Nothing is sent here. Asking again while that draft is
     still waiting returns it, so the vendor can never be queued the same PO twice. `file_ids` picks which of the job's files go (default: all)."""
     from app.models.db_models import AssistantActionDB
-    from app.services import monday_events
+    from app.services import master_vendors, monday_events
     from app.services.coordination.autopilot import Intent, reviewers
 
     with _lock, SessionLocal() as db:
@@ -457,6 +467,10 @@ def email_draft(po_id: int, user: Dict[str, Any], file_ids: Optional[List[int]] 
         check = address_check(r)
         if check["vendor_email_mismatch"]:
             raise jobs.JobError(f"The address saved on this purchase order ({r.vendor_email}) is not the vendor list's address for {r.vendor} ({check['master_vendor_email']}). Nothing was queued: correct the purchase order or the vendor list first.")
+        if r.vendor_email and master_vendors.plain_address(r.vendor_email) != r.vendor_email.strip():
+            raise jobs.JobError(f"The address saved on this purchase order for {r.vendor} is not one plain email address, so nothing was queued. Correct it first.")
+        if check["vendor_not_on_list"] and str(user.get("role") or "").upper() not in ("MANAGER", "ADMIN"):
+            raise jobs.JobError(f"The vendor list has no address for {r.vendor} (or the list cannot be read), so the address saved on this purchase order ({r.vendor_email}) is not confirmed. A manager must check it and queue the email. Nothing was queued.")
         if not r.vendor_email and check["master_vendor_email"]:
             r.vendor_email = check["master_vendor_email"]                                    # the vendor list has it: use it
         if not r.vendor_email:

@@ -177,7 +177,6 @@ def test_m1_an_operator_never_reads_a_po_price_in_what_put_on_monday_staged(api,
 
 # ============================================================ (3) operators and PO lines / money
 
-@pytest.mark.xfail(strict=False, reason="ADV48-P1 edit_po_lines REPLACES the whole list, and an operator never sees the unit costs (they come back null), so an operator who fixes one quantity sends lines with no unit_cost and silently wipes every price a manager entered (the PO total drops to 0). The card an operator sees shows no prices to compare. Fix: when the person cannot see prices, keep each existing line's unit_cost (match by position/description) and only take their quantity/description/revision changes")
 def test_p1_an_operator_fixing_a_quantity_does_not_wipe_the_managers_prices(api):
     po, j, v = _hole_po()
     assert po["lines"][0].get("unit_cost") == 4321.09 or po["lines"][0].get("amount")
@@ -287,7 +286,6 @@ def test_find_part_with_the_wrong_kind_of_argument_is_plain(parts, args):
         assert str(exc)
 
 
-@pytest.mark.xfail(strict=False, reason="ADV48-F1 find_part matches a part number by SUBSTRING of the flattened text everywhere: a catalogue key, an order line's raw text and a PO line's item. Asking about AB-12 lists the orders and POs of XAB-123, AB-120 and 'AB 12 mm' as 'Used on' it, so a buyer is told a part is on jobs it is not on (and which vendor/qty). Fix: once an exact part number exists, match order/PO lines on the exact flattened id (or whole tokens), and use the substring only when no exact part is found")
 def test_f1_a_longer_part_number_is_not_the_part_asked_about(parts):
     tagged = f"AB-12-{TAG}"
     _order(f"EXACT-{TAG}", [{"item_id": tagged, "quantity": 2}])
@@ -315,7 +313,6 @@ def _ship(reference):
         return s.id
 
 
-@pytest.mark.xfail(strict=False, reason="ADV48-W1 records._read('shipment', ref) takes the FIRST shipment whose id OR reference equals the words (casefold), with no 'which one?'. Two shipments with the same reference (a re-ship, a split load), or a reference that equals another shipment's id ('12'), make an edit by words land on whichever comes first in the ETA-sorted list, and the card only says 'Change shipment 12'. Fix: refuse more than one match and list them (id, forwarder, ETA), the way the job lookup asks")
 def test_w1_two_shipments_with_one_reference_are_asked_about_never_guessed():
     ref = f"SAMEREF-{TAG}"
     a, b = _ship(ref), _ship(ref)
@@ -329,7 +326,6 @@ def test_w1_two_shipments_with_one_reference_are_asked_about_never_guessed():
     assert b != a and c != a
 
 
-@pytest.mark.xfail(strict=False, reason="ADV48-W2 a purchase order is found by its NUMBER first and by its id only if no number matches, so a number that happens to equal another PO's id (PO number '12' vs id 12) lands on the wrong PO with no question. Low risk with Allied's numbering, but the same ambiguity rule should apply. Fix: if the words match one PO by number and a different PO by id, refuse and list both")
 def test_w2_a_po_number_that_equals_another_pos_id_is_asked_about():
     from app.models.db_models import PurchaseOrderDB
     from app.services import records
@@ -445,7 +441,6 @@ def test_numbers_in_other_notations_are_refused_not_misread(text):
     assert got in ("5", "5000"), (text, got)
 
 
-@pytest.mark.xfail(strict=False, reason="ADV48-N2 edit_rfq_items reads a quantity with Python float(): '1_000', Arabic-Indic digits ('١٢'), '1e-300' and ' 5 ' are accepted and stored as typed, while every other number door (board_edit._number) refuses them. A 1e-300 quantity passes '0 < q < 1e9'. Fix: read RFQ quantities with the same _number rule and a sane lower bound")
 @pytest.mark.parametrize("qty", ["1_000", "١٢", "1e-300", "1e5"], ids=range(4))
 def test_n2_an_rfq_quantity_is_read_the_same_strict_way_as_every_other_number(qty):
     from app.services.coordination import rfqs
@@ -469,13 +464,11 @@ def test_genuinely_different_names_are_never_merged_by_the_folding(a, b):
     assert create_anything._norm_name(a) != create_anything._norm_name(b)
 
 
-@pytest.mark.xfail(strict=False, reason="ADV48-A1 _norm_name drops every non-letter/digit, so names whose only difference IS a symbol collapse into one: 'C++ Welding' = 'C Welding' = 'C Welding', 'A+ Steel' = 'A Steel', 'C# Fab' = 'C Fab', and names made only of symbols all become the empty string (the second '★★★' or '???' customer is refused as 'already in the list'). Fix: keep + # & % @ as words (for example '+' -> ' plus ') and never treat an empty normalised name as a match")
 @pytest.mark.parametrize("a,b", [("C++ Welding", "C Welding"), ("A+ Steel", "A Steel"), ("C# Fab", "C Fab"), ("★★★", "♥♥♥"), ("100% Steel", "100 Steel")], ids=range(5))
 def test_a1_a_symbol_is_part_of_a_company_name(a, b):
     assert create_anything._norm_name(a) != create_anything._norm_name(b)
 
 
-@pytest.mark.xfail(strict=False, reason="ADV48-A2 the duplicate check folds accents but the typo-tolerant find does not: 'Müller Steel' typed with the accent finds nothing when the list says 'Muller Steel' (and the reverse), because close_names compares casefolded text only and an accent costs most of the similarity on short words. Fix: fold accents (NFKD, drop combining marks) in find_tools._words/close_names the same way _norm_name does")
 @pytest.mark.parametrize("typed,listed", [("Müller Steel", "Muller Steel"), ("Muller Steel", "Müller Steel"), ("Pena Industries", "Peña Industries"), ("Cafe Fab", "Café Fab")], ids=range(4))
 def test_a2_find_treats_an_accent_like_the_duplicate_check_does(typed, listed):
     assert find_tools.close_names(typed, [listed]) == [listed]

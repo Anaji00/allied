@@ -1,5 +1,6 @@
 'use client';
 
+import { ask } from '@/lib/ask';
 import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -333,9 +334,9 @@ export function BringInFromSage() {
                       type="button"
                       className="text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
                       disabled={undoImport.isPending}
-                      onClick={() => {
+                      onClick={async () => {
                         if (
-                          window.confirm(`Take back this import?
+                          await ask(`Take back this import?
 
 The rows it added are removed and the values it changed go back. Anything changed since is left alone.`)
                         )

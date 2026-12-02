@@ -89,7 +89,9 @@ export function VendorContacts() {
         className="max-w-xs"
       />
       {q.data.length === 0 ? (
-        <EmptyState title="Not set up yet">Add Jane (the forwarder) here so hand-off drafts have an address. Then add the people you deal with at each vendor.</EmptyState>
+        <EmptyState title="Not set up yet">
+          Add Jane (the forwarder) here so hand-off drafts have an address. Then add the people you deal with at each vendor.
+        </EmptyState>
       ) : (
         <ul className="grid divide-y rounded-lg border bg-card text-[13px]">
           {q.data

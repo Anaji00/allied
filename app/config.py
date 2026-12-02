@@ -444,6 +444,7 @@ class Settings(BaseSettings):
     BACKUP_DIR: str = ""                 # blank = a "backups" folder beside the database
     BACKUP_COPY_ALLOW_SYNCED: bool = False  # True lets BACKUP_COPY_DIR be a cloud-synced folder (OneDrive, Dropbox ...): the copy holds the whole database
     BACKUP_COPY_DIR: str = ""            # a second location (another disk or a share you control) every checked backup is also copied to; blank = not set up. The copy holds the WHOLE database including logins, so not a cloud-synced folder
+    VENDOR_DEFAULT_OWNER_EMAILS: str = ""   # comma list: who a vendor job with no owner is handed to (the first one is named in the late-vendor draft). Blank = today's behaviour; the owner fills it in (Athish or Doug)
     LITESTREAM_REPLICA_DIR: str = ""     # where the optional Litestream sidecar keeps its near-live copy of the database (a folder on another disk or a share, mounted read-only into the backend); blank = no replica set up
     LITESTREAM_MAX_AGE_MINUTES: int = 15 # the replica is called behind when nothing new reached it for this long
     DRAWING_SECOND_OPINION: bool = False  # OFF: lets an optional offline drawing reader (eDOCr2, if installed) give a "second opinion, not checked" next to the normal reader. Never saved as fact, never sent anywhere

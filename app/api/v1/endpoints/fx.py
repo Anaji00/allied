@@ -22,10 +22,10 @@ def _rate(value: Any):
 def rates(_user: dict = Depends(require_viewer)) -> Dict[str, Any]:
     st = fx.status()
     to_usd: Dict[str, Any] = {"USD": 1}
-    for code, per_usd in (settings.FX_RATES or {}).items():           # other currencies in the settings: dollars per unit = 1 / units per dollar; a bad or zero rate is null, never a guess
+    for code, per_usd in (settings.FX_RATES or {}).items():           # ONE source for every dollar figure on old CAD and CNY rows: the stored rates in FX_RATES (the same ones the Sage export uses). A bad or zero rate is null, never a guess
         code = str(code).upper()
         if code != "USD":
             to_usd[code] = _rate(per_usd)
-    to_usd["CAD"], to_usd["CNY"] = st["cad_to_usd"], st["cny_to_usd"]        # the live rate when there is one, else the settings
-    return {"source": st["source"], "as_of": st["as_of"], "approximate": True, "to_usd": to_usd,
+    live = {"CAD": st["cad_to_usd"], "CNY": st["cny_to_usd"]}           # today's market rate, for information only: it is never used in a total, so the Orders footer and the Sage tab cannot disagree
+    return {"source": "stored rates (FX_RATES), the same as the Sage export", "as_of": None, "approximate": True, "to_usd": to_usd, "live_for_information_only": live, "live_source": st["source"], "live_as_of": st["as_of"],
             "note": "These rates are approximate. Show a converted figure only as 'about', beside the original amount; never use it in a stored total or a document. A currency not listed here has no rate."}

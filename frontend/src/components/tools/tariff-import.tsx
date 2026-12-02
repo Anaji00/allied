@@ -1,5 +1,6 @@
 'use client';
 
+import { ask } from '@/lib/ask';
 import { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -70,7 +71,9 @@ export function TariffImport() {
           disabled={!csv.trim() || !report || errors.length > 0 || load.isPending}
           title={!report ? 'Check it first' : errors.length ? 'Fix what the check found first' : undefined}
           onClick={() => {
-            if (window.confirm('Load these duty rates now? Loading is all or nothing.')) load.mutate();
+            void ask('Load these duty rates now? Loading is all or nothing.').then((yes) => {
+              if (yes) load.mutate();
+            });
           }}
         >
           {load.isPending && <Loader2 className="animate-spin" />} Load them

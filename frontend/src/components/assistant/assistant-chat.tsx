@@ -67,7 +67,11 @@ export function AssistantChat({ initialPrompt = '', fill = false }: { initialPro
   const noteVersions = (list?: Card[]) =>
     setVersions((v) => ({
       ...v,
-      ...Object.fromEntries((list ?? []).flatMap((c) => (c.action_id && (c as { version?: string }).version ? [[c.action_id, (c as { version?: string }).version as string]] : []))),
+      ...Object.fromEntries(
+        (list ?? []).flatMap((c) =>
+          c.action_id && (c as { version?: string }).version ? [[c.action_id, (c as { version?: string }).version as string]] : [],
+        ),
+      ),
     }));
   const abort = useRef<AbortController | null>(null);
   const end = useRef<HTMLDivElement>(null);
@@ -105,7 +109,14 @@ export function AssistantChat({ initialPrompt = '', fill = false }: { initialPro
       setMessages((m) =>
         m.map((x) =>
           x.thinking
-            ? { id: x.id, role: 'assistant', content: res.reply, cards: res.cards, plan: res.plan, sources: (res as { sources?: string[] }).sources }
+            ? {
+                id: x.id,
+                role: 'assistant',
+                content: res.reply,
+                cards: res.cards,
+                plan: res.plan,
+                sources: (res as { sources?: string[] }).sources,
+              }
             : x,
         ),
       );
@@ -473,7 +484,8 @@ function DraftEditor({ id, onDone }: { id: string; onDone: (saved: boolean, vers
         e.preventDefault();
         setSaving(true);
         try {
-          const saved = (await editDraft(id, { to: value('to'), subject: value('subject'), body: value('body') })) as { version?: string } | undefined;
+          const saved = (await editDraft(id, { to: value('to'), subject: value('subject'), body: value('body') })) as
+            { version?: string } | undefined;
           toast.success('Saved. It still waits for your OK to send.');
           onDone(true, saved?.version);
         } catch (err) {

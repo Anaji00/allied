@@ -1,5 +1,6 @@
 'use client';
 
+import { ask } from '@/lib/ask';
 import { Fragment, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -525,7 +526,9 @@ function CommentsBox({ itemType, itemRef }: { itemType: ItemType; itemRef: strin
                 type="button"
                 className="hover:text-bad hover:underline"
                 onClick={() => {
-                  if (window.confirm('Remove this comment?')) remove.mutate(u.id);
+                  void ask('Remove this comment?').then((yes) => {
+                    if (yes) remove.mutate(u.id);
+                  });
                 }}
               >
                 Remove

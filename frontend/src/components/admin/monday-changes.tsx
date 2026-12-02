@@ -1,5 +1,6 @@
 'use client';
 
+import { ask } from '@/lib/ask';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -156,8 +157,8 @@ export function MondayChanges() {
               size="sm"
               className="ml-auto"
               disabled={!s.can_push || s.staged === 0 || act.isPending}
-              onClick={() => {
-                if (window.confirm(`Send ${s.staged} change${s.staged === 1 ? '' : 's'} to monday? This changes the real board.`))
+              onClick={async () => {
+                if (await ask(`Send ${s.staged} change${s.staged === 1 ? '' : 's'} to monday? This changes the real board.`))
                   act.mutate({ path: '/push', body: {} });
               }}
             >

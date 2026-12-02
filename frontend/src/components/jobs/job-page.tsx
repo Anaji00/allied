@@ -1,5 +1,6 @@
 'use client';
 
+import { ask } from '@/lib/ask';
 import { useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
@@ -229,17 +230,22 @@ export function JobPage() {
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border bg-card px-3 py-2 text-[13px]" aria-label="What now">
           <span className="font-medium">What now</span>
           <ul className="flex flex-wrap gap-x-4 gap-y-1">
-            {job.next_steps!.map((s) => (
-              <li key={s.key} className="text-muted-foreground">
+            {job.next_steps!.map((s, i) => (
+              <li key={s.key} className={i === 0 ? 'font-medium text-foreground' : 'text-muted-foreground'}>
                 {s.text}
               </li>
             ))}
           </ul>
-          {job.next_steps!.some((s) => s.key === 'ask_vendor') && (
-            <span className="ml-auto">
-              <VendorQuoteButton job={job} />
-            </span>
-          )}
+          <span className="ml-auto flex flex-wrap items-center gap-2">
+            {job.next_steps!.some((s) => s.key === 'ask_vendor') && <VendorQuoteButton job={job} />}
+            <AskVendorsForPrice job={job} />
+          </span>
+        </div>
+      )}
+
+      {(job.next_steps?.length ?? 0) === 0 && (
+        <div>
+          <AskVendorsForPrice job={job} />
         </div>
       )}
 
@@ -297,7 +303,9 @@ export function JobPage() {
                 className="justify-self-start"
                 disabled={approve.isPending}
                 onClick={() => {
-                  if (window.confirm('Approve this design? Purchase orders for the job can then go to the vendor.')) approve.mutate();
+                  void ask('Approve this design? Purchase orders for the job can then go to the vendor.').then((yes) => {
+                    if (yes) approve.mutate();
+                  });
                 }}
               >
                 {approve.isPending && <Loader2 className="animate-spin" />}
@@ -310,9 +318,6 @@ export function JobPage() {
         <ThreadSummary job={job} />
         <SeenBefore job={job} />
         <QuoteSheetCard job={job} />
-        <div className="flex">
-          <AskVendorsForPrice job={job} />
-        </div>
         <OrderJourney job={job} />
         <PurchaseOrders job={job} />
         <GatesCard job={job} />

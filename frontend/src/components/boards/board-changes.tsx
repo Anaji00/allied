@@ -1,5 +1,6 @@
 'use client';
 
+import { ask } from '@/lib/ask';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -92,11 +93,9 @@ export function BoardChanges({ boardId }: { boardId: string }) {
             className="ml-auto"
             disabled={act.isPending || !canPush}
             title={canPush ? undefined : 'Sending to monday is switched off, so nothing can be sent'}
-            onClick={() => {
+            onClick={async () => {
               if (
-                window.confirm(
-                  `Send this board’s ${rows.length} change${rows.length === 1 ? '' : 's'} to monday? This changes the real board.`,
-                )
+                await ask(`Send this board’s ${rows.length} change${rows.length === 1 ? '' : 's'} to monday? This changes the real board.`)
               )
                 act.mutate({ path: '/api/v1/monday-push/push', body: { board_id: boardId } });
             }}

@@ -27,9 +27,9 @@ def test_every_signed_in_role_can_read_it_and_no_one_else(client):
 def test_the_shape_says_it_is_approximate_usd_is_one_and_other_currencies_come_from_the_settings(client, monkeypatch):
     monkeypatch.setattr(settings, "FX_RATES", {"USD": 1.0, "CAD": 1.36, "CNY": 7.24, "EUR": 0.5, "XXX": 0})
     out = client.get("/api/v1/fx", headers=H("VIEWER")).json()
-    assert out["source"] == "settings" and out["as_of"] is None and out["approximate"] is True and "approximate" in out["note"].lower()
+    assert out["source"].startswith("stored rates") and out["as_of"] is None and out["approximate"] is True and "approximate" in out["note"].lower()
     t = out["to_usd"]
-    assert t["USD"] == 1 and t["CAD"] == settings.CAD_TO_USD_RATE and t["CNY"] == settings.CNY_TO_USD_RATE
+    assert t["USD"] == 1 and t["CAD"] == round(1 / 1.36, 6) and t["CNY"] == round(1 / 7.24, 6)           # the stored rates, never the live ones
     assert t["EUR"] == 2.0 and t["XXX"] is None                          # a zero rate is null, never 1 and never a guess
     assert "GBP" not in t                                                # an unknown currency is simply not listed
 

@@ -92,7 +92,8 @@ export function useVoiceAgent({
         const waiting = (reply.plan?.action_ids?.length ?? 0) > 0 || (reply.held?.length ?? 0) > 0;
         // Hands-free: keep listening after every answer until the person says stop, taps again, or stays quiet.
         const wantsStop =
-          reply.voice_intent === 'stop' || /^\s*(stop|cancel|quiet|be quiet|enough|that'?s all|goodbye)(\W|$)/i.test(reply.transcript ?? '');
+          reply.voice_intent === 'stop' ||
+          /^\s*(stop|cancel|quiet|be quiet|enough|that'?s all|goodbye)(\W|$)/i.test(reply.transcript ?? '');
         const again = waiting || !wantsStop;
         speak(reply, () => {
           if (!live.current || mine !== turn.current) return;

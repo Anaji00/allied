@@ -1,5 +1,6 @@
 'use client';
 
+import { ask } from '@/lib/ask';
 import { useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -231,7 +232,9 @@ export function FilesStrip({ itemType, itemRef }: { itemType: ItemType; itemRef:
                 onRemove={
                   f.uploaded_by === employeeEmail || hasRole('MANAGER')
                     ? () => {
-                        if (window.confirm(`Remove ${f.filename}?`)) remove.mutate(f.id);
+                        void ask(`Remove ${f.filename}?`).then((yes) => {
+                          if (yes) remove.mutate(f.id);
+                        });
                       }
                     : undefined
                 }

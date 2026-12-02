@@ -70,4 +70,4 @@ def test_find_by_words_and_unknown_part(parts):
 def test_part_search_is_offered_and_read_only():
     from app.services.assistant import tools
     t = tools.TOOLS["find_part"]
-    assert not t.write and "find_part" in tools._CORE
+    assert not t.write and "find_part" in tools.for_message(OP, "what is part LNR-12")

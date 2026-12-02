@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useState } from 'react';
 import { parseAsBoolean, parseAsInteger, parseAsStringLiteral, useQueryState } from 'nuqs';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -316,7 +317,14 @@ export function RfqsView() {
                 onSelect={open}
                 minWidth={900}
                 empty={
-                  <EmptyState title="No RFQs here">
+                  <EmptyState
+                    title="No RFQs here"
+                    action={
+                      <Link href="/orders?tab=rfqs&new=true" className="rounded-md border px-3 py-1.5 text-sm font-medium hover:bg-muted">
+                        Log a quote request
+                      </Link>
+                    }
+                  >
                     Quote requests that arrive by email are logged automatically. You can also log one by hand.
                   </EmptyState>
                 }

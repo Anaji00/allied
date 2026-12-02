@@ -43,6 +43,13 @@ export function LeadsHome() {
           </p>
           <ReorderReminders />
           <OldQuotes />
+          <p className="text-xs text-muted-foreground">
+            Nothing above? Then there is nothing to follow up. To look for new customers,{' '}
+            <button type="button" className="underline underline-offset-2" onClick={() => void setSection('find')}>
+              open Find
+            </button>
+            .
+          </p>
         </div>
       )}
       {section === 'pipeline' && <Pipeline />}

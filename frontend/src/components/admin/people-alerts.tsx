@@ -1,5 +1,6 @@
 'use client';
 
+import { AddStaffAccounts } from './add-staff-accounts';
 import { BringInPeople } from './bring-in-people';
 import { TestAlertFor } from './test-alert-for';
 import { useMemo, useState } from 'react';
@@ -725,9 +726,12 @@ function Accounts() {
     <div className="grid gap-3">
       <div className="flex flex-wrap items-center gap-2">
         <p className="text-sm text-muted-foreground">Who can sign in, and what they can do. Changes apply to their very next click.</p>
-        <Button size="sm" className="ml-auto" onClick={() => setAdding(true)}>
-          <Plus /> Add a user
-        </Button>
+        <span className="ml-auto flex flex-wrap items-center gap-2">
+          <AddStaffAccounts />
+          <Button size="sm" onClick={() => setAdding(true)}>
+            <Plus /> Add a user
+          </Button>
+        </span>
       </div>
       <div className={cn('grid items-start gap-4', wide && selected && 'grid-cols-[minmax(0,1fr)_26rem]')}>
         <div className="min-w-0">

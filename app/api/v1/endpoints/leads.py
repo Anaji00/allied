@@ -4,7 +4,7 @@ from typing import Any, Dict, List
 from app.core.security import require_manager, require_operator, require_viewer
 from app.services import leads as svc
 from app.api.v1.view_models import DoNotContactRow, Lead, LeadDraft, LeadOutreachRow, LeadPage, LeadSuggestion, LeadSummary
-from fastapi import APIRouter, Body, Depends, HTTPException
+from fastapi import APIRouter, Body, Depends, HTTPException, Path
 from pydantic import BaseModel, Field
 
 from app.services.lead_agent import (
@@ -191,7 +191,7 @@ def lead_suggestions(_user: dict = Depends(require_operator)) -> List[Dict[str, 
 
 
 @router.post("/{lead_id}/make-customer", summary="Make a customer account from this lead, or link it to an existing account ({account_id?, sage_customer_id?, owner?, mark_won?, force_new?, reason?}); nothing is sent, nothing is written to Sage or monday, the lead is kept and its status changes only when mark_won is true")
-def make_customer(lead_id: int, body: Dict[str, Any] = Body(default={}), user: dict = Depends(require_operator)) -> Dict[str, Any]:
+def make_customer(lead_id: int = Path(..., ge=1, le=2**31 - 1), body: Dict[str, Any] = Body(default={}), user: dict = Depends(require_operator)) -> Dict[str, Any]:
     from app.services import lead_customers
 
     try:

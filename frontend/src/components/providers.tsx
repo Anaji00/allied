@@ -9,6 +9,7 @@ import { QuickCreate } from '@/components/quick-create';
 import { CompareHost } from '@/components/tools/compare-dialog';
 import { ShortcutsSheet } from '@/components/shortcuts-sheet';
 import { ServiceWorker } from '@/components/service-worker';
+import { AskHost } from '@/components/ask-host';
 import { Toaster } from '@/components/ui/sonner';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { AuthProvider } from '@/context/AuthContext';
@@ -49,6 +50,7 @@ export function Providers({ children }: { children: ReactNode }) {
               <ShortcutsSheet />
               <QuickCreate />
               <CompareHost />
+              <AskHost />
               {children}
               {/* On phones toasts span the width; lift them clear of the tab bar and assistant button. */}
               <Toaster position="bottom-center" mobileOffset={{ bottom: 'calc(144px + env(safe-area-inset-bottom))' }} />

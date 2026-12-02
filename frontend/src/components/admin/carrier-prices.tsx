@@ -1,5 +1,6 @@
 'use client';
 
+import { ask } from '@/lib/ask';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -210,8 +211,8 @@ export function CarrierPrices() {
                         },
                         {
                           label: 'Remove',
-                          onClick: () => {
-                            if (window.confirm(`Remove ${l.carrier} ${l.service}?`))
+                          onClick: async () => {
+                            if (await ask(`Remove ${l.carrier} ${l.service}?`))
                               save.mutate({ path: `/${encodeURIComponent(l.id)}`, method: 'DELETE', done: 'Removed' });
                           },
                         },

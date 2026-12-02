@@ -137,6 +137,9 @@ def main() -> int:
         print(f"Verifying {args.verify_only}\n")
         return 0 if verify(args.verify_only) else 1
 
+    if args.keep < 1:                                                       # a retention of 0 days or less would delete the backup that was just made and verified
+        print(f"Refusing --keep {args.keep}: keep at least 1 day of backups. Nothing was done.")
+        return 1
     return backup(args.db, args.dest, args.keep)
 
 

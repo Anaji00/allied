@@ -1,5 +1,6 @@
 'use client';
 
+import { ask } from '@/lib/ask';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -90,7 +91,9 @@ export function RetireTestRecords() {
                   className="ml-auto"
                   disabled={retire.isPending || !reason.trim()}
                   onClick={() => {
-                    if (window.confirm(`Hide ${i.ref}? It comes off the lists. You can put it back.`)) retire.mutate(i);
+                    void ask(`Hide ${i.ref}? It comes off the lists. You can put it back.`).then((yes) => {
+                      if (yes) retire.mutate(i);
+                    });
                   }}
                 >
                   {retire.isPending && retire.variables?.ref === i.ref && <Loader2 className="animate-spin" />} Hide it

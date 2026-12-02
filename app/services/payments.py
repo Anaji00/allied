@@ -2,6 +2,7 @@
 confirmed). Money is Decimal throughout; the last tranche takes the rounding remainder so the tranches always add up to the PO total to the cent. Nothing here pays anyone: a tranche becomes DUE when its
 trigger fires, and a person records the payment (see vendor_payments)."""
 import re
+import threading
 from datetime import datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, Dict, List, Optional
@@ -165,6 +166,9 @@ def create_schedule(po_id: int, terms: Any, user: Dict[str, Any], total: Any = N
     return out
 
 
+_FIRE_LOCK = threading.Lock()
+
+
 def fire(po_id: int, trigger: str, user: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
     """The trigger happened for this PO: its pending tranches with that trigger become DUE (once; a repeat changes nothing). PO_ISSUED also opens PROFORMA ones. Returns the tranches that just became due.
     Never raises into the caller's own work."""
@@ -173,7 +177,7 @@ def fire(po_id: int, trigger: str, user: Optional[Dict[str, Any]] = None) -> Lis
     try:
         now = datetime.now(timezone.utc)
         opened: List[Dict[str, Any]] = []
-        with SessionLocal() as db:
+        with _FIRE_LOCK, SessionLocal() as db:
             s = db.query(PaymentScheduleDB).filter(PaymentScheduleDB.po_id == po_id, PaymentScheduleDB.status == "ACTIVE").first()
             if s is None:
                 return []
@@ -185,9 +189,11 @@ def fire(po_id: int, trigger: str, user: Optional[Dict[str, Any]] = None) -> Lis
 
                 if gates.blocked(s.job_id, 2, po_id):
                     return []
-            for t in db.query(PaymentTrancheDB).filter(PaymentTrancheDB.schedule_id == s.id, PaymentTrancheDB.status == "PENDING", PaymentTrancheDB.trigger.in_(names)).order_by(PaymentTrancheDB.seq):
-                t.status, t.triggered_at = "DUE", now
-                opened.append(_tranche(t))
+            for t in db.query(PaymentTrancheDB).filter(PaymentTrancheDB.schedule_id == s.id, PaymentTrancheDB.status == "PENDING", PaymentTrancheDB.trigger.in_(names)).order_by(PaymentTrancheDB.seq).all():
+                won = db.query(PaymentTrancheDB).filter(PaymentTrancheDB.id == t.id, PaymentTrancheDB.status == "PENDING").update({"status": "DUE", "triggered_at": now}, synchronize_session=False)
+                if won == 1:                                          # claimed in one conditional update: only the press that really opened it reports it
+                    db.refresh(t)
+                    opened.append(_tranche(t))
             db.commit()
         for t in opened:
             audit_log(action="PAYMENT_DUE", resource_type="PURCHASE_ORDER", resource_id=str(po_id), actor_email=(user or {}).get("email", "system"), actor_role=(user or {}).get("role", "SYSTEM"),

@@ -17,7 +17,12 @@ KINDS = ("customer", "vendor", "carrier")
 FREE_MAIL = {"gmail.com", "googlemail.com", "yahoo.com", "ymail.com", "outlook.com", "hotmail.com", "icloud.com", "me.com", "mac.com", "aol.com", "qq.com", "foxmail.com", "163.com", "126.com", "139.com",
              "sina.com", "sohu.com", "yeah.net", "live.com", "msn.com", "proton.me", "protonmail.com", "pm.me", "gmx.com", "gmx.net", "gmx.de", "mail.com", "zoho.com", "yandex.com", "yandex.ru", "fastmail.com",
              "comcast.net", "att.net", "sbcglobal.net", "bellsouth.net", "verizon.net", "cox.net", "charter.net", "earthlink.net", "optonline.net", "rogers.com", "shaw.ca", "sympatico.ca", "bell.net",
-             "btinternet.com", "virginmedia.com", "orange.fr", "web.de", "t-online.de", "naver.com", "daum.net", "rediffmail.com"}
+             "btinternet.com", "virginmedia.com", "orange.fr", "web.de", "t-online.de", "naver.com", "daum.net", "rediffmail.com",
+             "aliyun.com", "vip.163.com", "vip.qq.com", "vip.126.com", "sina.cn", "tom.com", "21cn.com", "189.cn", "mail.ru", "rambler.ru", "bk.ru", "list.ru", "inbox.ru",
+             "juno.com", "netzero.net", "netzero.com", "windstream.net", "frontier.com", "centurylink.net", "embarqmail.com", "rr.com", "twc.com", "cableone.net", "pacbell.net", "swbell.net",
+             "ameritech.net", "prodigy.net", "flash.net", "ntlworld.com", "sky.com", "talktalk.net", "blueyonder.co.uk", "inbox.com", "email.com", "rocketmail.com", "hushmail.com", "tutanota.com",
+             "tutanota.de", "tuta.io", "tuta.com", "hey.com", "duck.com", "libero.it", "terra.com", "terra.com.br", "uol.com.br", "bol.com.br", "telefonica.net", "fpt.vn", "vnn.vn", "vnpt.vn",
+             "zoho.eu", "yandex.com.tr", "mailfence.com", "posteo.de", "posteo.net", "runbox.com", "gmx.at", "gmx.ch", "gmx.fr", "gmx.co.uk", "mac.com", "sbcglobal.net", "me.com", "live.ca"}
 FREE_MAIL_FAMILIES = re.compile(r"^(?:yahoo|hotmail|outlook|live|gmail|msn|aol|icloud|gmx|proton|protonmail)\.[a-z.]+$")        # yahoo.co.uk, hotmail.ca, outlook.com.au ...
 ORDER_DONE = {"SHIPPED", "CLOSED", "CANCELLED", "DELIVERED", "INVOICED", "COMPLETE", "COMPLETED"}
 QUOTE_DONE = {"WON", "LOST", "CLOSED", "CANCELLED"}
@@ -280,7 +285,9 @@ def _own_domains() -> set:
 
 def _is_public(domain: str) -> bool:
     d = domain.lower().strip(".")
-    return d in FREE_MAIL or bool(FREE_MAIL_FAMILIES.match(d))
+    if d in FREE_MAIL or FREE_MAIL_FAMILIES.match(d):
+        return True
+    return any(d.endswith("." + p) for p in FREE_MAIL) or bool(re.match(r"^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:yahoo|hotmail|outlook|live|gmail|msn|aol|icloud|gmx|proton|protonmail)\.[a-z.]+$", d))      # a subdomain of a public provider (m.163.com, mx.mail.ru) is public too
 
 
 def _addresses(people: List[Dict[str, Any]]) -> List[str]:

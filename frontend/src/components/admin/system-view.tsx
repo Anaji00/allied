@@ -1,5 +1,6 @@
 'use client';
 
+import { ask } from '@/lib/ask';
 import { useState } from 'react';
 import { parseAsStringLiteral, useQueryState } from 'nuqs';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -451,9 +452,9 @@ function Automation() {
               className="ml-auto"
               disabled={poll.isPending || !data.mailbox.enabled}
               title={data.mailbox.enabled ? 'Reads new mail. If an email is an order, the app makes the order.' : data.mailbox.detail}
-              onClick={() => {
+              onClick={async () => {
                 if (
-                  window.confirm(
+                  await ask(
                     'Check the mailbox now?\n\nThe app will read new mail. Any email that is a customer order becomes a new order. Nothing is sent to anyone.',
                   )
                 )
@@ -675,9 +676,9 @@ function Monday() {
                     size="sm"
                     className="justify-self-start"
                     disabled={replay.isPending}
-                    onClick={() => {
+                    onClick={async () => {
                       if (
-                        window.confirm(
+                        await ask(
                           'Run this change again?\n\nThe app will do again what it did for this change on monday. This can make a second draft or alert. Nothing is sent to anyone.',
                         )
                       )

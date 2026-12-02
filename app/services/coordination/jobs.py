@@ -404,7 +404,8 @@ def _view(row: JobDB, full: bool = True, staff: bool = True) -> Dict[str, Any]:
            "next_steps": _next_steps(row, p, done), "checks": job_checks(p),
            "ball": b, "updated_at": _iso(row.closed_at or row.design_approved_at or row.created_at)}
     if full:
-        out.update(fulfilment_path(row.id))
+        if staff:                                                                  # the route the goods take is for staff, like the sales order number beside it
+            out.update(fulfilment_path(row.id))
         out["stages"] = stage_history(row, p, done)
         so = ({"number": row.sales_order_number if staff else None, "customer_reference": p["order_ref"]}
               if row.sales_order_number else None)      # our own sales order number is internal: staff see it, nobody else

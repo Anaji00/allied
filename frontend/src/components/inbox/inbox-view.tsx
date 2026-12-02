@@ -1,5 +1,6 @@
 'use client';
 
+import { ask } from '@/lib/ask';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { parseAsBoolean, parseAsStringLiteral, useQueryState } from 'nuqs';
@@ -151,12 +152,14 @@ export function InboxView() {
   }
 
   /** Sends or cancels several drafts as one decision, with one Undo. Any that fail come back. */
-  function decideMany(list: InboxItem[], confirm: boolean) {
+  async function decideMany(list: InboxItem[], confirm: boolean) {
     const drafts = list.filter((i) => i.draft);
     if (!drafts.length) return;
     if (
       confirm &&
-      !window.confirm(`Send ${drafts.length} email${drafts.length === 1 ? '' : 's'} to real people? You can undo for a few seconds.`)
+      !(await ask(`Send ${drafts.length} email${drafts.length === 1 ? '' : 's'} to real people? You can undo for a few seconds.`, {
+        yes: 'Yes, send them',
+      }))
     )
       return;
     const restore = foldAway(drafts);
@@ -351,7 +354,16 @@ export function InboxView() {
           ) : failed.length === Object.keys(SOURCE_LABEL).length ? (
             <ErrorState error={failed[0].error} onRetry={() => void refetch()} />
           ) : listed.length === 0 ? (
-            <EmptyState title={show === 'all' ? 'Nothing waiting on you' : `No ${GROUP_LABEL[show].toLowerCase()} waiting`}>
+            <EmptyState
+              title={show === 'all' ? 'Nothing waiting on you' : `No ${GROUP_LABEL[show].toLowerCase()} waiting`}
+              action={
+                show === 'all' ? undefined : (
+                  <Button size="sm" variant="outline" onClick={() => void setShow(null)}>
+                    Show everything
+                  </Button>
+                )
+              }
+            >
               New problems, approvals and schedule warnings show up here as they happen.{' '}
               <Link href="/alerts" className="underline">
                 Older alerts

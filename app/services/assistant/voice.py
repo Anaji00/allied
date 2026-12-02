@@ -106,14 +106,15 @@ def _decide_by_voice(ids: List[str], decision: str, transcript: str, user: Dict[
         try:
             with SessionLocal() as db:
                 row = db.get(AssistantActionDB, action_id)
-                tool = row.tool if row is not None else ""
-            if decision == "confirm":
+                mine = row is not None and agent._yours(row, user)
+                tool = row.tool if mine else ""                    # someone else's draft looks exactly like a missing one: no tool name, no hold, the same refusal from decide
+            if decision == "confirm" and mine:
                 need = _need_phrase(tool, transcript)
                 if need:
                     held.append({"id": action_id, "tool": tool, "needs": need})
                     continue
             ver = (versions or {}).get(action_id)
-            if decision == "confirm" and not ver:                  # a spoken yes is for the text that was on screen: without its version nothing is sent
+            if decision == "confirm" and not ver and mine:                  # a spoken yes is for the text that was on screen: without its version nothing is sent
                 held.append({"id": action_id, "tool": tool, "needs": "reload the screen so I read the latest text, then say it again"})
                 continue
             done.append(agent.decide(action_id, decision == "confirm", user, ver))

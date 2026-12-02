@@ -1,5 +1,6 @@
 'use client';
 
+import { ask } from '@/lib/ask';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -301,8 +302,8 @@ function SheetView({ id, onChanged }: { id: number; onChanged: () => void }) {
             size="sm"
             disabled={!s.ready_to_approve || act.isPending}
             title={s.ready_to_approve ? undefined : 'Every item needs a firm, confirmed, chosen price first'}
-            onClick={() => {
-              if (window.confirm('Approve this quote sheet? It is locked after this.')) act.mutate({ path: `/${id}/approve` });
+            onClick={async () => {
+              if (await ask('Approve this quote sheet? It is locked after this.')) act.mutate({ path: `/${id}/approve` });
             }}
           >
             {act.isPending && <Loader2 className="animate-spin" />} Approve the sheet

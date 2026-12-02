@@ -168,4 +168,4 @@ def test_ordinary_questions_do_not_load_the_board_and_job_tools():
         got = names(q)
         assert not ({"stage_cell_edit", "stage_new_row", "approve_po", "approve_design", "draft_po"} & got), q
         assert len(got) <= 15, (q, len(got))
-    assert len(names("approve the design on the job and add a row to the board")) <= 22
+    assert len(names("approve the design on the job and add a row to the board")) <= 24

@@ -52,10 +52,49 @@ def _job_terms(args: Dict[str, Any]) -> List[str]:
     return out
 
 
+_DIGIT_LOOKALIKES = ({ord("0"): "o", ord("1"): "i", ord("3"): "e", ord("4"): "a", ord("5"): "s", ord("7"): "t", ord("8"): "b"},
+                     {ord("0"): "o", ord("1"): "l", ord("3"): "e", ord("4"): "a", ord("5"): "s", ord("7"): "t", ord("8"): "b"})
+
+
+def _with_digit_lookalikes(text: str) -> List[str]:
+    """The text as written, and again with digits standing in for letters read as those letters ("0wens C0rning" -> "owens corning"), so a name typed with look-alike digits is still found."""
+    return [text] + [text.translate(m) for m in _DIGIT_LOOKALIKES if re.search(r"[A-Za-z][013457 8]|[013457 8][A-Za-z]", text)]
+
+
+def vendor_problems(args: Dict[str, Any]) -> List[str]:
+    """The other direction: an email to a CUSTOMER (or any outside address that is not a vendor) never names a vendor, by name, alias, address or domain. Allied's own staff are not checked."""
+    from app.services import redaction
+    from app.services.coordination import blind
+
+    if not _external(args.get("to")):
+        return []
+    text = " ".join([str(args.get("subject") or ""), str(args.get("body") or "")])
+    names = [n for n in blind.vendor_names() if n]
+    hits: List[str] = []
+    for variant in _with_digit_lookalikes(text):
+        for h in blind.found(variant, names, min_len=4):
+            if h not in hits:
+                hits.append(h)
+    folded = redaction.fold(text)
+    try:
+        for v in blind._matcher().vendors_cache.values():
+            for key in (str(v.get("email") or "").strip().lower(),):
+                if key and key in text.lower():
+                    hits.append(key)
+                dom = key.rsplit("@", 1)[-1] if "@" in key else ""
+                if dom and len(dom) >= 6 and redaction.fold(dom) in folded and dom not in hits:
+                    hits.append(dom)
+    except Exception:  # noqa: BLE001
+        pass
+    if hits:
+        return [f"This email names a vendor ({', '.join(sorted(set(hits))[:3])}). A customer is never told who the vendor is: take the name out."]
+    return []
+
+
 def problems(args: Dict[str, Any]) -> List[str]:
     aud = audience_of(args)
     if aud not in VENDOR_SIDE:
-        return []
+        return vendor_problems(args) if aud in ("customer", "") else []
     from app.services import redaction
     from app.services.coordination import blind, jobs
 
@@ -68,7 +107,11 @@ def problems(args: Dict[str, Any]) -> List[str]:
             names.append(str(jobs.get(int(args["_job_id"])).get("customer") or ""))
         except Exception:  # noqa: BLE001 - the list of known customers is still checked
             pass
-    hits = blind.found(text, [n for n in names if n], min_len=3)
+    hits = []
+    for variant in _with_digit_lookalikes(text):
+        for h in blind.found(variant, [n for n in names if n], min_len=3):
+            if h not in hits:
+                hits.append(h)
     folded = redaction.fold(text)
     for t in _job_terms(args):
         f = redaction.fold(t)

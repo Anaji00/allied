@@ -304,6 +304,37 @@ def _check_job(a: Dict[str, Any], user: Dict[str, Any]) -> None:
     a["job"] = _job_ref(a.get("job"))
 
 
+def _vendor_name(typed: Any) -> str:
+    """The vendor as the master list spells it. Exact (case and spacing aside) or one clear spelling slip is accepted; anything else is a question, so a voice
+    mishearing ("Nye brock") never makes a purchase order for a vendor that does not exist."""
+    import difflib
+
+    from app.services import contacts
+    from app.services.assistant import find_tools
+
+    text = " ".join(str(typed or "").split())
+    if not text:
+        raise ValueError("Say which vendor.")
+    names = [str(r["name"]) for r in contacts.listing("vendor", limit=1000)["items"] if r.get("name")]
+    flat = lambda t: "".join(c for c in str(t).casefold() if c.isalnum())      # noqa: E731
+    exact = [n for n in names if flat(n) == flat(text)]
+    if len(exact) == 1:
+        return exact[0]
+    close = find_tools.close_names(text, names)
+    if len(close) == 1 and not exact:
+        return close[0]
+    near = exact or close or [n for n in sorted(names, key=lambda n: -difflib.SequenceMatcher(None, flat(text), flat(n)).ratio())[:3]
+                              if difflib.SequenceMatcher(None, flat(text), flat(n)).ratio() >= 0.5]
+    if near:
+        raise ValueError(f"No vendor called '{text[:40]}' on the list. Did you mean: {', '.join(near[:3])}? Ask the user which; do not guess.")
+    raise ValueError(f"No vendor called '{text[:40]}' on the list. Add the vendor first, or ask the user for the exact name.")
+
+
+def _check_job_vendor(a: Dict[str, Any], user: Dict[str, Any]) -> None:
+    _check_job(a, user)
+    a["vendor"] = _vendor_name(a.get("vendor"))
+
+
 def _check_po(a: Dict[str, Any], user: Dict[str, Any]) -> None:
     from app.services.coordination import purchase_orders
 
@@ -402,10 +433,10 @@ TOOLS: List[Tool] = [
     Tool("record_vendor_quote", "Record that a vendor's quotation is in for a job (only facts the user gave). Makes the purchase order draft.",
          {"job": _s("Job reference"), "vendor": _s("Vendor"), "total": _s("Total price, like 1200.00"), "date": _s("Quote date"),
           "valid_until": _s("Quote valid until"), "currency": _s("Three-letter currency if the user said it, like USD or CNY"), "lead_time": _s("Lead time as said"), "quote_order_number": _s("Vendor's quote or order number")},
-         record_vendor_quote, write=True, min_role="OPERATOR", required=["job", "vendor"], check=_check_job,
+         record_vendor_quote, write=True, min_role="OPERATOR", required=["job", "vendor"], check=_check_job_vendor,
          summarize=lambda a: f"Record {a.get('vendor')}'s quotation on {a.get('job')}" + (f": total {a['total']}" if a.get("total") else "") + (f", valid until {a['valid_until']}" if a.get("valid_until") else "")),
     Tool("draft_po", "Draft the purchase order for one vendor on a job (no number, nothing sent).",
-         {"job": _s("Job reference"), "vendor": _s("Vendor")}, draft_po, write=True, min_role="OPERATOR", required=["job", "vendor"], check=_check_job,
+         {"job": _s("Job reference"), "vendor": _s("Vendor")}, draft_po, write=True, min_role="OPERATOR", required=["job", "vendor"], check=_check_job_vendor,
          summarize=lambda a: f"Draft a purchase order to {a.get('vendor')} for {a.get('job')}"),
     Tool("approve_po", "A manager approves a purchase order draft: it gets its number. It is not sent.",
          {"po_id": {"type": "integer", "description": "The purchase order's id from job_detail"}}, approve_po, write=True, min_role="MANAGER", required=["po_id"],

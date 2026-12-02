@@ -13,7 +13,7 @@ here is stored in the database and nothing is ever written to monday.
 
 import json
 import threading
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import func
@@ -195,7 +195,10 @@ def _aware_iso(at: Any) -> Optional[str]:
         d = at if isinstance(at, datetime) else datetime.fromisoformat(str(at).replace("Z", "+00:00"))
     except ValueError:
         return None
-    return (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).isoformat()
+    d = d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+    if d > datetime.now(timezone.utc) + timedelta(days=1):                        # a time in the future (a typo, a timezone slip) is not a change that has happened
+        return None
+    return d.isoformat()
 
 
 def last_changed(board_id: str, mirrored_items: List[Dict[str, Any]]) -> Dict[str, Any]:

@@ -634,6 +634,10 @@ from app.services.assistant import find_tools  # noqa: E402
 
 TOOLS.update({t.name: t for t in find_tools.TOOLS})
 
+from app.services.assistant import route_tools  # noqa: E402
+
+TOOLS.update({t.name: t for t in route_tools.TOOLS})
+
 
 def all_tools() -> Dict[str, Tool]:
     from app.services.assistant import mcp
@@ -646,7 +650,7 @@ def all_tools() -> Dict[str, Tool]:
 # Which tools to show the AI for a conversation. All of them would use most of the free tier's
 # token allowance on every question, so a few core tools are always offered and each topic adds
 # its own when the user's words touch it; a multi-part task gets several topics together.
-_CORE = ("find_anything", "find_part", "find_orders", "vendor_status", "rfq_status", "shipment_status", "my_alerts", "schedule_status", "save_email_draft")
+_CORE = ("find_anything", "find_orders", "vendor_status", "rfq_status", "shipment_status", "my_alerts", "schedule_status", "save_email_draft")
 _TOPICS = [
     (("order", "packing", "slip", "dispatch", "sales order", "so-", "sage", "export"),
      ("order_detail", "packing_slip", "sage_export_preview", "sage_lookup")),
@@ -672,6 +676,25 @@ _TOPICS = [
       "typo", "swap", "replace", "email address", "address", "phone", "quantity", "qty", "instead of", "line item", "unit", "uom", "item description"), ("edit_record", "edit_po_lines", "edit_rfq_items")),
     (("snooze", "remind", "alert", "assign", "hand", "ball", "pass this", "not mine", "my plate", "my day", "late", "overdue", "behind"), ("snooze_alert", "assign_alert", "hand_ball")),
     (("compare", "revision", "drawing", "markup", "rev "), ("compare_drawings",)),
+    (("part ", "parts", "part#", "sku", "item number", "used on", "do we have", "stock", "where is it used"), ("find_part",)),
+    (("lead", "prospect", "turn into a customer", "make a customer", "now a customer", "they said yes", "became a customer"), ("make_customer_from_lead",)),
+    (("mail", "email", "e-mail", "message from", "belongs to", "company page", "goes with", "file this"), ("link_mail_to_company",)),
+    (("owe", "owes", "owed", "unpaid", "overdue invoice", "balance", "receivable", "collect", "chase", "pay us", "paid us", "invoice"), ("who_owes_us",)),
+    (("follow up", "follow-up", "followup", "remind me", "call back", "get back to"), ("hand_ball", "add_call_note", "snooze_alert")),
+    (("typo", "my last card", "last draft", "that draft", "the draft", "that card", "the card", "same but", "instead of that", "the other one", "do that again", "again"), ("fix_my_last_card",)),
+    # The same topics in Spanish, Mandarin and Vietnamese: the words people actually type.
+    (("agregar", "añadir", "anadir", "nuevo cliente", "cliente", "contacto", "crear", "添加", "新增", "新建", "客户", "联系人", "thêm", "khách hàng", "liên hệ", "tạo"), ("add_anything",)),
+    (("cambiar", "mover", "fecha", "corregir", "actualizar", "更改", "修改", "改", "日期", "更新", "đổi", "sửa", "ngày", "cập nhật", "dời"), ("edit_record", "edit_po_lines", "edit_rfq_items")),
+    (("llamada", "llamé", "hablé", "电话", "通话", "打电话", "cuộc gọi", "gọi điện", "đã gọi"), ("add_call_note",)),
+    (("seguimiento", "recordar", "跟进", "提醒", "theo dõi", "nhắc"), ("hand_ball", "add_call_note", "snooze_alert")),
+    (("posponer", "silenciar", "推迟", "暂停提醒", "hoãn", "tạm ẩn"), ("snooze_alert", "assign_alert")),
+    (("debe", "deben", "adeudo", "欠款", "欠我们", "应收", "nợ", "công nợ"), ("who_owes_us",)),
+    (("pieza", "parte ", "número de parte", "零件", "料号", "phụ tùng", "mã hàng"), ("find_part",)),
+    (("correo", "邮件", "电子邮件", "thư", "email này"), ("link_mail_to_company", "mail_search")),
+    (("prospecto", "潜在客户", "khách tiềm năng"), ("make_customer_from_lead",)),
+    (("proveedor", "供应商", "nhà cung cấp"), ("create_vendor_job", "update_vendor_job", "vendor_scorecard")),
+    (("envío", "货运", "运输", "lô hàng", "vận chuyển"), ("create_shipment", "update_shipment")),
+    (("atrasado", "tarde", "延迟", "迟到", "逾期", "trễ", "chậm"), ("snooze_alert", "assign_alert", "hand_ball")),
 ]
 # Board and job topics match whole words only ("status" or "item" alone would pull the tools into every question about an order).
 _WORD_TOPICS = [

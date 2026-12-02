@@ -27,7 +27,12 @@ export type MTR = {
   item_id: string;
   material_spec: string;
   mill_supplier: string;
-  chemical_analysis: Partial<Record<'carbon_pct' | 'chromium_pct' | 'manganese_pct' | 'silicon_pct' | 'molybdenum_pct' | 'nickel_pct' | 'phosphorus_pct' | 'sulfur_pct', Num>>;
+  chemical_analysis: Partial<
+    Record<
+      'carbon_pct' | 'chromium_pct' | 'manganese_pct' | 'silicon_pct' | 'molybdenum_pct' | 'nickel_pct' | 'phosphorus_pct' | 'sulfur_pct',
+      Num
+    >
+  >;
   mechanical_tests: { yield_strength_psi?: Num; tensile_strength_psi?: Num; elongation_pct?: Num; hardness_rating?: string | null };
   verified_compliant: boolean;
   compliance_notes: string[];

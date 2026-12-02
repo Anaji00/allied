@@ -43,6 +43,14 @@ def test_lookalike_and_odd_unicode_yes_never_confirms():
         assert voice.voice_intent(t) != "confirm" or t in ("‮yes", "yes\u0000")
 
 
+def _vers(*ids):
+    """The version of each waiting draft, as the screen would send it with a spoken yes."""
+    from app.core.database import SessionLocal as _SL
+    from app.models.db_models import AssistantActionDB as _A
+    with _SL() as db:
+        return {i: agent.draft_version(db.get(_A, i)) for i in ids}
+
+
 def test_voice_does_not_confirm_several_actions_with_a_bare_send_unless_every_phrase_is_met(monkeypatch):
     from app.services.outbound_email_service import outbound_email_service
     sent = []
@@ -50,7 +58,7 @@ def test_voice_does_not_confirm_several_actions_with_a_bare_send_unless_every_ph
     aid = agent._propose(tools.TOOLS["send_email"], {"to": "c@example.com", "subject": "s", "body": "b"}, OP)["id"]
     out = voice.command(OP, transcript="yes", confirm_ids=[aid])
     assert not sent and out["held"]
-    voice.command(OP, transcript="send it", confirm_ids=[aid])
+    voice.command(OP, transcript="send it", confirm_ids=[aid], confirm_versions=_vers(aid))
     assert len(sent) == 1
 
 

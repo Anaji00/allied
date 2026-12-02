@@ -10,15 +10,20 @@ import csv
 import io
 import re
 import secrets
+import threading
 from typing import Any, Dict, List
 
 from app.core.audit import audit_log
 from app.core.database import SessionLocal
 from app.core.security import VALID_ROLES, hash_password
 from app.models.db_models import UserDB
+from sqlalchemy.exc import IntegrityError
+
 from app.services import staff_paste
 
 MAX_ROWS = 100
+MAX_TEXT = 200_000
+_LOCK = threading.Lock()
 EXPECTED_ADMINS = 2
 _EMAIL = re.compile(r"^[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 MANAGER_MAY_ADD = ("VIEWER", "OPERATOR")
@@ -27,11 +32,15 @@ MANAGER_MAY_ADD = ("VIEWER", "OPERATOR")
 def _rows(text: str) -> List[Dict[str, Any]]:
     """name, email, role per line: a CSV (a header row `name,email,role` is optional) or a line like `Dana Buyer <dana@x.com>, operator`."""
     out: List[Dict[str, Any]] = []
-    lines = [ln for ln in str(text or "").splitlines() if ln.strip()]
+    lines = [ln[:2000] for ln in str(text or "")[:MAX_TEXT].splitlines() if ln.strip()]               # a pasted blob is cut: no line is read past 2,000 characters
     if lines and re.match(r"(?i)^\s*name\s*[,;\t]\s*e-?mail", lines[0]):
         lines = lines[1:]
     for n, ln in enumerate(lines[:MAX_ROWS], start=1):
-        cells = [c.strip() for c in next(csv.reader(io.StringIO(ln), delimiter="\t" if "\t" in ln else ","))]
+        try:
+            cells = [c.strip() for c in next(csv.reader(io.StringIO(ln), delimiter="\t" if "\t" in ln else ","))]
+        except (csv.Error, StopIteration):
+            out.append({"line": n, "name": "", "email": "", "role": ""})
+            continue
         if len(cells) >= 3 and _EMAIL.match(cells[1]):
             name, email, role = cells[0], cells[1].lower(), cells[2].upper()
         else:                                                                       # a looser line: the shared reader finds the name and the address; the last cell is the role
@@ -46,6 +55,11 @@ def _rows(text: str) -> List[Dict[str, Any]]:
 
 
 def run(text: Any, commit: bool, user: Dict[str, Any]) -> Dict[str, Any]:
+    with _LOCK:                                                      # one commit at a time: two managers pressing at once make each account once
+        return _run(text, commit, user)
+
+
+def _run(text: Any, commit: bool, user: Dict[str, Any]) -> Dict[str, Any]:
     is_admin = str(user.get("role") or "").upper() == "ADMIN"
     rows = _rows(text if isinstance(text, str) else "")
     new: List[Dict[str, Any]] = []
@@ -58,7 +72,7 @@ def run(text: Any, commit: bool, user: Dict[str, Any]) -> Dict[str, Any]:
                 refused.append({"line": r["line"], "name": r.get("name") or None, "email": r.get("email") or None, "role": r.get("role") or None, "why": why})
             if r.get("overflow"):
                 refuse(f"Only the first {MAX_ROWS} people are read; send the rest separately.")
-            elif not _EMAIL.match(r["email"]):
+            elif not _EMAIL.match(r["email"]) or not staff_paste.valid_address(r["email"]):
                 refuse("There is no valid work email on this line.")
             elif not r["name"] or "@" in r["name"]:
                 refuse("There is no name on this line.")
@@ -83,8 +97,12 @@ def run(text: Any, commit: bool, user: Dict[str, Any]) -> Dict[str, Any]:
         created: List[Dict[str, Any]] = []
         if commit and new:
             for p in new:
-                db.add(UserDB(email=p["email"], hashed_password=hash_password(secrets.token_urlsafe(32)), full_name=p["name"], role=p["role"], facility="HQ", is_active=True))
-                created.append({"email": p["email"], "name": p["name"], "role": p["role"]})
+                try:
+                    with db.begin_nested():
+                        db.add(UserDB(email=p["email"], hashed_password=hash_password(secrets.token_urlsafe(32)), full_name=p["name"], role=p["role"], facility="HQ", is_active=True))
+                    created.append({"email": p["email"], "name": p["name"], "role": p["role"]})
+                except IntegrityError:                               # an account was made for this address a moment ago: refused, never changed
+                    refused.append({"line": p["line"], "name": p["name"], "email": p["email"], "role": p["role"], "why": "This person already has an account. It is never changed here."})
             db.commit()
     for c in created:
         audit_log(action="STAFF_ACCOUNT_IMPORTED", resource_type="USER", resource_id=c["email"], actor_email=user.get("email", ""), actor_role=user.get("role", ""), detail=f"{c['role']} account made from a pasted list; no password set")

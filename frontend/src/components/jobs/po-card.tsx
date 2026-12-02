@@ -1,5 +1,6 @@
 'use client';
 
+import { ask } from '@/lib/ask';
 import { CompareJobFiles } from './compare-job-files';
 import { ActionBar } from '@/components/data/action-bar';
 import { CustomsPapers } from './customs-papers';
@@ -51,6 +52,9 @@ export type PO = {
   po_number?: string | null;
   vendor: string;
   vendor_email?: string | null;
+  /** The address on the master vendor list, and whether it differs from the one on this order. */
+  master_vendor_email?: string | null;
+  vendor_email_mismatch?: boolean;
   lines?: Line[];
   /** Line numbers with no drawing revision. A soft warning only; it blocks nothing. */
   missing_revision?: number[];
@@ -235,6 +239,12 @@ export function PurchaseOrders({ job }: { job: Job }) {
                 out; the vendor just won’t see which revision to make.
               </p>
             )}
+            {p.vendor_email_mismatch && (
+              <p className="rounded-md bg-warn-soft px-3 py-2 text-xs text-warn">
+                The address on this order ({p.vendor_email || 'none'}) is not the one on the vendor list ({p.master_vendor_email || 'none'}
+                ). Fix the order or the vendor list before emailing the vendor.
+              </p>
+            )}
             {(p.ship_via || p.good_thru || p.terms || p.vendor_email) && (
               <p className="text-xs text-muted-foreground">
                 {[
@@ -296,8 +306,8 @@ export function PurchaseOrders({ job }: { job: Job }) {
                     <Button
                       size="xs"
                       variant="outline"
-                      onClick={() => {
-                        if (window.confirm('Mark this purchase order as sent? Only do this if you saw the email arrive.'))
+                      onClick={async () => {
+                        if (await ask('Mark this purchase order as sent? Only do this if you saw the email arrive.'))
                           void poCall(`/${p.id}/resolve-send`, 'POST', { sent: true })
                             .then(refresh)
                             .catch((e: Error) => toast.error('That didn’t save', { description: e.message }));
@@ -308,8 +318,8 @@ export function PurchaseOrders({ job }: { job: Job }) {
                     <Button
                       size="xs"
                       variant="ghost"
-                      onClick={() => {
-                        if (!window.confirm('Mark this purchase order as NOT sent so it can be sent again?')) return;
+                      onClick={async () => {
+                        if (!(await ask('Mark this purchase order as NOT sent so it can be sent again?'))) return;
                         void poCall(`/${p.id}/resolve-send`, 'POST', { sent: false })
                           .then(refresh)
                           .catch((e: Error) => toast.error('That didn’t save', { description: e.message }));
@@ -321,18 +331,20 @@ export function PurchaseOrders({ job }: { job: Job }) {
                 )}
                 {p.status === 'DRAFT' && hasRole('MANAGER') && p.needs_admin && !hasRole('ADMIN') && (
                   <>
-                    <Button size="xs" disabled title="Above the approval limit">
+                    <Button size="xs" disabled title="An administrator approves this one">
                       Approve
                     </Button>
-                    <span className="text-xs text-warn">Above the limit: an administrator approves this. Ask one to do it.</span>
+                    <span className="text-xs text-warn">
+                      An administrator has to approve this one: it is above the approval limit, or it is not in dollars. Ask one to do it.
+                    </span>
                   </>
                 )}
                 {p.status === 'DRAFT' && hasRole('MANAGER') && !(p.needs_admin && !hasRole('ADMIN')) && (
                   <Button
                     size="xs"
                     disabled={act.isPending}
-                    onClick={() => {
-                      if (window.confirm(`Approve this purchase order to ${p.vendor}? It gets its number now.`))
+                    onClick={async () => {
+                      if (await ask(`Approve this purchase order to ${p.vendor}? It gets its number now.`))
                         act.mutate({ po: p, what: 'approve' });
                     }}
                   >
@@ -340,7 +352,12 @@ export function PurchaseOrders({ job }: { job: Job }) {
                   </Button>
                 )}
                 {p.status === 'APPROVED' && !p.action_id && hasRole('OPERATOR') && (
-                  <Button size="xs" disabled={act.isPending} onClick={() => act.mutate({ po: p, what: 'email-draft' })}>
+                  <Button
+                    size="xs"
+                    disabled={act.isPending || Boolean(p.vendor_email_mismatch)}
+                    title={p.vendor_email_mismatch ? 'The addresses do not match: fix one first' : undefined}
+                    onClick={() => act.mutate({ po: p, what: 'email-draft' })}
+                  >
                     Write the email to the vendor
                   </Button>
                 )}
@@ -349,9 +366,8 @@ export function PurchaseOrders({ job }: { job: Job }) {
                     size="xs"
                     variant="outline"
                     disabled={act.isPending}
-                    onClick={() => {
-                      if (window.confirm(`Record that ${p.vendor} confirmed this purchase order?`))
-                        act.mutate({ po: p, what: 'acknowledge' });
+                    onClick={async () => {
+                      if (await ask(`Record that ${p.vendor} confirmed this purchase order?`)) act.mutate({ po: p, what: 'acknowledge' });
                     }}
                   >
                     Vendor confirmed

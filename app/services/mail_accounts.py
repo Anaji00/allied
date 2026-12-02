@@ -83,14 +83,24 @@ def _maps() -> Dict[str, Any]:
     return _cache["maps"]
 
 
-def _sender_domain(sender: Any) -> str:
-    m = _ADDR.search(str(sender or ""))
-    return m.group(1).lower().strip(".") if m else ""
+_WHOLE = re.compile(r"[A-Za-z0-9._%+'-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})")
 
 
 def _sender_address(sender: Any) -> str:
-    m = _ADDR.search(str(sender or ""))
-    return m.group(0).lower() if m else ""
+    """The address part of a sender header, and only that: a display name that holds another address ("ceo@acme.com" <attacker@evil.test>) never wins, and junk after the top-level domain makes it no address."""
+    from email.utils import parseaddr
+
+    text = str(sender or "")[:1000]
+    bracket = re.findall(r"<([^<>]*)>", text)
+    addr = (bracket[-1] if bracket else parseaddr(text)[1]).strip().strip(".").lower()                       # an address in angle brackets is THE address; the display name beside it is only a name
+    if not addr and "@" in text and "<" not in text and " " not in text.strip():
+        addr = text.strip().strip(".").lower()
+    return addr if _WHOLE.fullmatch(addr) else ""
+
+
+def _sender_domain(sender: Any) -> str:
+    addr = _sender_address(sender)
+    return addr.rsplit("@", 1)[1] if addr else ""
 
 
 def _rejected(sender: str) -> set:
