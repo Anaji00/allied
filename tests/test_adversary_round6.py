@@ -173,7 +173,12 @@ def test_edit_with_odd_changes_never_500s(client):
 
 def test_a_waiting_draft_cannot_be_edited_to_a_huge_body(client):
     aid = agent._propose(tools.TOOLS["send_email"], {"to": "a@b.com", "subject": "s", "body": "b"}, ADMIN)["id"]
-    r = client.patch(f"/api/v1/assistant/actions/{aid}", json={"changes": {"body": "x" * 3_000_000}})
+    from app.core.database import SessionLocal
+    from app.models.db_models import AssistantActionDB
+
+    with SessionLocal() as db:
+        ver = agent.draft_version(db.get(AssistantActionDB, aid))
+    r = client.patch(f"/api/v1/assistant/actions/{aid}", json={"changes": {"body": "x" * 3_000_000}, "version": ver})
     assert r.status_code in (400, 413, 422)
 
 

@@ -117,7 +117,9 @@ ISO_COUNTRIES = frozenset("AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB
 
 def _safe_cell(v: str) -> str:
     """A text cell that starts like a formula (= + - @) is neutralised so a spreadsheet never runs it."""
-    return ("'" + v) if v[:1] in ("=", "+", "-", "@") else v
+    from app.core.cells import formula_safe
+
+    return formula_safe(v)
 
 
 def import_rates_csv(text: str, user: Dict[str, Any], commit: bool = False) -> Dict[str, Any]:

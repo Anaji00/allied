@@ -94,12 +94,19 @@ export function BoardsView() {
   if (boards.error) return <ErrorState error={boards.error} onRetry={() => void boards.refetch()} />;
   if (!list.length)
     return (
-      <EmptyState title="No monday boards have been read yet">
-        Boards show up here once the app reads them from monday. In practice mode nothing is read, so this stays empty.{' '}
+      <EmptyState
+        title="No monday boards are showing yet"
+        action={
+          <Button size="sm" variant="outline" disabled={boards.isFetching} onClick={() => void boards.refetch()}>
+            Try again
+          </Button>
+        }
+      >
+        Either they have not been read yet, or monday is busy and slow to answer. The app keeps trying by itself.{' '}
         <Link href="/health?tab=monday" className="underline underline-offset-2">
-          Check the monday connection
+          See the monday connection
         </Link>{' '}
-        to see whether it is connected and read the boards.
+        for the last time it was read and any error.
       </EmptyState>
     );
 
@@ -225,27 +232,17 @@ function BoardScreen({
           onChange={(v) => void setView(v === 'table' ? null : v)}
           tabs={[
             ['table', 'Table'],
-            ...(hasRole('MANAGER')
+            ...(hasRole('OPERATOR')
               ? ([
-                  ['kanban', 'Columns by status'],
+                  ['kanban', 'Board view'],
                   ['calendar', 'Calendar'],
                 ] as const)
               : []),
+            ...(hasRole('MANAGER') ? ([['timeline', 'Timeline']] as const) : []),
             ['late', 'Late or urgent'],
           ]}
         />
         <div className="flex flex-wrap items-center gap-2 pb-1">
-          {hasRole('MANAGER') && (
-            <NativeSelect
-              aria-label="More ways to look at this board"
-              value={view === 'timeline' ? 'timeline' : ''}
-              onChange={(e) => void setView(e.target.value === 'timeline' ? 'timeline' : null)}
-              className={`h-8 w-auto text-xs ${view === 'timeline' ? 'border-foreground font-medium' : 'text-muted-foreground'}`}
-            >
-              <option value="">More views…</option>
-              <option value="timeline">Timeline</option>
-            </NativeSelect>
-          )}
           <SavedViews screen="boards" />
           {readRole && hasRole(readRole) && (
             <Button variant="ghost" size="sm" disabled={readNow.isPending} onClick={() => readNow.mutate()}>
@@ -357,7 +354,7 @@ function BoardScreen({
         (() => {
           const counts = new Map<string, number>();
           for (const i of pool) {
-            const v = (i.values[board.status_column] ?? '').trim();
+            const v = String(i.values[board.status_column] ?? '').trim();
             if (v) counts.set(v, (counts.get(v) ?? 0) + 1);
           }
           const top = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3);

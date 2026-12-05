@@ -201,7 +201,14 @@ def _match_boxes(words: List[Dict[str, Any]], terms: List[str]) -> List[Tuple[in
 
 def _has(text: str, terms: List[str]) -> List[str]:
     """Which terms are in a text (same fold as everything else: case, accents, invisible characters, look-alikes, spaces and dots do not hide a name)."""
-    return list(dict.fromkeys(t for t, _a, _b in find_runs(str(text or "").split(), terms)))
+    text = str(text or "")
+    hits = list(dict.fromkeys(t for t, _a, _b in find_runs(text.split(), terms)))
+    if len(text) <= 20000:                                                          # a name written a little wrong (a misspelling or sound-alike) is a finding too: it cannot be painted exactly, so the drawing is blocked and a person checks it by eye
+        from app.services.ai.masking import _fold_map, fuzzy_spans
+
+        folded, idx = _fold_map(text)
+        hits += [t for t in terms if t not in hits and fuzzy_spans(folded, idx, t)]
+    return hits
 
 
 # ------------------------------------------------------------------ PDF
@@ -320,6 +327,8 @@ def redact_pdf(data: bytes, terms: List[str], dpi: int = 170) -> Tuple[bytes, Di
 def _dxf_doc(data: bytes) -> Any:
     from app.services import drawing_dxf
 
+    if not data[:20].startswith(b"AutoCAD Binary DXF") and (b"EOF" not in data or b"ENTITIES" not in data):          # a real DXF has an entities section and ends with EOF: an empty or cut-off file is never "read and clean"
+        raise RedactionError(422, "That DXF is empty or incomplete (no drawing contents or no end of file), so it could not be checked. Save it again as DXF from your CAD program.")
     try:
         return drawing_dxf._read(data)
     except Exception as exc:  # noqa: BLE001

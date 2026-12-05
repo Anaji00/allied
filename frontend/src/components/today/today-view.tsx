@@ -49,7 +49,7 @@ export function TodayView() {
       const res = await authFetch('/api/v1/my-day', { cache: 'no-store' }).catch(() => null);
       return res?.ok ? ((await res.json()) as MyDay) : null;
     },
-    refetchInterval: 30_000,
+    refetchInterval: 60_000,
     retry: false,
   });
   const brief = useQuery({
@@ -258,21 +258,36 @@ export function TodayView() {
                   );
                 })()}
               </div>
-              {r.primary_action && (
-                <Button
-                  size="sm"
-                  variant={/send/i.test(r.primary_action.label) && armed === r.id ? 'destructive' : 'default'}
-                  onClick={() => {
-                    // Anything that sends an email asks once more, so one stray click cannot send it.
-                    if (/send/i.test(r.primary_action!.label) && armed !== r.id) return setArmed(r.id);
-                    setArmed(null);
-                    run(r, r.primary_action!);
-                  }}
-                  onBlur={() => setArmed((a) => (a === r.id ? null : a))}
-                >
-                  {/send/i.test(r.primary_action.label) && armed === r.id ? 'Click again to send' : r.primary_action.label}
-                </Button>
-              )}
+              {r.primary_action &&
+                (/send/i.test(r.primary_action.label) && armed === r.id ? (
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="default"
+                      onClick={() => {
+                        setArmed(null);
+                        run(r, r.primary_action!);
+                      }}
+                    >
+                      Confirm send
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setArmed(null)}>
+                      Cancel
+                    </Button>
+                  </div>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="default"
+                    onClick={() => {
+                      // Anything that sends an email asks once more, so one stray click cannot send it.
+                      if (/send/i.test(r.primary_action!.label)) return setArmed(r.id);
+                      run(r, r.primary_action!);
+                    }}
+                  >
+                    {r.primary_action.label}
+                  </Button>
+                ))}
               {(r.other_actions?.length ?? 0) > 0 || r.link ? (
                 <DropdownMenu>
                   <DropdownMenuTrigger

@@ -23,7 +23,7 @@ type Artifact = {
   verified_by?: string | null;
   attested_by?: string | null;
 };
-type Redaction = { artifacts: Artifact[]; enforced?: boolean; ocr_available?: boolean };
+type Redaction = { artifacts: Artifact[]; enforced?: boolean; ocr_available?: boolean; can_verify?: boolean };
 
 async function call<T>(path: string, method = 'GET', body?: unknown): Promise<T | null> {
   const res = await authFetch(`/api/v1${path}`, {
@@ -154,7 +154,7 @@ export function RedactionPanel({ job }: { job: Job }) {
                       size="sm"
                       variant="outline"
                       onClick={() =>
-                        void downloadBlob(`/api/v1/redaction/${a.id}/redacted-file`, 'clean-copy.pdf')
+                        void downloadBlob(`/api/v1/redaction/${a.id}/redacted-file`, f.name ? `cleaned_${f.name}` : 'clean-copy.pdf')
                           .then(() => setOpened((cur) => new Set(cur).add(a.id)))
                           .catch((e: Error) => toast.error('The clean copy did not open', { description: e.message }))
                       }
@@ -162,7 +162,7 @@ export function RedactionPanel({ job }: { job: Job }) {
                       Open the cleaned drawing
                     </Button>
                   )}
-                  {a?.status === 'CLEAN' && hasRole('MANAGER') && (
+                  {a?.status === 'CLEAN' && (q.data?.can_verify ?? hasRole('MANAGER')) && (
                     <Button
                       size="sm"
                       disabled={act.isPending || !opened.has(a.id)}

@@ -166,7 +166,7 @@ def _decorate(job_id: int, user: dict, entry: Dict[str, Any]) -> Dict[str, Any]:
         drafted = me in gates.drafters(db, job_id)
     return {**entry, "id": entry.get("id"), "status_word": _STATUS_WORD.get(status, status.title()), "decided_by_name": _name_of(entry.get("decided_by")), "decided_at": entry.get("decided_at"),
             "needs_approver_set": not approvers, "can_request": status in ("NONE", "REJECTED", "REVOKED"), "request_url": "/api/v1/gates/request" if status in ("NONE", "REJECTED", "REVOKED") else None,
-            "can_approve": bool(status == "PENDING" and entry.get("id") and me in approvers and not drafted), "can_override": bool(manager and status not in ("APPROVED", "OVERRIDDEN")),
+            "can_approve": bool(status == "PENDING" and entry.get("id") and me in approvers and not drafted), "can_override": bool(manager and not drafted and status not in ("APPROVED", "OVERRIDDEN")),
             "can_revoke": bool(manager and entry.get("id") and status in ("APPROVED", "OVERRIDDEN", "REJECTED"))}
 
 
@@ -239,8 +239,9 @@ def _red_fail(exc: Exception):
 
 
 @redaction_router.get("/job/{job_id}", summary="The redaction records of a job's drawings: checked, verified, attested, void")
-def job_redactions(job_id: int, _user: dict = Depends(require_operator)) -> Dict[str, Any]:
-    return {"job_id": job_id, "artifacts": redaction.for_job(job_id), "enforced": redaction.settings.REDACTION_ENFORCED, "ocr_available": redaction.ocr_available()}
+def job_redactions(job_id: int, user: dict = Depends(require_operator)) -> Dict[str, Any]:
+    return {"job_id": job_id, "artifacts": redaction.for_job(job_id), "enforced": redaction.settings.REDACTION_ENFORCED, "ocr_available": redaction.ocr_available(),
+            "can_verify": redaction.may_verify(user)}
 
 
 @redaction_router.get("/job/{job_id}/terms", summary="What the check looks for on this job: the customer, its spellings, contacts and PO numbers")

@@ -154,6 +154,10 @@ def _sane(reply: Any) -> List[Dict[str, Any]]:
 _EDIT_LOCK = threading.Lock()      # one edit of a draft at a time: the version is read, compared and written together, so two people on the same old copy cannot both win
 
 
+class MissingVersion(ValueError):
+    """An edit that did not say which copy of the draft it was made from (HTTP 428)."""
+
+
 class StaleDraft(ValueError):
     """The draft was changed after the person opened it: their copy is out of date (a 409)."""
 
@@ -210,10 +214,10 @@ def _summary_for(tool: Tool, args: Dict[str, Any], user: Dict[str, Any]) -> str:
 
 
 def _propose(tool: Tool, args: Dict[str, Any], user: Dict[str, Any]) -> Dict[str, Any]:
-    if tool.name == "send_email":
+    if tool.name in ("send_email", "send_vendor_price_request"):
         from app.services import outbound_guard
 
-        outbound_guard.enforce(args)                              # a draft for a vendor or forwarder that names the customer or carries an unverified drawing is never made
+        outbound_guard.enforce(args if tool.name == "send_email" else {**args, "audience": "vendor"})                              # a draft for a vendor or forwarder that names the customer or carries an unverified drawing is never made
     summary = _summary_for(tool, args, user)
     with SessionLocal() as db:
         row = AssistantActionDB(user_email=user.get("email", ""), user_role=user.get("role", ""),
@@ -395,7 +399,7 @@ def chat(messages: List[Dict[str, Any]], user: Dict[str, Any], progress=None) ->
     return _finish(text or "That took more lookups than I am allowed in one go. Try a narrower question.", actions, steps, provider.model)
 
 
-def edit_action(action_id: str, changes: Dict[str, Any], user: Dict[str, Any], version: Optional[str] = None) -> Dict[str, Any]:
+def edit_action(action_id: str, changes: Dict[str, Any], user: Dict[str, Any], version: Optional[str] = None, require_version: bool = False) -> Dict[str, Any]:
     """Change a waiting proposal's fields (an email's text, say) before it is confirmed. Only the
     fields the tool declares can be changed, and only while it is still waiting."""
     with _EDIT_LOCK, SessionLocal() as db:
@@ -406,6 +410,8 @@ def edit_action(action_id: str, changes: Dict[str, Any], user: Dict[str, Any], v
             row.status, row.decided_at = "EXPIRED", workdays.now()
             db.commit()
             raise ValueError("This proposal has expired; ask again.")
+        if require_version and not (version or "").strip():                  # the screen's edit: say which copy of the draft it was made from
+            raise MissingVersion("Send the draft's `version` (as you last read it) with your edit, so you never overwrite a changed draft.")
         if version and version != draft_version(row):
             raise StaleDraft("This draft was changed after you opened it, so your edit was not saved. Reload it to see the new text, then edit again.")
         tool = all_tools().get(row.tool)
@@ -423,6 +429,10 @@ def edit_action(action_id: str, changes: Dict[str, Any], user: Dict[str, Any], v
         missing = [r for r in tool.required if merged.get(r) in (None, "")]
         if missing:
             raise ValueError(f"{', '.join(missing)} can't be empty.")
+        if row.tool in ("send_email", "send_vendor_price_request"):
+            from app.services import outbound_guard
+
+            outbound_guard.enforce(merged if row.tool == "send_email" else {**merged, "audience": "vendor"})
         summary = _summary_for(tool, merged, user) if tool.summarize else row.summary
         won = db.query(AssistantActionDB).filter(AssistantActionDB.id == row.id, AssistantActionDB.status == "PENDING").update(      # still waiting (a confirm may have just claimed it)
             {"args": merged, "summary": summary}, synchronize_session=False)

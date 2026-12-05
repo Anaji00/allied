@@ -19,6 +19,8 @@ Column = Tuple[str, str]                       # (key in the row, heading people
 MAX_ROWS = 5000
 FORMATS = {"xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "csv": "text/csv; charset=utf-8",
            "pdf": "application/pdf"}
+from app.core.cells import formula_safe
+
 _FORMULA = re.compile(r"^[=+\-@\t\r]")
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")      # characters a spreadsheet file cannot hold
 
@@ -46,7 +48,7 @@ def _cell(value: Any) -> Any:
         value = "; ".join(f"{k}: {_cell(v)}" for k, v in value.items())
     if isinstance(value, str):
         value = _CONTROL.sub("", value)
-        return "'" + value if _FORMULA.match(value) else value
+        return formula_safe(value) if not _FORMULA.match(value) else "'" + value
     return value
 
 

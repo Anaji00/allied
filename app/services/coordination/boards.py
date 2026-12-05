@@ -13,6 +13,7 @@ here is stored in the database and nothing is ever written to monday.
 
 import json
 import threading
+import time
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
@@ -20,6 +21,7 @@ from sqlalchemy import func
 
 from app.config import settings
 from app.core.logging import logger
+from app.services import boards_cache, monday_throttle
 from app.services.coordination import notify as alerts
 
 _META = ("query ($ids: [ID!]) { boards(ids: $ids) { id name columns { id title type width archived settings_str } "
@@ -101,7 +103,13 @@ def read_doc(object_id: str, client=None) -> dict:
 def read_all_reference(client=None) -> dict:
     """Every reference board and doc, read once (start-up and the hourly full read)."""
     out = {}
-    for board in _ids(settings.MONDAY_REFERENCE_BOARD_IDS):
+    pause = max(0.0, float(getattr(settings, "MONDAY_BOARD_PAUSE_SECONDS", 1.0)))
+    for n, board in enumerate(_ids(settings.MONDAY_REFERENCE_BOARD_IDS)):
+        if monday_throttle.remaining() > 0:                                     # monday is limiting us: leave the rest for the next round, keep the saved copy
+            out[board] = {"skipped": monday_throttle.status()["message"]}
+            continue
+        if n and pause:
+            time.sleep(pause)                                                  # one board at a time, not a burst
         try:
             out[board] = read_reference(board, client)
         except Exception as exc:  # noqa: BLE001 - one board failing must not stop the others
@@ -169,6 +177,7 @@ def remember(board_id: str, items: List[Dict[str, Any]], client, role: str) -> N
                 "values": {c["id"]: c.get("text") or _formula(c.get("display_value")) for c in i.get("column_values") or []},
             } for i in items],
         }
+    _save_copy()                                                  # the last good copy survives a restart or a refused read
     if role in ("projects", "vendors", "rfqs"):
         from app.services.coordination import activity
 
@@ -225,10 +234,43 @@ def last_changed(board_id: str, mirrored_items: List[Dict[str, Any]]) -> Dict[st
 
 
 def boards() -> List[Dict[str, Any]]:
+    """The boards as the app last read them (the saved copy included). Never calls monday. Each row says whether it is only the saved copy and whether monday is slow."""
+    slow = monday_throttle.status()
     with _lock:
-        snapshot = [(b["board_id"], b["name"], b["role"], b["read_at"], len(b["items"]), [{"created_at": i.get("created_at")} for i in b["items"]]) for b in _mirror.values()]
-    return [{"board_id": bid, "name": name, "role": role, "label": ROLES.get(role, role), "read_at": read_at, "last_read": last_read(read_at), "items": n, **last_changed(bid, created)}
-            for bid, name, role, read_at, n, created in snapshot]
+        snapshot = [(b["board_id"], b["name"], b["role"], b["read_at"], len(b["items"]), [{"created_at": i.get("created_at")} for i in b["items"]], bool(b.get("from_saved_copy"))) for b in _mirror.values()]
+    return [{"board_id": bid, "name": name, "role": role, "label": ROLES.get(role, role), "read_at": read_at, "last_read": last_read(read_at), "items": n,
+             "last_updated": read_at, "from_saved_copy": saved, "stale": bool(saved or slow["slow"]), "monday_slow": slow["slow"], "retry_at": slow["retry_at"], **last_changed(bid, created)}
+            for bid, name, role, read_at, n, created, saved in snapshot]
+
+
+def status() -> Dict[str, Any]:
+    """One answer for the boards screen strip: how many boards the app holds, when the newest read was, and whether monday is slow (and until when)."""
+    slow = monday_throttle.status()
+    with _lock:
+        reads = [str(b.get("read_at") or "") for b in _mirror.values() if b.get("read_at")]
+        saved = sum(1 for b in _mirror.values() if b.get("from_saved_copy"))
+        loaded = len(_mirror)
+    newest = max(reads) if reads else None
+    note = slow["message"] if slow["slow"] else ("These boards are the copy saved before the last restart; the app is reading monday again." if saved else ("" if loaded else "No board has been read from monday yet."))
+    return {"loaded": loaded, "from_saved_copy": saved, "last_updated": newest, "last_read": last_read(newest) if newest else last_read(None), "stale": bool(slow["slow"] or saved),
+            "monday_slow": slow["slow"], "retry_at": slow["retry_at"], "retry_in_seconds": slow["retry_in_seconds"], "message": note}
+
+
+def load_saved() -> int:
+    """At start-up: put back the last good copy of the boards (only boards not already read). Returns how many were loaded."""
+    n = 0
+    for bid, b in boards_cache.load().items():
+        with _lock:
+            if bid not in _mirror:
+                _mirror[bid] = {**b, "from_saved_copy": True}
+                n += 1
+    return n
+
+
+def _save_copy() -> None:
+    with _lock:
+        snap = {k: {kk: vv for kk, vv in v.items() if kk != "from_saved_copy"} for k, v in _mirror.items()}
+    boards_cache.save(snap)
 
 
 def _done_labels(role: str) -> set:

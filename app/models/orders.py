@@ -7,6 +7,13 @@ from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 
+def _business_today() -> date:
+    """Today in the business time zone, not the server's own day: an order entered after 6 pm Chicago time is dated today, not tomorrow."""
+    from app.core.clock import business_today
+
+    return business_today()
+
+
 class OrderArchetype(str, Enum):
     """Core fulfillment and processing archetypes."""
     STANDARD_STOCK = "STANDARD_STOCK"
@@ -119,7 +126,7 @@ class MasterOrder(BaseModel):
     """Unified Master Order schema representing an approved transaction."""
     order_id: str = Field(..., description="Unique internal bridge Order ID")
     customer_po_number: str = Field(..., description="Customer official PO Number")
-    po_date: date = Field(default_factory=date.today)
+    po_date: date = Field(default_factory=_business_today)
     customer: CustomerDetails
     shipping: ShippingDetails
     line_items: List[OrderLineItem]

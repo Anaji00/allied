@@ -2,7 +2,6 @@
 
 import { parseAsStringLiteral, useQueryState } from 'nuqs';
 import { TabsWithMore } from '@/components/data/tabs-more';
-import { SavingsCalculator, UpgradeProposal } from '@/components/sales/leads-view';
 import { OldQuotes } from '@/components/today/old-quotes';
 import { ReorderReminders } from '@/components/today/reorder-reminders';
 import { Accounts } from './accounts';
@@ -10,7 +9,7 @@ import { Find } from './find';
 import { Pipeline } from './pipeline';
 import { Settings } from './settings';
 
-const SECTIONS = ['history', 'pipeline', 'find', 'accounts', 'settings', 'savings', 'upgrade'] as const;
+const SECTIONS = ['history', 'pipeline', 'find', 'accounts', 'settings'] as const;
 
 /**
  * The lead engine in one place: who to talk to next and why, a way to add people, the companies behind them, and the rules it follows.
@@ -23,17 +22,15 @@ export function LeadsHome() {
       <TabsWithMore
         label="Lead sections"
         show={2}
-        moreLabel="Advanced…"
+        moreLabel="More tools"
         value={section}
         onChange={(v) => void setSection(v === 'history' ? null : v)}
         tabs={[
-          ['history', 'From your own history'],
+          ['history', 'Repeat orders & open quotes'],
           ['pipeline', 'Pipeline'],
-          ['find', 'Find'],
+          ['find', 'Add leads'],
           ['accounts', 'Accounts'],
           ['settings', 'Settings'],
-          ['savings', 'Savings calculator'],
-          ['upgrade', 'Upgrade proposal'],
         ]}
       />
       {section === 'history' && (
@@ -46,7 +43,7 @@ export function LeadsHome() {
           <p className="text-xs text-muted-foreground">
             Nothing above? Then there is nothing to follow up. To look for new customers,{' '}
             <button type="button" className="underline underline-offset-2" onClick={() => void setSection('find')}>
-              open Find
+              open Add leads
             </button>
             .
           </p>
@@ -56,8 +53,6 @@ export function LeadsHome() {
       {section === 'find' && <Find />}
       {section === 'accounts' && <Accounts />}
       {section === 'settings' && <Settings />}
-      {section === 'savings' && <SavingsCalculator />}
-      {section === 'upgrade' && <UpgradeProposal />}
     </div>
   );
 }

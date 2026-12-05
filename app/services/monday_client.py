@@ -26,6 +26,7 @@ import httpx
 from app.config import settings
 from app.core.exceptions import MondayAPIError
 from app.core.logging import logger
+from app.services import monday_throttle
 
 # GraphQL error codes monday returns for limits that clear on their own.
 _MUTATION = re.compile(r"(?:^|[\s{}])mutation\b")
@@ -64,6 +65,14 @@ def is_mutation(query: str) -> bool:
     if _MUTATION.search(text):
         return True
     return not (text.startswith("{") or text.startswith("query"))
+
+
+class MondayThrottled(MondayAPIError):
+    """A READ was not sent (or was given up at once) because monday is limiting the app: the screens show the last saved copy until `retry_after` is over."""
+
+    def __init__(self, message: str, retry_after: float = 0.0):
+        super().__init__(message)
+        self.retry_after = retry_after
 
 
 class MondayReadOnlyError(MondayAPIError):
@@ -212,13 +221,28 @@ class MondayClient:
         if variables:
             payload["variables"] = variables
 
+        reading = not is_mutation(query)
+        waiting_ok = True
+        if reading:                                                  # reads share one cool-down; writes (the push queue) are not touched by it
+            left = monday_throttle.remaining()
+            if left > 0:
+                raise MondayThrottled(monday_throttle.status()["message"] or "monday is slow right now; not asking again yet.", retry_after=left)
+            waiting_ok = not monday_throttle.is_interactive()         # a person's request makes one try and never sleeps through retries
+        attempts = _MAX_ATTEMPTS if (waiting_ok or not reading) else 1
         last_exc: Optional[Exception] = None
-        for attempt in range(1, _MAX_ATTEMPTS + 1):
+        for attempt in range(1, attempts + 1):
             try:
-                return self._post_once(payload, idempotency_key)
+                out = self._post_once(payload, idempotency_key)
+                if reading:
+                    monday_throttle.note_ok()
+                return out
             except MondayRetryableError as exc:
                 last_exc = exc
-                if attempt == _MAX_ATTEMPTS:
+                if attempt == attempts:
+                    if reading:
+                        wait = monday_throttle.note_limit(exc.retry_after, exc.message)
+                        if not waiting_ok:
+                            raise MondayThrottled(f"monday is slow right now ({exc.message}); try again in a minute.", retry_after=wait)
                     break
                 delay = min(_MAX_BACKOFF_SECONDS, max(exc.retry_after, 2 ** attempt))
                 logger.warning(f"{exc.message}; retrying in {delay:.0f}s (attempt {attempt}/{_MAX_ATTEMPTS})")

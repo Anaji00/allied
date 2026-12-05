@@ -14,6 +14,7 @@ import weakref
 import uuid
 from pydantic import BaseModel, Field
 
+from app.core.clock import business_today
 from app.config import settings
 from app.core.logging import logger
 from app.services.monday_client import MondayClient
@@ -95,7 +96,7 @@ class VendorInvoice(BaseModel):
     invoice_number: str = Field(..., description="Vendor's official invoice number")
     vendor_name: str = Field(..., description="NIBROCK, ZIBO, KWS, or supplier name")
     po_number: str = Field(..., description="Referenced Allied PO Number")
-    invoice_date: date = Field(default_factory=date.today)
+    invoice_date: date = Field(default_factory=business_today)
     lines: List[VendorInvoiceLine] = Field(default_factory=list)
     currency: str = Field(default="USD", description="The currency the vendor billed in (Allied's purchase orders are in US dollars)")
     freight_billed: Decimal = Field(default=Decimal("0.00"), description="Additional freight on vendor bill")

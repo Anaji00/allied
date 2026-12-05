@@ -116,8 +116,10 @@ export const decideMany = async (ids: string[], confirm: boolean, versions?: Rec
 };
 
 /** The version says which copy of the draft was on screen; if someone changed it since, the server refuses with a plain sentence and nothing is overwritten. */
-export const editDraft = (id: string, changes: Record<string, string>, version?: string) =>
-  send<unknown>(`/assistant/actions/${encodeURIComponent(id)}`, json('PATCH', { changes, ...(version ? { version } : {}) }));
+export const editDraft = async (id: string, changes: Record<string, string>, version?: string) => {
+  const v = version ?? (await versionsFor([id]))[id];
+  return send<unknown>(`/assistant/actions/${encodeURIComponent(id)}`, json('PATCH', { changes, ...(v ? { version: v } : {}) }));
+};
 
 /** A spoken task: the recording (or dictated words), the chat so far, and the changes waiting on a yes. */
 export function voiceCommand(opts: {

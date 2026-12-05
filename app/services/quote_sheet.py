@@ -114,7 +114,7 @@ def _master() -> Dict[frozenset, Optional[str]]:
         return {}
     if _names_cache["stamp"] != stamp:
         found: Dict[frozenset, set] = {}
-        with open(path, newline="", encoding="utf-8") as fh:
+        with open(path, newline="", encoding="utf-8-sig") as fh:
             for row in csv.DictReader(fh):
                 c = country_of(row.get("vendor_address"))
                 for name in (row.get("vendor_id"), row.get("vendor_name")):
@@ -129,7 +129,7 @@ def vendor_names() -> List[str]:
     """Every vendor id and name in the vendor master (read only), for checking that none reaches a customer."""
     out: List[str] = []
     try:
-        with open(settings.MASTER_VENDORS_PATH, newline="", encoding="utf-8") as fh:
+        with open(settings.MASTER_VENDORS_PATH, newline="", encoding="utf-8-sig") as fh:
             for row in csv.DictReader(fh):
                 out += [str(row.get(k) or "").strip() for k in ("vendor_id", "vendor_name")]
     except OSError:
@@ -253,9 +253,19 @@ def compute(items: List[Dict[str, Any]], freight: Any = None, *, tax: Optional[D
         if origin not in (None, "US", "NON_US"):
             raise QuoteError(422, f"The origin on item {i} must be US or NON_US (or blank).")
         origin_source = "set on the item" if origin else None
+        conflict = None
         if origin is None and it.get("vendor"):
             origin = vendor_origin(it.get("vendor"))
             origin_source = "the vendor's address" if origin else None
+        elif origin and it.get("vendor"):
+            theirs = vendor_origin(it.get("vendor"))
+            if theirs and theirs != origin:                                  # the typed origin differs from where the vendor is: the vendor's country decides unless a written reason (and a manager) says otherwise
+                why = " ".join(str(it.get("origin_note") or "").split())
+                if len(why) >= 4:
+                    conflict = f"The origin typed on this item ({origin}) differs from the vendor's address ({theirs}); kept because: {why[:150]}"
+                else:
+                    conflict = f"The origin typed on this item ({origin}) differs from the vendor's address ({theirs}), so the vendor's country is used until a manager writes a reason."
+                    origin, origin_source = theirs, "the vendor's address (the typed origin differed)"
         fo = _dec(it.get("freight_override"), f"freight share on item {i}", allow_none=True)
         if fo is not None:
             if fo < 0:
@@ -263,7 +273,7 @@ def compute(items: List[Dict[str, Any]], freight: Any = None, *, tax: Optional[D
             if len(" ".join(str(it.get("freight_note") or "").split())) < 4:
                 raise QuoteError(422, f"Write a short note saying why the freight share on item {i} is typed by hand.")
             fo = _q(fo)
-        work.append({"i": i, "src": it, "qty": qty, "cost": cost, "value": _q(qty * cost), "weight": w, "origin": origin, "origin_source": origin_source, "override": fo})
+        work.append({"i": i, "src": it, "qty": qty, "cost": cost, "value": _q(qty * cost), "weight": w, "origin": origin, "origin_source": origin_source, "override": fo, "conflict": conflict})
     split = split_freight(fr, work)
     out_items: List[Dict[str, Any]] = []
     totals = {"part_cost": Decimal(0), "tariff": Decimal(0), "freight": Decimal(0), "tax": Decimal(0), "total_cost": Decimal(0)}
@@ -282,7 +292,7 @@ def compute(items: List[Dict[str, Any]], freight: Any = None, *, tax: Optional[D
         firm = not unknown
         src = w["src"]
         out_items.append({"item": w["i"], "item_id": (str(src.get("item_id") or "").strip().upper()[:40] or None), "description": str(src.get("description") or "")[:500], "vendor": str(src.get("vendor") or "")[:256] or None, "quantity": f"{w['qty']:f}", "unit_cost": _s(w["cost"]),
-                          "part_cost": _s(w["value"]), "origin": w["origin"], "origin_source": w["origin_source"], "tariff": _s(duty), "weight": _s(w["weight"]), "freight_share": _s(share), "freight_typed": w["override"] is not None, "freight_note": (" ".join(str(src.get("freight_note") or "").split())[:200] or None) if w["override"] is not None else None,
+                          "part_cost": _s(w["value"]), "origin": w["origin"], "origin_source": w["origin_source"], "origin_conflict": w.get("conflict"), "tariff": _s(duty), "weight": _s(w["weight"]), "freight_share": _s(share), "freight_typed": w["override"] is not None, "freight_note": (" ".join(str(src.get("freight_note") or "").split())[:200] or None) if w["override"] is not None else None,
                           "subtotal": _s(subtotal), "tax": _s(tax_amt), "total_cost": _s(total_cost), "options": options, "firm": firm,
                           "excludes": unknown, "note": ("Left out because it is not known (not zero): " + " and ".join(unknown) + ".") if unknown else None,
                           "check": src.get("check") or None})

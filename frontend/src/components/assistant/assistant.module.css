@@ -39,11 +39,15 @@
   overflow: hidden;
 }
 
-/* Phones: sit above the bottom tab bar (64px plus the iPhone home bar). */
+/* Phones: sit above the bottom tab bar on the left edge so right-aligned row action buttons are never covered. */
 @media (max-width: 767px) {
   .launcher {
-    right: 16px;
-    bottom: calc(76px + env(safe-area-inset-bottom));
+    left: 12px;
+    right: auto;
+    width: 44px;
+    height: 44px;
+    font-size: 0.8rem;
+    bottom: calc(74px + env(safe-area-inset-bottom));
   }
   .panel {
     right: 16px;

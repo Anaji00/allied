@@ -1,5 +1,6 @@
 'use client';
 
+import { useLanguage, type LangCode } from '@/lib/language';
 import { cn } from '@/lib/utils';
 
 type Tile = {
@@ -9,16 +10,28 @@ type Tile = {
   tone?: 'bad' | 'warn';
 };
 
-const hello = (d = new Date()) => (d.getHours() < 12 ? 'Good morning' : d.getHours() < 18 ? 'Good afternoon' : 'Good evening');
+const GREET: Record<LangCode, [string, string, string]> = {
+  en: ['Good morning', 'Good afternoon', 'Good evening'],
+  vi: ['Chào buổi sáng', 'Chào buổi chiều', 'Chào buổi tối'],
+  zh: ['早上好', '下午好', '晚上好'],
+};
+const LOCALE: Record<LangCode, string> = { en: 'en-US', vi: 'vi-VN', zh: 'zh-CN' };
+
+const hello = (lang: LangCode, d = new Date()) => {
+  const h = d.getHours();
+  const idx = h < 12 ? 0 : h < 18 ? 1 : 2;
+  return GREET[lang][idx];
+};
 
 /**
  * The top of the Inbox: a quiet greeting and four big numbers that are also the filter.
  * One glance says what needs you; one tap shows just that.
  */
 export function TodayHeader({ name, tiles, value, onPick }: { name: string; tiles: Tile[]; value: string; onPick: (key: string) => void }) {
+  const { language } = useLanguage();
   const first = name.split(/[\s@]/)[0];
   const total = tiles[0]?.count ?? 0;
-  const today = new Date().toLocaleDateString('en-CA', {
+  const today = new Date().toLocaleDateString(LOCALE[language], {
     weekday: 'long',
     month: 'long',
     day: 'numeric',
@@ -27,7 +40,7 @@ export function TodayHeader({ name, tiles, value, onPick }: { name: string; tile
     <header className="grid min-w-0 gap-4">
       <div className="grid gap-0.5">
         <h2 className="text-xl font-semibold tracking-tight sm:text-2xl">
-          {hello()}
+          {hello(language)}
           {first ? `, ${first[0].toUpperCase()}${first.slice(1)}` : ''}
         </h2>
         <p className="text-sm text-muted-foreground">

@@ -47,7 +47,7 @@ export function PageHint() {
   );
   if (closed || !page.description) return null;
   return (
-    <p className="mb-4 flex items-start gap-2 text-sm text-muted-foreground">
+    <p className="mb-4 flex items-start gap-2 text-sm text-muted-foreground 2xl:hidden">
       <span className="min-w-0 flex-1">{page.description}</span>
       <button
         type="button"

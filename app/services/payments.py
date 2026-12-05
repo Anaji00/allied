@@ -25,10 +25,23 @@ class PaymentError(Exception):
 
 
 def _dec(value: Any, what: str = "amount") -> Decimal:
+    """A payment amount: plain ASCII digits (no Arabic-Indic or full-width ones), more than zero, at most two decimals, and not absurdly large."""
+    text = str(value if value is not None else "").strip()
+    if not text.isascii():
+        raise PaymentError(422, f"The {what} must be written with plain digits (0-9).")
     try:
-        return parse_amount(value, what)
+        d = parse_amount(value, what)
     except ValueError as exc:
         raise PaymentError(422, str(exc))
+    if not d.is_finite():
+        raise PaymentError(422, f"The {what} must be a number.")
+    if d <= 0:
+        raise PaymentError(422, f"The {what} must be more than zero.")
+    if d > Decimal("100000000"):                                   # checked before quantize: a huge value would overflow it
+        raise PaymentError(422, f"The {what} is too large to be believable.")
+    if d != d.quantize(CENT):
+        raise PaymentError(422, f"The {what} can have at most two decimals (cents).")
+    return d
 
 
 def _pct(value: Any) -> Decimal:
@@ -203,11 +216,14 @@ def fire(po_id: int, trigger: str, user: Optional[Dict[str, Any]] = None) -> Lis
         return []
 
 
-def fire_for_job(job_id: int, trigger: str, user: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
-    """The trigger for every active schedule of a job (Gate 2 is approved per job)."""
+def fire_for_job(job_id: int, trigger: str, user: Optional[Dict[str, Any]] = None, po_id: Optional[int] = None) -> List[Dict[str, Any]]:
+    """The trigger for the active schedules of a job. With `po_id` (a gate that was asked for one PO) only that PO's schedule is opened; without it (a job-level gate) every PO of the job is."""
     try:
         with SessionLocal() as db:
-            pos = [r[0] for r in db.query(PaymentScheduleDB.po_id).filter(PaymentScheduleDB.job_id == job_id, PaymentScheduleDB.status == "ACTIVE").all()]
+            q = db.query(PaymentScheduleDB.po_id).filter(PaymentScheduleDB.job_id == job_id, PaymentScheduleDB.status == "ACTIVE")
+            if po_id is not None:
+                q = q.filter(PaymentScheduleDB.po_id == int(po_id))
+            pos = [r[0] for r in q.all()]
     except Exception:  # noqa: BLE001
         return []
     out: List[Dict[str, Any]] = []
@@ -216,12 +232,15 @@ def fire_for_job(job_id: int, trigger: str, user: Optional[Dict[str, Any]] = Non
     return out
 
 
-def unfire_for_job(job_id: int, trigger: str, user: Optional[Dict[str, Any]] = None) -> int:
+def unfire_for_job(job_id: int, trigger: str, user: Optional[Dict[str, Any]] = None, po_id: Optional[int] = None) -> int:
     """The trigger was taken back (Gate 2 revoked): its tranches that were opened and not paid go back to PENDING. Returns how many."""
     n = 0
     try:
         with SessionLocal() as db:
-            for s in db.query(PaymentScheduleDB).filter(PaymentScheduleDB.job_id == job_id, PaymentScheduleDB.status == "ACTIVE").all():
+            q = db.query(PaymentScheduleDB).filter(PaymentScheduleDB.job_id == job_id, PaymentScheduleDB.status == "ACTIVE")
+            if po_id is not None:
+                q = q.filter(PaymentScheduleDB.po_id == int(po_id))
+            for s in q.all():
                 for t in db.query(PaymentTrancheDB).filter(PaymentTrancheDB.schedule_id == s.id, PaymentTrancheDB.trigger == trigger, PaymentTrancheDB.status == "DUE").all():
                     t.status, t.triggered_at = "PENDING", None
                     n += 1
@@ -229,7 +248,10 @@ def unfire_for_job(job_id: int, trigger: str, user: Optional[Dict[str, Any]] = N
         if n:
             audit_log(action="PAYMENT_REOPENED_AS_PENDING", resource_type="JOB", resource_id=str(job_id), actor_email=(user or {}).get("email", "system"), actor_role=(user or {}).get("role", "SYSTEM"),
                       detail=f"{n} payment(s) went back to waiting: {trigger.lower().replace('_', ' ')} was taken back")
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001 - the revoke itself has already happened; say loudly that the payments were not reopened
+        from app.core.logging import logger
+
+        logger.error(f"unfire_for_job({job_id}, {trigger}, po_id={po_id}) failed: {type(exc).__name__}: {exc}")
         return n
     return n
 

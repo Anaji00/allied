@@ -15,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from app.core.clock import business_today
 from app.config import settings
 from app.core.logging import logger
 
@@ -308,7 +309,7 @@ def copy_off_server(backup: Path, live: Path, now: Optional[datetime] = None) ->
         tmp.replace(final)
         cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=max(1, settings.BACKUP_KEEP_DAYS))
         olds = sorted((p for p in target_dir.glob("allied-*.db") if _plausible(_made(p.name))), reverse=True)
-        for p in olds[max(0, settings.BACKUP_KEEP_MIN):]:
+        for p in olds[max(1, settings.BACKUP_KEEP_MIN):]:
             if _made(p.name) < cutoff:
                 p.unlink(missing_ok=True)
         return {"configured": True, "ok": True, "file": final.name, "at": datetime.now(timezone.utc).isoformat()}
@@ -340,7 +341,7 @@ def _tell(out: Dict[str, Any]) -> None:
     try:
         from app.services.coordination import notify
 
-        notify.notify("backup_failed", f"backup-failed:{datetime.now(timezone.utc).date().isoformat()}", "The database backup did not work",
+        notify.notify("backup_failed", f"backup-failed:{business_today().isoformat()}", "The database backup did not work",
                       "Last night's backup failed or did not pass its restore check: " + str(out.get("error") or out.get("check") or "unknown")[:400]
                       + " Make one by hand (System > Backups) and tell whoever looks after the server.", severity="critical", include_leadership=True)
     except Exception:  # noqa: BLE001 - telling people is best effort; the failure is already logged and in the status
@@ -357,7 +358,7 @@ def prune(now: Optional[datetime] = None) -> int:
         good = _is_good(folder() / it["name"])
         good_seen += int(good)
         old = datetime.fromisoformat(it["made"]) < cutoff
-        keep_for_safety = good and good_seen <= max(0, settings.BACKUP_KEEP_MIN)           # the newest N GOOD backups are never deleted, whatever newer (empty or damaged) files exist
+        keep_for_safety = good and good_seen <= max(1, settings.BACKUP_KEEP_MIN)           # the newest N GOOD backups are never deleted, whatever newer (empty or damaged) files exist
         if old and not keep_for_safety:
             for suffix in ("", "-wal", "-shm"):
                 (folder() / (it["name"] + suffix)).unlink(missing_ok=True)

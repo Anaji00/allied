@@ -38,10 +38,12 @@ const nextConfig = {
       // Folded into Jobs and Orders as sections, so staff work from one place.
       { source: '/shipments', destination: '/logistics', permanent: false },
       { source: '/vendors', destination: '/contacts?section=vendors', permanent: false },
-      { source: '/projects', destination: '/jobs?section=projects', permanent: false },
+      { source: '/projects', destination: '/jobs', permanent: false },
       { source: '/carriers', destination: '/logistics?section=carriers', permanent: false },
       { source: '/rfqs', destination: '/orders?tab=rfqs', permanent: false },
       // My day and who-is-it-waiting-on are lines in the one Today list now.
+      // Jobs and the monday boards are one page now; the old board address and its filters still land there.
+      { source: '/boards', destination: '/jobs', permanent: false },
       { source: '/mine', destination: '/inbox?list=mine', permanent: false },
       { source: '/ball', destination: '/inbox?list=others', permanent: false },
       { source: '/chase', has: [{ type: 'query', key: 'type', value: 'money' }], destination: '/inbox?list=money', permanent: false },

@@ -383,11 +383,12 @@ def test_viewers_are_not_offered_write_tools_and_cannot_use_them(scripted):
 
 
 def test_expired_and_cancelled_proposals_do_nothing(scripted):
-    scripted(("update_rfq", {"rfq": "RFQ-2026-0001", "status": "PRICING"}), "Waiting for your confirmation.")
+    number = _rfq()["number"]                                          # its own RFQ: never rely on another test having made RFQ-2026-0001
+    scripted(("update_rfq", {"rfq": number, "status": "PRICING"}), "Waiting for your confirmation.")
     aid = agent.chat([{"role": "user", "content": "move it to pricing"}], OPERATOR)["actions"][0]["id"]
     assert agent.decide(aid, False, OPERATOR)["status"] == "CANCELLED"
-    scripted(("update_rfq", {"rfq": "RFQ-2026-0001", "status": "PRICING"}), "Waiting for your confirmation.")
-    aid = agent.chat([{"role": "user", "content": "again"}], OPERATOR)["actions"][0]["id"]
+    scripted(("update_rfq", {"rfq": number, "status": "PRICING"}), "Waiting for your confirmation.")
+    aid = agent.chat([{"role": "user", "content": "move it to pricing again"}], OPERATOR)["actions"][0]["id"]
     with SessionLocal() as db:
         db.get(AssistantActionDB, aid).created_at = datetime.now(timezone.utc) - timedelta(hours=2)
         db.commit()

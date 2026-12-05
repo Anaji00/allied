@@ -103,8 +103,8 @@ export function GatesCard({ job }: { job: Job }) {
       <div className="grid gap-3 text-[13px]">
         {(g.needs_approver_set ?? g.approvers_set === false) && (
           <p role="alert" className="rounded-md border border-warn bg-warn-soft px-3 py-2 text-warn">
-            No engineers are named to approve yet, so nobody can approve a gate. An administrator names the approving engineers in the
-            server settings (ENGINEER_APPROVERS).
+            No approving engineers are set up yet, so nobody can approve a gate. Ask an administrator to add the approving engineers in
+            System setup.
           </p>
         )}
         {GATE.map(([n, title]) => {
@@ -288,7 +288,21 @@ function RecordPayment({ tranche, currency, onClose }: { tranche: Tranche; curre
         idem_key: `${tranche.id}-${form.paid_on}-${form.amount.trim() || tranche.amount}-${form.reference.trim()}`,
       }),
     onSuccess: (out) => {
-      toast.success(out?.duplicate ? 'That payment was already recorded.' : 'Payment recorded. Everything listed was updated.');
+      if (out?.duplicate) {
+        toast.success('That payment was already recorded.');
+      } else {
+        const effects = out?.effects ?? {};
+        const missed = Object.entries(effects)
+          .filter(([, v]) => v && typeof v === 'object' && (v as { ok?: boolean }).ok === false)
+          .map(([k]) => k.replace(/_/g, ' '));
+        if (missed.length > 0) {
+          toast.warning('Payment recorded, but some follow-ups were skipped', {
+            description: `Not updated: ${missed.join(', ')}.`,
+          });
+        } else {
+          toast.success('Payment recorded. Everything listed was updated.');
+        }
+      }
       void client.invalidateQueries({ queryKey: ['payments'] });
       onClose();
     },
@@ -333,13 +347,13 @@ function RecordPayment({ tranche, currency, onClose }: { tranche: Tranche; curre
               checked={form.draft_remittance}
               onChange={(e) => setForm({ ...form, draft_remittance: e.target.checked })}
             />
-            Write a remittance email to the vendor as a draft
+            Write a payment confirmation email to the vendor as a draft
           </label>
           <ul className="list-disc pl-5 text-xs text-muted-foreground">
             <li>The job packet and sales sheet</li>
             <li>monday, as a change waiting for a manager to send</li>
-            <li>The vendor’s ledger</li>
-            {form.draft_remittance && <li>A remittance draft for you to approve (not sent)</li>}
+            <li>The vendor’s payment history</li>
+            {form.draft_remittance && <li>A payment confirmation draft for you to approve (not sent)</li>}
           </ul>
         </div>
         <DialogFooter>
@@ -434,11 +448,11 @@ function PoPayments({ poId, label }: { poId: number; label: string }) {
 
 async function downloadLedger() {
   const res = await authFetch('/api/v1/payments/ledger.xlsx');
-  if (!res.ok) return toast.error('The ledger could not be made');
+  if (!res.ok) return toast.error('The payments sheet could not be made');
   const url = URL.createObjectURL(await res.blob());
   const a = document.createElement('a');
   a.href = url;
-  a.download = 'vendor-payments-ledger.xlsx';
+  a.download = 'vendor-payments.xlsx';
   a.click();
   URL.revokeObjectURL(url);
 }
@@ -458,7 +472,7 @@ export function PaymentsCard({ job }: { job: Job }) {
     >
       <div className="grid gap-3">
         <Button size="sm" variant="outline" className="justify-self-start" onClick={() => void downloadLedger()}>
-          Download the payments ledger (Excel)
+          Download the payments sheet (Excel)
         </Button>
         {pos.map((p) => (
           <PoPayments key={String(p.id)} poId={Number(p.id)} label={`${p.vendor}, PO ${p.po_number ?? p.id}`} />

@@ -351,6 +351,7 @@ def fuzzy_spans(folded: str, idx: List[int], name: str, loose: bool = False) -> 
         return []
     tol = (1 if len(core) < 10 else 2) + (1 if loose else 0)
     sound = _skeleton(core)
+    has_digit_name = any(ch.isdigit() for ch in core)
     tokens = [(m.group(), m.start(), m.end()) for m in re.finditer(r"[a-z0-9]+", folded)]
     found: List[Tuple[int, int, str]] = []
     n = len(words)
@@ -359,15 +360,17 @@ def fuzzy_spans(folded: str, idx: List[int], name: str, loose: bool = False) -> 
             if i + k > len(tokens):
                 break
             win = tokens[i:i + k]
+            if not has_digit_name and any(any(ch.isdigit() for ch in w[0]) for w in win):
+                continue                                                    # a number next to a name is never a part of the name ("Bo Smith 4,200": the 4 is the price's)
             s = "".join(w[0] for w in win)
             if s == core and k == n:
                 continue                                                    # written exactly: the exact matcher already has it
             d = _edit(s, core, tol + 3)
             if d <= tol or (len(sound) >= 4 and _skeleton(s) == sound and d <= min(3 if len(core) >= 10 else 2, max(2, -(-35 * len(core) // 100))) + (2 if loose else 0)):
                 found.append((idx[win[0][1]], idx[win[-1][2] - 1] + 1, name))
-        if all(len(w[0]) == 1 for w in tokens[i:i + 2]):                      # letters spread out: "N I B R O C K"
+        if all(len(w[0]) == 1 and (has_digit_name or not w[0].isdigit()) for w in tokens[i:i + 2]):      # letters spread out: "N I B R O C K"
             j = i
-            while j < len(tokens) and len(tokens[j][0]) == 1 and j - i < len(core) + 2:
+            while j < len(tokens) and len(tokens[j][0]) == 1 and (has_digit_name or not tokens[j][0].isdigit()) and j - i < len(core) + 2:
                 j += 1
             if j - i >= 4 and _edit("".join(w[0] for w in tokens[i:j]), core, tol) <= tol:
                 found.append((idx[tokens[i][1]], idx[tokens[j - 1][2] - 1] + 1, name))

@@ -27,10 +27,11 @@ type Contact = {
 /** The customers (or any kind of contact) as one simple list with search: who they are, who looks after them, what is open. */
 export function ContactsList({ kind }: { kind: 'customer' | 'vendor' | 'carrier' }) {
   const [q, setQ] = useState('');
+  const [limit, setLimit] = useState(100);
   const list = useQuery({
-    queryKey: ['contacts', kind, q],
+    queryKey: ['contacts', kind, q, limit],
     queryFn: async (): Promise<{ items: Contact[]; total: number } | null> => {
-      const res = await authFetch(`/api/v1/contacts?kind=${kind}&q=${encodeURIComponent(q)}&limit=100&sort=name`, {
+      const res = await authFetch(`/api/v1/contacts?kind=${kind}&q=${encodeURIComponent(q)}&limit=${limit}&sort=name`, {
         cache: 'no-store',
       }).catch(() => null);
       return res?.ok ? ((await res.json()) as { items: Contact[]; total: number }) : null;
@@ -116,7 +117,20 @@ export function ContactsList({ kind }: { kind: 'customer' | 'vendor' | 'carrier'
           </table>
         </div>
       )}
-      <p className="text-xs text-muted-foreground">{list.data.total} in all.</p>
+      <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+        <span>
+          Showing {list.data.items.length} of {list.data.total}.
+        </span>
+        {list.data.total > list.data.items.length && (
+          <button
+            type="button"
+            className="font-medium text-foreground underline underline-offset-2"
+            onClick={() => setLimit((n) => n + 100)}
+          >
+            Show more ({list.data.total - list.data.items.length} remaining)
+          </button>
+        )}
+      </div>
     </div>
   );
 }

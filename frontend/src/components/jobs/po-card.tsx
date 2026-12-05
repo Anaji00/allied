@@ -342,7 +342,7 @@ export function PurchaseOrders({ job }: { job: Job }) {
                 {p.status === 'DRAFT' && hasRole('MANAGER') && !(p.needs_admin && !hasRole('ADMIN')) && (
                   <Button
                     size="xs"
-                    disabled={act.isPending}
+                    disabled={act.isPending || !designApproved}
                     onClick={async () => {
                       if (await ask(`Approve this purchase order to ${p.vendor}? It gets its number now.`))
                         act.mutate({ po: p, what: 'approve' });

@@ -17,13 +17,15 @@ export function BoardTimeline({ board, items, onSelect }: { board: Board; items:
   const [by, setBy] = useState(dateColumns[0]?.id ?? '');
   const [today] = useState(() => Date.now());
   const column = dateColumns.find((c) => c.id === by) ?? dateColumns[0];
-  if (!column) return <EmptyState title="This board has no date column to lay out on a timeline" />;
+  if (!column)
+    return <EmptyState title="This board has no date column to lay out on a timeline">Use the Table view to see its rows.</EmptyState>;
 
   const rows = items
     .map((i) => ({ item: i, range: datesOf(i.values[column.id] ?? '') }))
     .filter((r): r is { item: Item; range: [string, string] } => Boolean(r.range))
     .sort((a, b) => a.range[0].localeCompare(b.range[0]));
-  if (rows.length === 0) return <EmptyState title={`No items have a date in ${column.title}`} />;
+  if (rows.length === 0)
+    return <EmptyState title={`No items have a date in ${column.title}`}>Use the Table view to see its rows.</EmptyState>;
 
   const start = Math.min(...rows.map((r) => at(r.range[0])));
   const end = Math.max(...rows.map((r) => at(r.range[1]))) + DAY;

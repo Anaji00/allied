@@ -87,7 +87,9 @@ def found(text: Any, names: Iterable[str], min_len: int = 4) -> List[str]:
 def _matcher():
     from app.core.container import get_entity_matcher
 
-    return get_entity_matcher()
+    m = get_entity_matcher()
+    m.check_and_reload_if_stale()
+    return m
 
 
 def vendor_names() -> List[str]:

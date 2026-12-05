@@ -437,7 +437,7 @@ function fromEvent(e: MondayEvent): InboxItem {
 
 const RANK: Record<Severity, number> = { critical: 0, warning: 1, info: 2 };
 
-const POLL = { refetchInterval: 30_000 } as const;
+const POLL = { refetchInterval: 60_000 } as const;
 
 /** Everything waiting on this person, newest first with critical items on top. */
 export function useInbox({ everyone = false } = {}) {

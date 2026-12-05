@@ -10,7 +10,7 @@
 |---|---|---|---|---|---|
 | Athish Singh | (blank) | (not shown) | Not in a people column. Quote-ledger board is named for him; "Athish to Follow" status on Engineering; named in owner notes as solutions engineer and gate approver | **admin** | clear (owner says admin) |
 | Doug Hamlin | (blank) | (not shown) | Not on any board I read. Owner notes: founder and CEO | **admin** | clear (owner says admin) |
-| Karissa Rakestraw | (blank) | (not shown) | Not on any monday board. Named as sales rep in the customer master and as office manager in owner notes | operator, owner to confirm | clear (person), guess (role) |
+| Karissa Rakestraw | (blank) | (not shown) | Not on any monday board. Named as sales rep in the customer master and as office manager in owner notes | **admin** (secretary; owner decision 4 Dec) | clear |
 | Paul Wang | paul.wang@alliedweldingsystems.com | (not shown) | Engineering Team Board, Engineer column (monday people data; 112 milestones in the backup); a note says Paul approved vendor photos | operator | clear |
 | Taras Zhurakovskyi | taras.zhurakovskyi@alliedweldingsystems.com | (not shown) | Engineering Team Board, Engineer column (65 milestones) | operator | clear |
 | J. Shane Flaherty ("Shane Flaherty" on the board) | j.shane.flaherty@alliedweldingsystems.com | (not shown) | Engineering Team Board, Engineer column (48 milestones); holds all 5 items "Sent for Review" | operator | clear |
@@ -37,9 +37,9 @@ Blank emails are kept blank. Do not guess them.
 
 ```csv
 name,email,role
-Athish Singh,,admin
-Doug Hamlin,,admin
-Karissa Rakestraw,,operator
+Athish Singh,alessionaji1+athish@gmail.com,admin
+Doug Hamlin,alessionaji1+doug@gmail.com,admin
+Karissa Rakestraw,,admin
 Paul Wang,paul.wang@alliedweldingsystems.com,operator
 Taras Zhurakovskyi,taras.zhurakovskyi@alliedweldingsystems.com,operator
 J. Shane Flaherty,j.shane.flaherty@alliedweldingsystems.com,operator
@@ -49,4 +49,4 @@ Erin Smith,erin.smith@alliedweldingsystems.com,operator
 Shawn Bettencourt,shawn.bettencourt@alliedweldingsystems.com,operator
 ```
 
-Notes for the import: Karissa's role is "operator, owner to confirm" (she may need more as office manager). Athish and Doug need emails before they can sign in. No one else is proposed as manager, because monday does not say anyone is.
+Notes for the import: Karissa is a secretary and the owner made her an administrator (4 Dec): that is three administrators, so the import warns; admin sees all money and can approve overrides, set passwords and add accounts. Athish and Doug need emails before they can sign in. No one else is proposed as manager, because monday does not say anyone is.

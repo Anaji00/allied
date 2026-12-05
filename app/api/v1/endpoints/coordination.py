@@ -624,6 +624,13 @@ def board_list(_user: dict = Depends(require_viewer)) -> List[Dict[str, Any]]:
     return [jobs_board.listing_entry()] + boards.boards()
 
 
+@boards_router.get("/status", summary="Is monday slow right now, when the boards were last read, and whether what is shown is a saved copy")
+def board_status(_user: dict = Depends(require_viewer)) -> Dict[str, Any]:
+    from app.services.coordination import boards
+
+    return boards.status()
+
+
 @boards_router.post("/{board_id}/items/{item_id}/owner", summary="Stage 'this person owns this item' for the next push to monday (nothing is sent)")
 def stage_item_owner(board_id: str, item_id: str, body: Dict[str, Any] = Body(...), user: dict = Depends(require_operator)) -> Dict[str, Any]:
     from app.services.coordination import owners

@@ -175,7 +175,7 @@ def test_anonymous_and_viewer_get_nothing_and_odd_query_values_are_never_a_crash
         assert client.get(base, headers=viewer).status_code == 403
         for q in ("destination=us&currency=usd", "destination=CA&currency=cad", "destination=U", "destination=USA", "destination=%EF%BC%B5%EF%BC%B3", "destination=&currency=",
                   "currency=U%00D", "currency=%C3%9F%C3%9F%C3%9F", "destination=US&destination=CA", "destination=%00%00", "currency=%E2%82%AC"):
-            assert _try_get(client, f"{base}?{q}", op) in (200, 400, 422), q
+            assert _try_get(client, f"{base}?{q}", op) in (200, 400, 403, 422), q          # 403: the commercial invoice prints PO prices, managers only
 
 
 # =============================================================== approval limit

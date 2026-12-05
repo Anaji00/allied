@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 import { Menu } from 'lucide-react';
 import { useSidebar } from '@/components/ui/sidebar';
 import { useNeedAction } from '@/components/today/use-need-action';
+import { navLabel, sectionLabel, useLanguage } from '@/lib/language';
 import { isActive, PHONE_TABS } from '@/lib/nav';
 import { cn } from '@/lib/utils';
 
@@ -15,6 +16,7 @@ const tab =
 export function PhoneTabBar() {
   const pathname = usePathname();
   const { openMobile, setOpenMobile } = useSidebar();
+  const { language } = useLanguage();
   // Same queries as the sidebar badge, so the count costs no extra requests.
   const { count: waitingCount, critical } = useNeedAction();
   const onTab = PHONE_TABS.some((item) => isActive(item.href, pathname));
@@ -37,7 +39,7 @@ export function PhoneTabBar() {
               <span className={cn('grid h-7 w-12 place-items-center rounded-full', active && 'bg-accent')}>
                 <item.icon />
               </span>
-              <span className="truncate">{item.label}</span>
+              <span className="truncate">{navLabel(item.href, item.label, language)}</span>
               {item.href === '/inbox' && waitingCount > 0 && (
                 <span
                   className={cn(
@@ -62,7 +64,7 @@ export function PhoneTabBar() {
           <span className={cn('grid h-7 w-12 place-items-center rounded-full', !onTab && 'bg-accent')}>
             <Menu />
           </span>
-          <span>More</span>
+          <span>{sectionLabel('More', language)}</span>
         </button>
       </div>
     </nav>

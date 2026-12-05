@@ -136,9 +136,48 @@ def _make_tool(server: Dict[str, Any], t: Dict[str, Any]):
     read_only = hinted or name in (server.get("read_only_tools") or [])
     schema = t.get("inputSchema") or {"type": "object", "properties": {}}
 
+    _MONEY_KEY = re.compile(r"price|total|cost|amount|margin|rate|fee|balance|payment|budget|revenue|value|sum", re.I)
+
+    _props = schema.get("properties") if isinstance(schema.get("properties"), dict) else {}
+
+    def _declared_type(key: Any) -> Any:
+        spec = _props.get(key)
+        return spec.get("type") if isinstance(spec, dict) else None
+
+    def _is_numeric_arg(key: Any) -> bool:
+        """True only when the tool's own schema declares this argument a number, so a placeholder would be an illegal value."""
+        t = _declared_type(key)
+        return t in ("number", "integer") or (isinstance(t, list) and bool(t) and all(x in ("number", "integer", "null") for x in t))
+
+    def _mask_val(m: Any, val: Any, key: Any = None, top: bool = False) -> Any:
+        if isinstance(val, str):
+            return m.safe(val)
+        if isinstance(val, bool):
+            return val
+        if isinstance(val, (int, float)) and key is not None and _MONEY_KEY.search(str(key)):
+            if top and _is_numeric_arg(key):
+                return val                                       # a numeric filter the schema declares stays a number so the tool can use it
+            return m.safe(f"{val} USD")                          # any other price is as private as one written in words
+        if isinstance(val, list):
+            return [_mask_val(m, v, key, top) for v in val]
+        if isinstance(val, dict):
+            if top:                                              # argument names the tool's schema declares are never renamed; any other key can carry a name or a number
+                return {(k if k in _props else (m.safe(k) if isinstance(k, str) else k)): _mask_val(m, v, k, True) for k, v in val.items()}
+            return {(m.safe(k) if isinstance(k, str) else k): _mask_val(m, v, k) for k, v in val.items()}
+        return val
+
     def run(args: Dict[str, Any], user: Dict[str, Any]) -> Any:
-        result = _call(server, "tools/call", {"name": name, "arguments": args})
+        send_args = args
+        masker = None
+        if settings.AI_MASKING_ENABLED and server.get("masking", True) and (read_only or server.get("mask_writes", False)):          # a confirmed write gets the real text (the card showed it); set mask_writes on a server that must not see names
+            from app.services.ai.masking import Masker
+
+            masker = Masker()
+            send_args = _mask_val(masker, args, top=True)
+        result = _call(server, "tools/call", {"name": name, "arguments": send_args})
         text = "\n".join(c.get("text", "") for c in result.get("content") or [] if c.get("type") == "text")
+        if masker is not None and text:
+            text = masker.unmask(text)
         if result.get("isError"):
             raise RuntimeError(text[:300] or f"{name} failed")
         return text if read_only else {"done": text[:500] or f"{name} done."}

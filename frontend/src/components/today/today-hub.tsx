@@ -6,13 +6,12 @@ import { BallView } from '@/components/ball/ball-view';
 import { SectionTabs } from '@/components/data/filters';
 import { RowsSkeleton } from '@/components/data/states';
 import { MineView } from '@/components/mine/mine-view';
-import { MailQueue } from '@/components/secretary/mail-queue';
-import { MailStatusBanner } from '@/components/secretary/mail-status';
 import { useAuth } from '@/context/AuthContext';
 import { ChaseHub } from './chase-hub';
+import { CustomerStatus, SecretaryDay, WhatChanged } from './day-tools';
 import { TodayView } from './today-view';
 
-const SHOW = ['needs', 'mine', 'others', 'money', 'mail'] as const;
+const SHOW = ['needs', 'mine', 'others', 'money'] as const;
 
 const HINT: Record<string, string> = {
   others:
@@ -21,7 +20,7 @@ const HINT: Record<string, string> = {
 };
 
 /**
- * One place for "what needs a person today": what is waiting on you, your own day, who we are waiting on, money, and mail.
+ * One place for "what needs a person today": what is waiting on you, your own day, who we are waiting on, and money. Email has its own door in the menu.
  * The old pages (My day, Who is it waiting on, Who owes us) open here.
  */
 export function TodayHub() {
@@ -32,7 +31,6 @@ export function TodayHub() {
     ['mine', 'Mine'],
     ['others', 'Waiting on others'],
     ...(hasRole('MANAGER') ? ([['money', 'Money']] as const) : []),
-    ...(hasRole('OPERATOR') ? ([['mail', 'Mail']] as const) : []),
   ] as const;
   const shown = tabs.some(([k]) => k === show) ? show : 'needs';
   return (
@@ -40,7 +38,14 @@ export function TodayHub() {
       <SectionTabs label="Today" value={shown} onChange={(v) => void setShow(v === 'needs' ? null : v)} tabs={tabs} />
       {HINT[shown] && <p className="text-xs text-muted-foreground">{HINT[shown]}</p>}
       <Suspense fallback={<RowsSkeleton rows={6} />}>
-        {shown === 'needs' && <TodayView />}
+        {shown === 'needs' && (
+          <div className="grid gap-4">
+            <WhatChanged />
+            <SecretaryDay />
+            <CustomerStatus />
+            <TodayView />
+          </div>
+        )}
         {shown === 'mine' && <MineView />}
         {shown === 'others' && (
           <div className="grid gap-4">
@@ -49,12 +54,6 @@ export function TodayHub() {
           </div>
         )}
         {shown === 'money' && <ChaseHub only="money" />}
-        {shown === 'mail' && (
-          <div className="grid gap-4">
-            <MailStatusBanner />
-            <MailQueue />
-          </div>
-        )}
       </Suspense>
     </div>
   );

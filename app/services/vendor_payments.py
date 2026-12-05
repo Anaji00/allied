@@ -61,7 +61,7 @@ def _check_file(db, file_id: Optional[int], what: str, po: Optional[PurchaseOrde
     if f is None or f.deleted_at:
         raise PaymentError(422, f"The {what} file is not on the server (upload it first, then give its number).")
     if not _belongs(db, f, po, job):
-        raise PaymentError(422, f"The {what} file does not belong to this job, its RFQ, this PO or this vendor's line, so it was not used.")
+        raise PaymentError(422, f"The {what} file does not belong to this PO or this vendor's line, so it was not used.")
     return int(file_id)
 
 

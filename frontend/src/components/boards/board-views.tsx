@@ -34,7 +34,8 @@ export function BoardKanban({
   const statusColumns = board.columns.filter((c) => c.labels);
   const [by, setBy] = useState(board.status_column);
   const column = statusColumns.find((c) => c.id === by) ?? statusColumns[0];
-  if (!column) return <EmptyState title="This board has no status column to lay out as cards" />;
+  if (!column)
+    return <EmptyState title="This board has no status column to lay out as cards">Use the Table view to see its rows.</EmptyState>;
 
   const labels = Object.keys(column.labels ?? {});
   // Labels removed from the column's settings can still be on items; they get a lane too, after monday's.
@@ -118,7 +119,8 @@ export function BoardCalendar({ board, items, onSelect }: { board: Board; items:
     return new Date(now.getFullYear(), now.getMonth(), 1);
   });
   const column = dateColumns.find((c) => c.id === by) ?? dateColumns[0];
-  if (!column) return <EmptyState title="This board has no date column to put on a calendar" />;
+  if (!column)
+    return <EmptyState title="This board has no date column to put on a calendar">Use the Table view to see its rows.</EmptyState>;
 
   const status: Column | undefined = board.columns.find((c) => c.id === board.status_column && c.labels);
   // Monday-first weeks covering the month.

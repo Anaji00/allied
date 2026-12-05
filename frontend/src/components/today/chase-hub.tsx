@@ -32,14 +32,17 @@ export function ChaseHub({ only }: { only: 'money' | 'others' }) {
   const kinds: readonly Type[] = only === 'money' ? ['money'] : ['quotes', 'vendors', 'delivery', 'reorders'];
   const type: Type = only === 'money' ? 'money' : typeParam === 'money' ? 'all' : typeParam;
   const on = (t: Type) => (only === 'money' ? t === 'money' : (type === 'all' && kinds.includes(t)) || type === t);
+  const otherTabs: readonly Type[] = ['all', 'quotes', 'vendors', 'delivery', 'reorders'];
   return (
     <div className="grid min-w-0 gap-4">
-      <SectionTabs
-        label="What to chase"
-        value={type}
-        onChange={(t) => void setType(t === 'all' ? null : t)}
-        tabs={TYPES.map((t) => [t, LABEL[t]] as const)}
-      />
+      {only === 'others' && (
+        <SectionTabs
+          label="What to chase"
+          value={type}
+          onChange={(t) => void setType(t === 'all' ? null : t)}
+          tabs={otherTabs.map((t) => [t, LABEL[t]] as const)}
+        />
+      )}
       {on('vendors') && (
         <>
           <VendorsLate hideEmpty={only === 'money' || type === 'all'} />
@@ -48,7 +51,7 @@ export function ChaseHub({ only }: { only: 'money' | 'others' }) {
       )}
       {on('money') && (
         <>
-          <PaymentsDue hideEmpty={only === 'money' || type === 'all'} />
+          <PaymentsDue hideEmpty={false} />
           <VendorPayments />
         </>
       )}

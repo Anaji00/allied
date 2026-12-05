@@ -130,13 +130,15 @@ export function Find() {
         </div>
       </section>
 
-      <Search
-        key={String(Boolean(settings.data))}
-        enabled={Boolean(settings.data?.search_enabled)}
-        loaded={Boolean(settings.data)}
-        onAdded={refresh}
-        defaults={settings.data}
-      />
+      {settings.data?.search_enabled && (
+        <Search
+          key={String(Boolean(settings.data))}
+          enabled={Boolean(settings.data?.search_enabled)}
+          loaded={Boolean(settings.data)}
+          onAdded={refresh}
+          defaults={settings.data}
+        />
+      )}
     </div>
   );
 }

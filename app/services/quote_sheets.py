@@ -17,7 +17,7 @@ from app.services import quote_sheet as qs
 from app.services.quote_sheet import QuoteError
 
 KIND = "quote_sheet"
-_ITEM_KEYS = ("description", "quantity", "unit_cost", "vendor", "origin", "weight", "item_id", "freight_override", "freight_note", "check", "confirmed_by", "confirmed_at")
+_ITEM_KEYS = ("description", "quantity", "unit_cost", "vendor", "origin", "origin_note", "weight", "item_id", "freight_override", "freight_note", "check", "confirmed_by", "confirmed_at")
 _MONEY_KEYS = ("unit_cost", "part_cost", "tariff", "weight", "freight_override", "freight_share", "subtotal", "tax", "total_cost", "options", "origin", "origin_source", "vendor", "freight_note")
 
 
@@ -87,6 +87,18 @@ def prefill(rfq_id: Any) -> Dict[str, Any]:
     return {"rfq_id": r["id"], "rfq_number": r.get("number"), "customer": r.get("customer"), "items": items}
 
 
+def _check_origin_overrides(items: List[Dict[str, Any]], user: Dict[str, Any]) -> None:
+    """The vendor's country decides the tariff. An origin typed on an item that differs from it needs a written reason AND a manager or administrator; without both, the vendor's country is used (see quote_sheet.compute)."""
+    if str(user.get("role") or "").upper() in ("MANAGER", "ADMIN"):
+        return
+    for n, it in enumerate(items, start=1):
+        if it.get("vendor") and it.get("origin") and str(it.get("origin_note") or "").strip():
+            theirs = qs.vendor_origin(it.get("vendor"))
+            typed = str(it.get("origin") or "").strip().upper().replace("-", "_")
+            if theirs and typed and theirs != typed:
+                raise QuoteError(403, f"Item {n}: the origin typed ({typed}) differs from the vendor's address ({theirs}). Only a manager or an administrator can keep a different origin, with the reason written on the item.")
+
+
 def _scrub(items: List[Dict[str, Any]], note: Any = "") -> None:
     """The descriptions (and the sheet note) may be printed for a customer: refuse a vendor's name, a hint of where it is made, or a cost."""
     from app.services import customer_quote
@@ -100,6 +112,7 @@ def _scrub(items: List[Dict[str, Any]], note: Any = "") -> None:
 def create(data: Dict[str, Any], user: Dict[str, Any]) -> Dict[str, Any]:
     items = _clean_items(data.get("items"))
     _scrub(items, data.get("note"))
+    _check_origin_overrides(items, user)
     calc = qs.compute(items, data.get("freight"))
     _check_links(data.get("rfq_id"), data.get("job_id"))
     body = {"kind": KIND, "v": 1, "items": items, "picks": {}, "approved": None, "note": str(data.get("note") or "")[:500], "history": [{"at": _now(), "by": user.get("email"), "what": "made"}]}
@@ -189,6 +202,7 @@ def update(sheet_id: int, data: Dict[str, Any], user: Dict[str, Any]) -> Dict[st
         body = _editable(row)
         items = _clean_items(data["items"]) if "items" in data else body["items"]
         _scrub(items, data.get("note") if "note" in data else body.get("note"))
+        _check_origin_overrides(items, user)
         before_freight = None if row.freight is None else f"{row.freight:f}"
         calc = qs.compute(items, data["freight"] if "freight" in data else before_freight)
         changed_prices = bool(body.get("picks")) and (items != body["items"] or before_freight != calc["freight"])
@@ -267,10 +281,12 @@ def pick(sheet_id: int, item: Any, multiplier: Any, user: Dict[str, Any], price:
             why = " ".join(str(note or "").split())
             if len(why) < 4:
                 raise QuoteError(422, "Write a short note saying why this price is changed by hand.")
+            from app.core.money import parse_amount
+
             try:
-                p = qs._q(Decimal(str(price).replace(",", "").replace("$", "").strip()))
-            except Exception:  # noqa: BLE001
-                raise QuoteError(422, "The price is not a number.")
+                p = qs._q(parse_amount(price, "price"))                                   # strict: 1,234.50 or 1234.50 only; "12,50" or "1,2" is never guessed (a decimal comma would be read as thousands)
+            except ValueError as exc:
+                raise QuoteError(422, str(exc))
             if not p.is_finite() or p <= 0 or p > Decimal(opt["price"]) * 3:
                 raise QuoteError(422, "The price must be above zero and no more than three times the chosen option.")
             below_cost = p < Decimal(it["total_cost"])

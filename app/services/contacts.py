@@ -75,7 +75,9 @@ def _vendors() -> List[Dict[str, Any]]:
             last[k] = max(last.get(k) or made, made) if made else last.get(k)
             openn[k] = openn.get(k, 0) + (1 if status in _PO_OPEN else 0)
     out = []
-    for vid, row in get_entity_matcher().vendors_cache.items():
+    matcher = get_entity_matcher()
+    matcher.check_and_reload_if_stale()
+    for vid, row in matcher.vendors_cache.items():
         k = _norm(row.get("vendor_name"))
         out.append({"kind": "vendor", "ref": str(vid), "name": row.get("vendor_name") or "", "email": row.get("email") or "", "phone": row.get("phone") or "", "contact": "",
                     "last_order_at": _iso(last.get(k)), "open_orders": openn.get(k, 0), "owner": ""})

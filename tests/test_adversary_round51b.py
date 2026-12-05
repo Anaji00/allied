@@ -208,7 +208,6 @@ def test_error_messages_and_the_openapi_examples_carry_no_seeded_money(api, clie
             assert not _has_secret(out.text), (role, q)
 
 
-@pytest.mark.xfail(strict=False, reason="ADV51b-P1 GET /purchase-orders/{id}/import-paperwork (the customs invoice and packing list facts) answers an OPERATOR with the PO's unit cost and total (the owner's rule of 26 Nov: an operator may draft and edit a PO but prices and totals come back null). The route is require_operator and builds the facts straight from the PO lines with no hide_po. The commercial invoice PDF beside it prints those prices too (customs needs them), so the question for the owner is whether operators may produce it. Fix: blank unit cost and totals in the JSON (and refuse the invoice PDF) for roles that cannot see PO money")
 def test_p1_the_import_paperwork_facts_show_an_operator_no_po_price(api, world):
     out = api("get", f"/purchase-orders/{world['po_id']}/import-paperwork", role="OPERATOR")
     assert out.status_code in (401, 403, 404, 422) or not _has_secret(_scan_body(out)), out.text[:300]
@@ -490,7 +489,6 @@ def test_verify_only_refuses_a_damaged_or_missing_backup(what):
     assert _backup_cli("--verify-only", str(f)).returncode == 1
 
 
-@pytest.mark.xfail(strict=False, reason="ADV51b-B1 `scripts/backup.py --keep 0` (or a negative number) makes the retention cutoff 'now', so the backup the run has JUST made and verified is pruned in the same run, and the script still prints 'Backup complete and verified' and exits 0: the operator ends with no backup. A typo or a cron line with --keep 0 silently destroys every backup. Fix: refuse --keep below 1 (or never prune the file just written)")
 @pytest.mark.parametrize("keep", ["0", "-1"], ids=_ID)
 def test_b1_a_keep_of_zero_never_deletes_the_backup_it_just_made(keep):
     db = _seed_scratch_db()
@@ -560,7 +558,6 @@ def test_a_customer_name_in_any_costume_never_leaves_in_a_vendor_or_forwarder_dr
             outbound_guard.enforce({"to": "sales@vendor-example.test", "subject": "Quote", "body": f"This is for {forms[fold]}, please quote.", "_audience": aud})
 
 
-@pytest.mark.xfail(strict=False, reason="ADV51b-G2 the outbound guard checks ONE direction: `problems()` returns [] unless the draft is vendor-side, so an email to a CUSTOMER that names the vendor ('We will source this from Nibrock, Inc. in China', 'Our supplier is NIBROCK') is allowed, at draft time (agent._propose) and at send time. The blind-shipment rule is both ways (vendor never sees the customer; customer never sees the vendor), and the quote PDF already scrubs vendor names (customer_quote.scrub_problems) but a typed or AI-written mail does not. Fix: for a customer-audience (or unknown external, non-vendor) draft run the same fold-tolerant search for every vendor name/alias/domain/email and refuse it with a plain sentence")
 @pytest.mark.parametrize("aud", ["customer", ""], ids=_ID)
 def test_g2_a_vendor_name_never_leaves_in_a_customer_draft(aud):
     from app.services import outbound_guard
@@ -699,7 +696,6 @@ def test_no_exported_text_cell_can_start_a_spreadsheet_formula(raw):
     assert "\n" not in out and "\r" not in out and "\t" not in out and "\x00" not in out
 
 
-@pytest.mark.xfail(strict=False, reason="ADV51b-X1 formula text that starts with a NON-BREAKING SPACE, a zero-width character or a full-width/other leading mark is only neutralised if the first visible character is one of = + - @; Excel and LibreOffice strip some leading invisible characters before deciding a cell is a formula, so '\\u00a0=1+1' or '\\u200b=cmd' reaches Sage/Excel as a formula. Fix: after folding, strip leading invisible/format characters (Cf, Zs) and then test the first character")
 @pytest.mark.parametrize("raw", [" =1+1", "​=1+1", "﻿=1+1", "⁠@SUM(1)", " +cmd"], ids=_ID)
 def test_x1_a_formula_hidden_behind_an_invisible_first_character_is_neutralised(raw):
     from app.services import sage_export_service as sx

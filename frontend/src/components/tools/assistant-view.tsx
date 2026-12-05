@@ -158,7 +158,7 @@ export function AssistantView() {
           ))}
           <section className="grid gap-2 rounded-lg border bg-card p-4" aria-label="Other tools">
             <h2 className="text-sm font-semibold">Other tools live where you use them</h2>
-            <ul className="grid gap-1 text-[13px]">
+            <ul className="grid gap-3 text-[13px]">
               {ELSEWHERE.map(([name, where, href]) => (
                 <li key={name}>
                   <a href={href} className="underline underline-offset-2">

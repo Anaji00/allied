@@ -243,9 +243,15 @@ def test_the_edit_endpoint_and_a_dictated_command_work_over_the_api(client, scri
     scripted(("save_email_draft", {"to": "sales@kws.test", "subject": "Photos", "body": "Please."}), "Saved.")
     out = client.post("/api/v1/assistant/voice-command", data={"transcript": "Draft an email to KWS asking for photos"}).json()
     aid = next(c["action_id"] for c in out["action_cards"] if c["kind"] == "draft")
-    r = client.patch(f"/api/v1/assistant/actions/{aid}", json={"changes": {"subject": "Photos before crating"}})
+    from app.models.db_models import AssistantActionDB
+
+    def ver():
+        with SessionLocal() as db:
+            return agent.draft_version(db.get(AssistantActionDB, aid))
+    assert client.patch(f"/api/v1/assistant/actions/{aid}", json={"changes": {"subject": "x"}}).status_code == 428          # an edit must say which copy it was made from
+    r = client.patch(f"/api/v1/assistant/actions/{aid}", json={"changes": {"subject": "Photos before crating"}, "version": ver()})
     assert r.status_code == 200 and r.json()["args"]["subject"] == "Photos before crating"
-    assert client.patch(f"/api/v1/assistant/actions/{aid}", json={"changes": {"to": ""}}).status_code == 400
+    assert client.patch(f"/api/v1/assistant/actions/{aid}", json={"changes": {"to": ""}, "version": ver()}).status_code == 400
 
 
 # ---------------------------------------------------------------------------

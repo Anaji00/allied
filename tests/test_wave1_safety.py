@@ -92,13 +92,13 @@ def test_an_edit_made_from_an_old_copy_is_refused_with_409_and_a_current_copy_is
     assert stale.status_code == 409 and "changed after you opened it" in stale.json()["detail"]
     with SessionLocal() as db:
         assert db.get(AssistantActionDB, aid).args["body"] == "Hello again"
-    assert client.patch(f"/api/v1/assistant/actions/{aid}", json={"changes": {"body": "No version given"}}, headers=H("OPERATOR")).status_code == 200      # the version is optional
+    assert client.patch(f"/api/v1/assistant/actions/{aid}", json={"changes": {"body": "No version given"}}, headers=H("OPERATOR")).status_code == 428      # the version is required: 428 tells the screen to send it
 
 
 def test_sending_a_draft_that_changed_since_it_was_read_is_refused_and_the_batch_lists_who_and_what(client):
     a, b = _draft("one"), _draft("two")
     va, vb = _version(client, a), _version(client, b)
-    client.patch(f"/api/v1/assistant/actions/{b}", json={"changes": {"body": "two, edited by someone else"}}, headers=H("OPERATOR"))
+    client.patch(f"/api/v1/assistant/actions/{b}", json={"changes": {"body": "two, edited by someone else"}, "version": vb}, headers=H("OPERATOR"))
     stale = client.post(f"/api/v1/assistant/actions/{b}", json={"confirm": False, "version": vb}, headers=H("OPERATOR"))
     assert stale.status_code == 409
     done = client.post("/api/v1/assistant/actions/batch", json={"ids": [a, b], "confirm": False, "versions": {a: va, b: vb}}, headers=H("OPERATOR")).json()

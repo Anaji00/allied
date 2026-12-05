@@ -2,6 +2,7 @@
 
 Hard blocks. A manager may override one with a written reason (audited). Only the people listed in ENGINEER_APPROVERS may approve (empty = nobody can until the owner sets it), nobody approves a gate on a job
 they drafted, and a decision is final unless a manager revokes it with a reason. Reading (`status_for`, `milestone_text`) never raises: a missing table reads as "no gate recorded"."""
+import threading
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -101,10 +102,13 @@ def drafters(db, job_id: int) -> List[str]:
     return [str(n).strip().lower() for n in names]
 
 
+_REQUEST_LOCK = threading.Lock()
+
+
 def request(job_id: int, gate: int, user: Dict[str, Any], po_id: Optional[int] = None, file_ids: Optional[List[int]] = None, drafted_by: Optional[str] = None) -> Dict[str, Any]:
     if gate not in (1, 2):
         raise GateError(422, "The gate is 1 or 2.")
-    with SessionLocal() as db:
+    with _REQUEST_LOCK, SessionLocal() as db:                                     # one request at a time: six quick presses make one open gate, not six
         _check_ids(db, job_id, po_id)
         g = _latest(db, job_id, gate, po_id)
         if g is not None and g.status in ("PENDING",) + PASSED:
@@ -140,17 +144,17 @@ def decide(gate_id: int, approve: bool, user: Dict[str, Any], note: str = "", jo
         db.refresh(g)
         out = _as_dict(g)
     if approve and out["gate"] == 2:
-        _gate2_passed(out["job_id"], user)
+        _gate2_passed(out["job_id"], user, out.get("po_id"))
     audit_log(action="GATE_APPROVED" if approve else "GATE_REJECTED", resource_type="ENGINEER_GATE", resource_id=str(gate_id), actor_email=email, actor_role=user.get("role", ""),
               detail=f"{GATE_NAMES.get(out['gate'])} on job {out['job_id']}: {'approved' if approve else 'rejected'}. {note or ''}"[:500])
     return out
 
 
-def _gate2_passed(job_id: int, user: Dict[str, Any]) -> None:
+def _gate2_passed(job_id: int, user: Dict[str, Any], po_id: Optional[int] = None) -> None:
     """Measurement photos approved: the payments that wait for Gate 2 become due."""
     from app.services import payments
 
-    payments.fire_for_job(job_id, "GATE2_APPROVED", user)
+    payments.fire_for_job(job_id, "GATE2_APPROVED", user, po_id=po_id)
 
 
 def override(job_id: int, gate: int, reason: str, user: Dict[str, Any], po_id: Optional[int] = None) -> Dict[str, Any]:
@@ -158,8 +162,10 @@ def override(job_id: int, gate: int, reason: str, user: Dict[str, Any], po_id: O
         raise GateError(403, "Only a manager can override a gate.")
     if len((reason or "").strip()) < 8:
         raise GateError(422, "An override needs a written reason (at least a short sentence).")
-    with SessionLocal() as db:
+    with _REQUEST_LOCK, SessionLocal() as db:
         _check_ids(db, job_id, po_id)
+        if (user.get("email") or "").strip().lower() in drafters(db, job_id):
+            raise GateError(403, "Nobody overrides a gate on a job they drafted. A manager or an administrator who did not draft it may.")
         g = _latest(db, job_id, gate, po_id)
         if g is None or g.status in PASSED:
             g = EngineerGateDB(job_id=job_id, po_id=po_id, gate=gate, file_ids=[], status="PENDING", requested_by=user.get("email"), requested_at=_now()) if g is None else g
@@ -171,7 +177,7 @@ def override(job_id: int, gate: int, reason: str, user: Dict[str, Any], po_id: O
         db.refresh(g)
         out = _as_dict(g)
     if gate == 2:
-        _gate2_passed(job_id, user)
+        _gate2_passed(job_id, user, po_id)
     audit_log(action="GATE_OVERRIDDEN", resource_type="ENGINEER_GATE", resource_id=str(out["id"]), actor_email=user.get("email", ""), actor_role=user.get("role", ""),
               detail=f"{GATE_NAMES.get(gate)} on job {job_id} overridden: {reason.strip()}"[:500])
     return out
@@ -194,7 +200,7 @@ def revoke(gate_id: int, reason: str, user: Dict[str, Any]) -> Dict[str, Any]:
     if out["gate"] == 2:
         from app.services import payments
 
-        payments.unfire_for_job(out["job_id"], "GATE2_APPROVED", user)           # what Gate 2's approval opened (the pre-ship payment) goes back to waiting unless it was already paid
+        payments.unfire_for_job(out["job_id"], "GATE2_APPROVED", user, po_id=out.get("po_id"))           # what Gate 2's approval opened (the pre-ship payment) goes back to waiting unless it was already paid
     audit_log(action="GATE_REVOKED", resource_type="ENGINEER_GATE", resource_id=str(gate_id), actor_email=user.get("email", ""), actor_role=user.get("role", ""), detail=f"Revoked: {reason.strip()}"[:500])
     return out
 

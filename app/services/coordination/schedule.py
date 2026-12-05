@@ -325,11 +325,28 @@ class CoordinationWorker:
             self._thread.join(timeout=timeout)
 
     def _step(self, name: str, fn) -> None:
+        from app.services.monday_client import MondayThrottled
+
         try:
             self.last[name] = {"at": alerts.now_local().isoformat(), "result": fn()}
+        except MondayThrottled as exc:                    # monday is limiting us: not an error, the step simply waits for the next round
+            self.last[name] = {"at": alerts.now_local().isoformat(), "skipped": str(exc)[:200]}
+            logger.info(f"Coordination {name} skipped: {exc}")
         except Exception as exc:  # noqa: BLE001 - the loop outlives any single failure
             self.last[name] = {"at": alerts.now_local().isoformat(), "error": f"{type(exc).__name__}: {exc}"}
             logger.exception(f"Coordination {name} failed: {exc}")
+
+    def _monday_calm(self, now: float) -> bool:
+        """The full read goes step by step with a short pause between steps; when monday has started limiting us, the rest of the round is dropped and the next full read is
+        put off until the cool-down is over (so there is no burst the moment it ends)."""
+        from app.services import monday_throttle
+
+        left = monday_throttle.remaining()
+        if left > 0:
+            self._next_sync = max(self._next_sync, time.monotonic() + left + 60)
+            return False
+        self._stop.wait(max(0.0, float(getattr(settings, "MONDAY_STEP_PAUSE_SECONDS", 3.0))))
+        return not self._stop.is_set()
 
     def _loop(self) -> None:
         while not self._stop.is_set():
@@ -344,12 +361,13 @@ class CoordinationWorker:
                     self._step("changes_mark", changes.changed)
                     self._next_change_check = now + changes.interval()
                 self._step("sync", projects.sync_projects)
-                self._step("vendor_sync", vendors.sync_vendor_board)
-                if settings.MONDAY_RFQ_BOARD_ID:
+                if self._monday_calm(now):
+                    self._step("vendor_sync", vendors.sync_vendor_board)
+                if settings.MONDAY_RFQ_BOARD_ID and self._monday_calm(now):
                     from app.services.coordination import autopilot
 
                     self._step("rfq_board", lambda: autopilot.run("rfq_board"))
-                if settings.MONDAY_REFERENCE_BOARD_IDS or settings.MONDAY_DOC_IDS:
+                if (settings.MONDAY_REFERENCE_BOARD_IDS or settings.MONDAY_DOC_IDS) and self._monday_calm(now):
                     from app.services.coordination import boards
 
                     self._step("reference_boards", boards.read_all_reference)

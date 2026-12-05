@@ -561,6 +561,121 @@ def retry(change_id: int) -> Dict[str, Any]:
         return _as_dict(row)
 
 
+class MissingVersion(ValueError):
+    """An edit that did not say which copy of the change it was made from (HTTP 428)."""
+
+
+class StaleChange(ValueError):
+    """The staged change was changed, pushed or skipped by someone else after the caller looked at it."""
+
+
+_MONEY_WORDS = ("price", "cost", "amount", "total", "margin", "invoice", "payment", "paid", "balance", "rate", "$", "usd", "fee", "markup")
+
+
+def _may_touch(row: MondayChangeDB, who: str, role: Optional[str]) -> None:
+    if role is not None and role not in ("MANAGER", "ADMIN") and (row.staged_by or "").strip().casefold() != (who or "").strip().casefold():
+        raise PermissionError("Only the person who staged this change, or a manager, can do that.")
+
+
+def unskip(change_id: int, who: str = "", role: Optional[str] = None) -> Dict[str, Any]:
+    """Put a skipped change back in the staged list. Only our own staging row changes; nothing is sent to monday. Same people as `skip`."""
+    with SessionLocal() as db:
+        row = db.get(MondayChangeDB, change_id)
+        if row is None:
+            raise LookupError("There is no such staged change.")
+        _may_touch(row, who, role)
+        if row.status != "SKIPPED":
+            raise ValueError("Only a skipped change can be put back.")
+        clash = (db.query(MondayChangeDB).filter(MondayChangeDB.status == "STAGED", MondayChangeDB.dedupe_key == row.dedupe_key,
+                                                 MondayChangeDB.id != row.id, MondayChangeDB.staged_by == row.staged_by).first())
+        if clash is not None:
+            raise ValueError(f"The same change is already waiting (number {clash.id}). Edit that one instead.")
+        won = (db.query(MondayChangeDB).filter(MondayChangeDB.id == change_id, MondayChangeDB.status == "SKIPPED")
+               .update({MondayChangeDB.status: "STAGED", MondayChangeDB.error: None, MondayChangeDB.updated_at: _now()}, synchronize_session=False))
+        db.commit()
+        if won != 1:
+            raise StaleChange("That change was changed by someone else a moment ago. Refresh and look again.")
+        db.refresh(row)
+        out = _as_dict(row)
+    audit_log("MONDAY_CHANGE_UNSKIPPED", "monday_changes", str(change_id), actor_email=who or "system")
+    return out
+
+
+def edit_staged(change_id: int, changes_in: Dict[str, Any], who: str = "", role: Optional[str] = None) -> Dict[str, Any]:
+    """Edit a waiting change's values before it is pushed. Only our own staging row changes; nothing is sent to monday (a push is still a
+    manager's act and still sends nothing while MONDAY_READ_ONLY is on). Cell values go through the same check as when they were staged.
+    The caller may pass `version` (the change's `updated_at` as they last saw it): if it moved, nothing is saved. Non-managers cannot
+    edit another person's change, and cannot set a money column."""
+    if not isinstance(changes_in, dict) or not changes_in:
+        raise ValueError("Nothing to change.")
+    seen = changes_in.get("version")
+    if seen in (None, ""):
+        raise MissingVersion("Send the `version` of this change as you last saw it (the `updated_at` of the change) with your edit, so you never overwrite someone else's edit.")
+    is_boss = role in ("MANAGER", "ADMIN")
+    with SessionLocal() as db:
+        row = db.get(MondayChangeDB, change_id)
+        if row is None:
+            raise LookupError("There is no such staged change.")
+        _may_touch(row, who, role)
+        if row.status != "STAGED":
+            raise ValueError("Only a waiting (staged) change can be edited.")
+        if seen is not None and str(seen) != (row.updated_at.isoformat() if row.updated_at else None):
+            raise StaleChange("This change was changed by someone else after you opened it. Refresh and edit again.")
+        before = row.updated_at
+        payload = dict(row.payload or {})
+
+        def clean_cells(raw: Any, new_row: bool) -> Dict[str, Any]:
+            if not isinstance(raw, dict) or len(raw) > 40:
+                raise ValueError("Give the cells as {column: value} (at most 40).")
+            out: Dict[str, Any] = {}
+            for k, v in raw.items():
+                col, val = check_cell(row.board_id, str(k), v, new_row=new_row)
+                if not is_boss and any(w in str(col.get("title", "")).casefold() for w in _MONEY_WORDS):
+                    raise PermissionError(f"Only a manager can change '{col.get('title')}', because it holds money.")
+                out[col["id"]] = val
+            return out
+
+        if row.kind == "update_columns":
+            cells = clean_cells(changes_in.get("columns") or {}, False)
+            if not cells:
+                raise ValueError("Nothing to change.")
+            payload["columns"] = {**(payload.get("columns") or {}), **cells}
+        elif row.kind == "post_update":
+            text = _strip_odd(str(changes_in.get("text") or ""))
+            if not text:
+                raise ValueError("The comment can't be empty.")
+            if len(text) > 4000:
+                raise ValueError("That comment is longer than 4,000 characters. Shorten it; it is not cut for you.")
+            payload["text"] = text
+        elif row.kind == "create_item":
+            if str(changes_in.get("item_name") or "").strip():
+                payload["item_name"] = _strip_odd(str(changes_in["item_name"]))[:255]
+            if isinstance(changes_in.get("fields"), dict):
+                payload["fields"] = {**(payload.get("fields") or {}), **clean_cells(changes_in["fields"], True)}
+        elif row.kind == "move_item":
+            gid = str(changes_in.get("group_id") or "").strip()
+            if not gid:
+                raise ValueError("Choose a group to move the row into.")
+            if not any(g["id"] == gid for g in _board(row.board_id).get("groups", [])):
+                raise ValueError("There is no such group on that board.")
+            payload["group_id"] = gid
+        else:
+            raise ValueError("This kind of staged change can't be edited here.")
+        values: Dict[Any, Any] = {MondayChangeDB.payload: payload, MondayChangeDB.updated_at: _now()}
+        if changes_in.get("summary"):
+            values[MondayChangeDB.summary] = _strip_odd(str(changes_in["summary"]))[:500]
+        won = (db.query(MondayChangeDB).filter(MondayChangeDB.id == change_id, MondayChangeDB.status == "STAGED", MondayChangeDB.updated_at == before)
+               .update(values, synchronize_session=False))      # not if a push, a skip or another edit got there first
+        db.commit()
+        if won != 1:
+            raise StaleChange("This change was sent, skipped or edited by someone else a moment ago. Refresh and look again.")
+        db.refresh(row)
+        out = _as_dict(row)
+    audit_log(action="MONDAY_CHANGE_EDITED", resource_type="MONDAY_CHANGE", resource_id=str(change_id),
+              actor_email=who or "app", actor_role=role or "OPERATOR", detail=f"Edited staged {out['kind']}")
+    return out
+
+
 def expire_old() -> int:
     """Staged changes nobody pushed for MONDAY_STAGE_DAYS days are dropped: monday will have moved on."""
     cutoff = _now() - timedelta(days=max(1, settings.MONDAY_STAGE_DAYS))

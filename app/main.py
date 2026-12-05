@@ -81,6 +81,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     from app.services.outbound_email_service import outbound_email_service
     logger.info(f"Outbound mail: {outbound_email_service.status()['detail']}")
 
+    # The last good copy of the monday boards, so the screens are not blank while monday is slow or right after a restart.
+    from app.services.coordination import boards as _boards
+    logger.info(f"Boards: {_boards.load_saved()} board(s) put back from the saved copy.")
+
     # Drains monday webhook retries and anything a restart interrupted.
     from app.services.monday_events import monday_inbox_worker
     monday_inbox_worker.start()
@@ -143,6 +147,15 @@ async def database_newer_than_app_middleware(request: Request, call_next):
 
 
 # Correlation ID Middleware — injects X-Correlation-ID into every request/response
+@app.middleware("http")
+async def monday_interactive_middleware(request: Request, call_next):
+    """A person's request never sleeps through monday's retries: one try, then the saved copy."""
+    from app.services import monday_throttle
+
+    with monday_throttle.interactive():
+        return await call_next(request)
+
+
 @app.middleware("http")
 async def correlation_id_middleware(request: Request, call_next):
     correlation_id = request.headers.get("X-Correlation-ID") or uuid.uuid4().hex[:12]

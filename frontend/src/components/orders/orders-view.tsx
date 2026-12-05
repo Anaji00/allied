@@ -106,19 +106,8 @@ export function OrdersView() {
         moreHint={hidden > 0 ? `${hidden} need you` : undefined}
         value={tab}
         onChange={(t) => void setTab(t === 'orders' ? null : t)}
-        tabs={SHOWN.map((t) => [t, label(t)] as const)}
+        tabs={([...SHOWN, 'emails', 'bills', 'suppliers'] as const).map((t) => [t, label(t)] as const)}
       />
-      {hidden > 0 && tab !== 'emails' && tab !== 'bills' && (
-        <button
-          type="button"
-          className="justify-self-start rounded-full border px-3 py-1 text-xs hover:bg-muted"
-          onClick={() => void setTab('emails')}
-        >
-          Needs a person: {emails > 0 ? `${emails} order email${emails === 1 ? '' : 's'}` : ''}
-          {emails > 0 && bills > 0 ? ', ' : ''}
-          {bills > 0 ? `${bills} supplier bill${bills === 1 ? '' : 's'}` : ''}
-        </button>
-      )}
       {tab === 'orders' && (
         <div className="flex gap-1.5" role="group" aria-label="How to show orders">
           {(
@@ -170,7 +159,21 @@ const col = columnHelper<Order>();
 
 /** Order totals in each order's own currency; mixed currencies are never added together. */
 function totalsByCurrency(rows: Order[]) {
-  return money(rows.reduce((n, o) => n + Number(o.total_revenue || 0), 0));
+  const by = new Map<string, number>();
+  for (const o of rows) {
+    const c = (o.currency || 'USD').toUpperCase();
+    by.set(c, (by.get(c) ?? 0) + Number(o.total_revenue || 0));
+  }
+  const fmt = (c: string, total: number) => (c === 'USD' ? money(total) : `${c} ${money(total)}`);
+  if (by.size === 0) return money(0);
+  if (by.size === 1) {
+    const [[c, total]] = Array.from(by.entries());
+    return fmt(c, total);
+  }
+  return Array.from(by.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([c, total]) => fmt(c, total))
+    .join(' · ');
 }
 const averageMargin = (rows: Order[]) => {
   const priced = rows.filter((o) => Number(o.total_revenue) > 0);
@@ -251,7 +254,7 @@ function OrderList() {
         );
       },
     }),
-    col.accessor('customer_name', { header: 'Customer', meta: { className: 'max-w-32 truncate' } }),
+    col.accessor('customer_name', { header: 'Customer', meta: { className: 'max-w-56 truncate' } }),
     col.accessor('archetype', { header: 'Type', meta: { hideBelow: '2xl' }, cell: (c) => ARCHETYPE[c.getValue() ?? ''] ?? '–' }),
     col.accessor('purchase_orders', {
       header: 'Vendors',
@@ -263,22 +266,25 @@ function OrderList() {
       meta: { align: 'right', footer: totalsByCurrency },
       cell: (c) => moneyNamed(c.getValue(), c.row.original.currency),
     }),
-    col.accessor('gross_margin_pct', {
-      header: 'Margin',
-      meta: { align: 'right', footer: (rows) => (hasRole('MANAGER') ? `avg ${averageMargin(rows)}` : '') },
-      cell: (c) => {
-        if (!hasRole('MANAGER')) return null;
-        if (!Number(c.row.original.total_expense)) return <span className="text-muted-foreground">no cost yet</span>;
-        const thin = Number(c.row.original.total_revenue) > 0 && Number(c.getValue()) < floor;
-        const loss = Number(c.row.original.total_revenue) > 0 && Number(c.getValue()) < 0;
-        return (
-          <span className={cn(thin && 'font-semibold text-bad')}>
-            {pct(c.getValue())}
-            {loss && <span className="ml-1.5 rounded-full bg-bad-soft px-1.5 py-0.5 text-[11px] font-medium text-bad">Loss</span>}
-          </span>
-        );
-      },
-    }),
+    ...(hasRole('MANAGER')
+      ? [
+          col.accessor('gross_margin_pct', {
+            header: 'Margin',
+            meta: { align: 'right', footer: (rows) => `avg ${averageMargin(rows)}` },
+            cell: (c) => {
+              if (!Number(c.row.original.total_expense)) return <span className="text-muted-foreground">no cost yet</span>;
+              const thin = Number(c.row.original.total_revenue) > 0 && Number(c.getValue()) < floor;
+              const loss = Number(c.row.original.total_revenue) > 0 && Number(c.getValue()) < 0;
+              return (
+                <span className={cn(thin && 'font-semibold text-bad')}>
+                  {pct(c.getValue())}
+                  {loss && <span className="ml-1.5 rounded-full bg-bad-soft px-1.5 py-0.5 text-[11px] font-medium text-bad">Loss</span>}
+                </span>
+              );
+            },
+          }),
+        ]
+      : []),
     col.accessor('status', {
       header: 'Status',
       cell: (c) => {
@@ -371,19 +377,16 @@ function OrderList() {
             .filter((s) => s.vendor_id !== 'STOCK')
             .map((s) => (
               <option key={s.vendor_id} value={s.vendor_id}>
-                {s.vendor_id}
+                {s.name || s.vendor_id}
               </option>
             ))}
         </select>
         <div className="ml-auto flex items-center gap-1">
           <SavedViews screen="orders" />
           {hasRole('OPERATOR') && <DownloadMenu list="orders" />}
-          <Button size="sm" variant="outline" className="ml-1" onClick={openCompare}>
-            Compare two drawings
-          </Button>
           {hasRole('OPERATOR') && (
             <Button size="sm" className="ml-1" onClick={() => setCreating(true)}>
-              <Plus /> New order <Kbd className="bg-transparent text-current opacity-60">N</Kbd>
+              <Plus /> New order
             </Button>
           )}
         </div>
@@ -437,7 +440,20 @@ function OrderList() {
                     <EmptyState
                       title={q || view !== 'all' || vendor ? 'No orders match' : 'No orders yet'}
                       action={
-                        q || view !== 'all' || vendor ? undefined : (
+                        q || view !== 'all' || vendor ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              void setQ(null);
+                              void setView(null);
+                              void setVendor(null);
+                              void setPage(null);
+                            }}
+                          >
+                            Clear search &amp; filters
+                          </Button>
+                        ) : (
                           <Link href="/orders?new=true" className="rounded-md border px-3 py-1.5 text-sm font-medium hover:bg-muted">
                             Add an order
                           </Link>
@@ -445,7 +461,7 @@ function OrderList() {
                       }
                     >
                       {q || view !== 'all' || vendor
-                        ? 'Try a shorter search or another filter.'
+                        ? 'Try clearing your search or filters to see all orders.'
                         : 'Orders appear here once an order email is read or an order is created.'}
                     </EmptyState>
                   }

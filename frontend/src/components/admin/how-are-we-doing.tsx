@@ -7,8 +7,10 @@ import { useAuth } from '@/context/AuthContext';
 import { authFetch } from '@/lib/api';
 import { refreshLog } from '@/lib/authlog';
 import { CashPerJob, UnbilledQueue } from './money-views';
+import { TidyUp } from './tidy-up';
 import { SuggestionCard } from '@/components/ai/suggestion-card';
 import { fetchVendorJobs } from '@/lib/opsApi';
+import { pageLink } from '@/lib/links';
 import { cn } from '@/lib/utils';
 
 type Tone = 'ok' | 'warn' | 'bad';
@@ -27,6 +29,7 @@ async function getJson<T>(path: string): Promise<T | null> {
 }
 
 const TONE: Record<Tone, string> = { ok: 'bg-ok', warn: 'bg-warn', bad: 'bg-bad' };
+const FROM_SERVER: Record<string, Tone> = { green: 'ok', amber: 'warn', red: 'bad', grey: 'warn' };
 const count = (n: number | null | undefined): Tone => (n == null ? 'warn' : n === 0 ? 'ok' : n >= 5 ? 'bad' : 'warn');
 
 function Dot({ tone }: { tone: Tone }) {
@@ -66,6 +69,22 @@ export function HowAreWeDoing() {
     queryFn: () => getJson<{ links?: AutoLink[] }>('/api/v1/automation/status'),
   });
 
+  // The server's own six numbers and trust lines (managers). When they arrive they replace the ones worked out here, so there is one source.
+  const leaderNums = useQuery({
+    queryKey: ['leader', 'numbers'],
+    enabled: hasRole('MANAGER'),
+    retry: false,
+    queryFn: () =>
+      getJson<{ numbers: { key: string; label: string; value: number | null; detail?: string; link?: string; tone: string }[] }>(
+        '/api/v1/leader/numbers',
+      ),
+  });
+  const leaderTrust = useQuery({
+    queryKey: ['leader', 'trust'],
+    enabled: hasRole('MANAGER'),
+    retry: false,
+    queryFn: () => getJson<{ items: { key: string; label: string; tone: string; text?: string }[] }>('/api/v1/leader/trust'),
+  });
   const narrative = useQuery({
     queryKey: ['ai', 'weekly-narrative'],
     enabled: hasRole('OPERATOR'),
@@ -83,7 +102,7 @@ export function HowAreWeDoing() {
   const a = att.data;
   const c = vendors.data?.counts;
   const late = c ? (c.late ?? 0) + (c.will_miss ?? 0) : null;
-  const numbers: { title: string; value: number | null | undefined; line: string; href: string }[] = [
+  const numbers: { title: string; value: number | null | undefined; line: string; href: string; tone?: Tone }[] = [
     {
       title: 'Orders late or slipping',
       value: late,
@@ -126,6 +145,15 @@ export function HowAreWeDoing() {
       : []),
   ];
 
+  const shownNumbers = leaderNums.data?.numbers?.length
+    ? leaderNums.data.numbers.map((n) => ({
+        title: n.label,
+        value: n.value,
+        line: n.detail ?? '',
+        href: pageLink(n.link ?? '/inbox'),
+        tone: FROM_SERVER[n.tone] ?? 'warn',
+      }))
+    : numbers;
   const find = (re: RegExp) => links.data?.links?.find((l) => re.test(`${l.key} ${l.label ?? ''}`));
   const mail = find(/mail|inbox/i);
   const monday = find(/monday/i);
@@ -177,6 +205,14 @@ export function HowAreWeDoing() {
       : { title: 'Sign-in', tone: 'ok', line: 'Signed in and renewing normally in this browser.' },
   ];
 
+  const shownTrust = leaderTrust.data?.items?.length
+    ? leaderTrust.data.items.map((i) => ({
+        title: i.label,
+        tone: FROM_SERVER[i.tone] ?? 'warn',
+        line: i.text ?? '',
+        todo: i.tone === 'grey' ? 'Not set up yet. Ask whoever looks after the server.' : undefined,
+      }))
+    : trust;
   return (
     <div className="grid gap-5">
       {narrative.data?.text && (
@@ -188,8 +224,8 @@ export function HowAreWeDoing() {
       <section className="grid gap-2" aria-label="Six numbers">
         <h2 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">How we are doing today</h2>
         <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-          {numbers.map((n) => {
-            const tone = count(n.value);
+          {shownNumbers.map((n) => {
+            const tone = n.tone ?? count(n.value);
             return (
               <li key={n.title}>
                 <Link href={n.href} className="grid h-full gap-1 rounded-lg border bg-card p-4 hover:bg-muted/40">
@@ -197,7 +233,7 @@ export function HowAreWeDoing() {
                     <span aria-hidden className={cn('size-2 rounded-full', TONE[tone])} /> {n.title}
                   </span>
                   <span className="text-3xl font-semibold tabular-nums">{n.value === undefined ? '…' : (n.value ?? '–')}</span>
-                  <span className="text-xs text-muted-foreground">{n.value === 0 ? 'All clear.' : n.line}</span>
+                  <span className="text-xs text-muted-foreground">{n.value === 0 && !n.tone ? 'All clear.' : n.line}</span>
                 </Link>
               </li>
             );
@@ -205,11 +241,12 @@ export function HowAreWeDoing() {
         </ul>
       </section>
       <UnbilledQueue />
+      <TidyUp />
       <CashPerJob />
       <section className="grid gap-2 rounded-lg border bg-card p-4" aria-label="Can I trust it">
         <h2 className="text-sm font-semibold">Can I trust it?</h2>
         <ul className="grid gap-3">
-          {trust.map((t) => (
+          {shownTrust.map((t) => (
             <li key={t.title} className="flex gap-3 text-[13px]">
               <Dot tone={t.tone} />
               <span className="grid gap-0.5">

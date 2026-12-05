@@ -51,35 +51,29 @@ const GROUPS: { name: string; entries: Entry[] }[] = [
     name: 'Setup and records',
     entries: [
       {
-        title: 'Lead engine',
-        line: 'Sales leads, follow-ups due today, and outreach drafts waiting for your OK.',
+        title: 'Sales & follow-ups',
+        line: 'Repeat orders, follow-ups due today, and outreach drafts waiting for your OK.',
         href: '/sales?tab=leads',
         minRole: 'OPERATOR',
       },
       { title: 'Required forms', line: 'Which forms each kind of job needs.', href: '/health?tab=forms', minRole: 'MANAGER' },
       { title: 'Job templates', line: 'The steps a new job starts with.', href: '/health?tab=templates', minRole: 'MANAGER' },
       { title: 'People and alerts', line: 'Accounts, who gets told, and the daily summary.', href: '/alerts' },
-      { title: 'Audit trail', line: 'Who did what, and when.', href: '/admin/audit', minRole: 'MANAGER' },
+      { title: 'Activity history', line: 'Who did what, and when.', href: '/admin/audit', minRole: 'MANAGER' },
     ],
   },
   {
-    name: 'Automation (rules, no AI)',
+    name: 'Automations',
     entries: [
       {
         title: 'Ready-made automations',
-        line: 'Switch a rule off, ask-first or automatic, and see what it would do today.',
+        line: 'Switch a rule off, ask-first or automatic, and see how often drafts were sent.',
         href: '/admin/automations',
-      },
-      {
-        title: 'Automation scorecard',
-        line: 'How often automatic drafts were sent or cancelled.',
-        href: '/admin/automations',
-        minRole: 'MANAGER',
       },
       { title: 'What runs by itself', line: 'Every automatic job and its mode.', href: '/health?tab=automation' },
       {
         title: 'monday changes waiting',
-        line: 'What is staged for monday, for a manager to send.',
+        line: 'Board edits waiting for a manager to review and send to monday.',
         href: '/health?tab=changes',
         minRole: 'OPERATOR',
       },
@@ -99,6 +93,10 @@ export function AdminHome() {
   const { hasRole } = useAuth();
   return (
     <div className="grid min-w-0 gap-5">
+      <p className="text-sm text-muted-foreground">
+        The back office. Anything under “Set these first” needs doing before the app can do its job; every card below opens the screen that
+        does one thing.
+      </p>
       <Nudge />
       <ControlStatus />
       <DatabaseCheck />

@@ -3,9 +3,10 @@
 import { parseAsStringLiteral, useQueryState } from 'nuqs';
 import { SectionTabs } from '@/components/data/filters';
 import { LeadsHome } from '@/components/leads/leads-home';
+import { SavingsCalculator, UpgradeProposal } from './leads-view';
 import { WearView } from './wear-view';
 
-const SECTIONS = ['leads', 'wear'] as const;
+const SECTIONS = ['leads', 'wear', 'calculators'] as const;
 
 /** Prospects and outreach, and equipment wear with replacement quotes: kept apart from the order work. */
 export function SalesHome() {
@@ -19,9 +20,17 @@ export function SalesHome() {
         tabs={[
           ['leads', 'Leads'],
           ['wear', 'Wear & quotes'],
+          ['calculators', 'Calculators'],
         ]}
       />
-      {tab === 'leads' ? <LeadsHome /> : <WearView />}
+      {tab === 'leads' && <LeadsHome />}
+      {tab === 'wear' && <WearView />}
+      {tab === 'calculators' && (
+        <div className="grid gap-6">
+          <SavingsCalculator />
+          <UpgradeProposal />
+        </div>
+      )}
     </div>
   );
 }

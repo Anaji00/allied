@@ -5,7 +5,7 @@ says so. No endpoint here can change that switch."""
 
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query, status
 
 from app.core.security import require_manager, require_operator, require_viewer
 from app.services import monday_push
@@ -37,6 +37,20 @@ def preview(ids: Optional[str] = Query(None, max_length=500, description="Comma-
     return monday_push.preview(_ids(ids), board_id)
 
 
+def _flag(body: Dict[str, Any], name: str) -> bool:
+    """A yes/no field: a real boolean, 0/1, or the exact words true/false. Any other text (\"no\", \"false \") is refused, never read as yes."""
+    v = body.get(name, False)
+    if v is None:
+        return False
+    if isinstance(v, bool):
+        return v
+    if v in (0, 1) and not isinstance(v, str):
+        return bool(v)
+    if isinstance(v, str) and v.strip().lower() in ("true", "false"):
+        return v.strip().lower() == "true"
+    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"{name} must be true or false.")
+
+
 @router.post("/push", summary="Send staged changes to monday (managers). Sends nothing while monday is read-only.")
 def push(body: Dict[str, Any] = Body(default={}), user: dict = Depends(require_manager)) -> Dict[str, Any]:
     ids = body.get("ids")
@@ -45,11 +59,11 @@ def push(body: Dict[str, Any] = Body(default={}), user: dict = Depends(require_m
     board = body.get("board_id")
     if board is not None and not (isinstance(board, str) and board.isdigit() and len(board) <= 20):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="board_id must be a board number.")
-    return monday_push.push(ids, who=user.get("email", ""), dry_run=bool(body.get("dry_run", False)), board_id=board, force=bool(body.get("force", False)))
+    return monday_push.push(ids, who=user.get("email", ""), dry_run=_flag(body, "dry_run"), board_id=board, force=_flag(body, "force"))
 
 
 @router.post("/changes/{change_id}/skip", summary="Drop a staged change without sending it")
-def skip(change_id: int, user: dict = Depends(require_operator)) -> Dict[str, Any]:
+def skip(change_id: int = Path(..., ge=1, le=2147483647), user: dict = Depends(require_operator)) -> Dict[str, Any]:
     try:
         return monday_push.skip(change_id, user.get("email", ""), role=user.get("role", "VIEWER"))
     except PermissionError as exc:
@@ -61,7 +75,7 @@ def skip(change_id: int, user: dict = Depends(require_operator)) -> Dict[str, An
 
 
 @router.post("/changes/{change_id}/retry", summary="Put a failed change back in the staged list")
-def retry(change_id: int, _user: dict = Depends(require_manager)) -> Dict[str, Any]:
+def retry(change_id: int = Path(..., ge=1, le=2147483647), _user: dict = Depends(require_manager)) -> Dict[str, Any]:
     try:
         return monday_push.retry(change_id)
     except LookupError as exc:
@@ -71,10 +85,40 @@ def retry(change_id: int, _user: dict = Depends(require_manager)) -> Dict[str, A
 
 
 @router.post("/changes/{change_id}/rebase", summary="After a conflict: keep this edit, made against what monday shows now (back to staged)")
-def rebase(change_id: int, _user: dict = Depends(require_manager)) -> Dict[str, Any]:
+def rebase(change_id: int = Path(..., ge=1, le=2147483647), _user: dict = Depends(require_manager)) -> Dict[str, Any]:
     try:
         return monday_push.rebase(change_id)
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+
+@router.post("/changes/{change_id}/unskip", summary="Put a skipped change back in the staged list")
+def unskip(change_id: int = Path(..., ge=1, le=2147483647), user: dict = Depends(require_operator)) -> Dict[str, Any]:
+    try:
+        return monday_push.unskip(change_id, user.get("email", ""), role=user.get("role", "VIEWER"))
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+    except monday_push.StaleChange as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+
+@router.patch("/changes/{change_id}", summary="Edit a waiting staged change before pushing it to monday (nothing is sent)")
+def edit_change(change_id: int = Path(..., ge=1, le=2147483647), body: Dict[str, Any] = Body(...), user: dict = Depends(require_operator)) -> Dict[str, Any]:
+    try:
+        return monday_push.edit_staged(change_id, body, who=user.get("email", ""), role=user.get("role", "VIEWER"))
+    except monday_push.MissingVersion as exc:
+        raise HTTPException(status_code=status.HTTP_428_PRECONDITION_REQUIRED, detail=str(exc))
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+    except monday_push.StaleChange as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))

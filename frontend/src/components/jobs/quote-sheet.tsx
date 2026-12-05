@@ -56,6 +56,8 @@ type Item = {
   confirmed_by?: string | null;
   freight_typed?: boolean;
   freight_note?: string | null;
+  /** Set when the typed origin differs from the vendor's country: the server's plain sentence. */
+  origin_conflict?: string | null;
 };
 type Sheet = {
   id: number;
@@ -93,8 +95,19 @@ export function QuoteSheetCard({ job }: { job: Job }) {
     queryFn: () => call<{ sheets: Row[] }>(`/?job_id=${encodeURIComponent(String(job.id))}`),
   });
   if (!hasRole('OPERATOR')) return null;
-  // The route is new: until the server has it, the card stays out of the way rather than showing an error.
-  if (list.error) return null;
+  const errStatus = (list.error as (Error & { status?: number }) | null)?.status;
+  if (list.error && errStatus === 404) return null;
+  if (list.error) {
+    return (
+      <section className="grid gap-2 rounded-lg border bg-card p-4" aria-label="Quote sheet">
+        <h2 className="text-sm font-semibold">Quote sheet</h2>
+        <p className="text-xs text-bad">Couldn’t load quote sheets. Try refreshing.</p>
+        <Button size="xs" variant="outline" className="justify-self-start" onClick={() => void list.refetch()}>
+          Try again
+        </Button>
+      </section>
+    );
+  }
   const sheets = list.data?.sheets ?? [];
   return (
     <section className="grid gap-3 rounded-lg border bg-card p-4" aria-label="Quote sheet">
@@ -169,7 +182,7 @@ function SheetView({ id, onChanged }: { id: number; onChanged: () => void }) {
   if (q.error || !q.data) return <p className="text-xs text-bad">{(q.error as Error | null)?.message ?? 'The sheet could not be read.'}</p>;
   const s = q.data;
   const locked = s.status === 'APPROVED';
-  const multipliers = s.items[0]?.options.map((o) => o.name) ?? [];
+  const multipliers = (s.items[0]?.options ?? []).map((o) => o.name);
   return (
     <div className="grid gap-3 text-[13px]">
       {s.reminder && <p className="rounded-md bg-info-soft px-3 py-2 text-xs">{s.reminder}</p>}
@@ -211,7 +224,7 @@ function SheetView({ id, onChanged }: { id: number; onChanged: () => void }) {
                   {s.can_see_costs && <td className="px-2 py-1.5 text-right tabular-nums">{usd(it.tariff)}</td>}
                   {s.can_see_costs && <td className="px-2 py-1.5 text-right tabular-nums">{usd(it.freight_share)}</td>}
                   {s.can_see_costs && <td className="px-2 py-1.5 text-right font-medium tabular-nums">{usd(it.total_cost)}</td>}
-                  {it.options.map((o) => {
+                  {(it.options ?? []).map((o) => {
                     const on = chosen === o.multiplier;
                     return (
                       <td key={o.name} className="px-2 py-1.5 text-right tabular-nums">
@@ -270,6 +283,12 @@ function SheetView({ id, onChanged }: { id: number; onChanged: () => void }) {
                       </Button>
                     )}
                     {it.picked === true && <span className="mt-0.5 block text-muted-foreground">A price is chosen</span>}
+                    {it.origin_conflict && (
+                      <span className="mt-0.5 block rounded bg-warn-soft px-1.5 py-1 text-warn">
+                        <span className="font-medium">Origin differs from the vendor’s country. </span>
+                        {it.origin_conflict}
+                      </span>
+                    )}
                   </td>
                 </tr>
               );
@@ -298,16 +317,22 @@ function SheetView({ id, onChanged }: { id: number; onChanged: () => void }) {
           </Button>
         )}
         {!locked && s.can_pick && (
-          <Button
-            size="sm"
-            disabled={!s.ready_to_approve || act.isPending}
-            title={s.ready_to_approve ? undefined : 'Every item needs a firm, confirmed, chosen price first'}
-            onClick={async () => {
-              if (await ask('Approve this quote sheet? It is locked after this.')) act.mutate({ path: `/${id}/approve` });
-            }}
-          >
-            {act.isPending && <Loader2 className="animate-spin" />} Approve the sheet
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              disabled={!s.ready_to_approve || act.isPending}
+              onClick={async () => {
+                if (await ask('Approve this quote sheet? It is locked after this.')) act.mutate({ path: `/${id}/approve` });
+              }}
+            >
+              {act.isPending && <Loader2 className="animate-spin" />} Approve the sheet
+            </Button>
+            {!s.ready_to_approve && (
+              <span className="max-w-prose text-xs text-muted-foreground">
+                Next step: confirm figures and choose a price for every item, then approve to unlock the Customer PDF.
+              </span>
+            )}
+          </div>
         )}
         {locked && (
           <>
@@ -352,11 +377,7 @@ function SheetView({ id, onChanged }: { id: number; onChanged: () => void }) {
               </DialogDescription>
             </DialogHeader>
             <Field label="Freight for the whole order, in dollars (blank if not known)">
-              <Input
-                inputMode="decimal"
-                value={editing.freight}
-                onChange={(e) => setEditing({ ...editing, freight: e.target.value.replace(/[^\d.]/g, '') })}
-              />
+              <Input inputMode="decimal" value={editing.freight} onChange={(e) => setEditing({ ...editing, freight: e.target.value })} />
             </Field>
             <Field label="Note">
               <Input value={editing.note} onChange={(e) => setEditing({ ...editing, note: e.target.value })} />
@@ -385,8 +406,10 @@ function SheetView({ id, onChanged }: { id: number; onChanged: () => void }) {
                 most three times the chosen option.
               </DialogDescription>
             </DialogHeader>
-            <Field label="Price for each, in dollars">
-              <Input inputMode="decimal" value={handPrice} onChange={(e) => setHandPrice(e.target.value.replace(/[^\d.]/g, ''))} />
+            <Field
+              label={Number(hand.quantity) > 1 ? `Total line price for all ${hand.quantity}, in dollars` : 'Total line price, in dollars'}
+            >
+              <Input inputMode="decimal" value={handPrice} onChange={(e) => setHandPrice(e.target.value)} />
             </Field>
             <Field label="Why (required)">
               <Input value={handNote} onChange={(e) => setHandNote(e.target.value)} />
@@ -441,6 +464,7 @@ type Draft = {
   weight: string;
   freight_override: string;
   freight_note: string;
+  origin_note: string;
 };
 const BLANK: Draft = {
   description: '',
@@ -451,10 +475,12 @@ const BLANK: Draft = {
   weight: '',
   freight_override: '',
   freight_note: '',
+  origin_note: '',
 };
 
 /** Start a sheet: type the items, or paste the vendor's quote and Jane's freight reply to read them. Everything read is checked by a person. */
 function NewSheet({ job, onClose, onMade }: { job: Job; onClose: () => void; onMade: (id: number) => void }) {
+  const { hasRole } = useAuth();
   const [items, setItems] = useState<Draft[]>([{ ...BLANK }]);
   const [quoteText, setQuoteText] = useState('');
   const [freightText, setFreightText] = useState('');
@@ -491,6 +517,8 @@ function NewSheet({ job, onClose, onMade }: { job: Job; onClose: () => void; onM
   });
   // The server needs a unit cost on every item when the sheet is saved; an unknown tariff or freight can stay blank, an unknown price cannot.
   const named = items.filter((x) => x.description.trim());
+  // Prices are never reformatted for the person; a figure the app cannot read is pointed out instead.
+  const badCost = items.some((x) => x.unit_cost.trim() !== '' && !(Number(x.unit_cost) >= 0));
   const ready =
     named.length > 0 &&
     named.every(
@@ -513,6 +541,7 @@ function NewSheet({ job, onClose, onMade }: { job: Job; onClose: () => void; onM
             unit_cost: x.unit_cost.trim(),
             ...(x.vendor.trim() ? { vendor: x.vendor.trim() } : {}),
             ...(x.origin ? { origin: x.origin } : {}),
+            ...(x.origin && x.origin_note.trim() ? { origin_note: x.origin_note.trim() } : {}),
             ...(x.weight.trim() ? { weight: x.weight.trim() } : {}),
             ...(x.freight_override.trim() ? { freight_override: x.freight_override.trim(), freight_note: x.freight_note.trim() } : {}),
             ...(read ? { check: 'needs a person to confirm' } : {}),
@@ -568,13 +597,13 @@ function NewSheet({ job, onClose, onMade }: { job: Job; onClose: () => void; onM
                   aria-label="Quantity"
                   inputMode="numeric"
                   value={x.quantity}
-                  onChange={(e) => set(i, { quantity: e.target.value.replace(/[^\d.]/g, '') })}
+                  onChange={(e) => set(i, { quantity: e.target.value })}
                 />
                 <Input
                   aria-label="Unit cost"
                   inputMode="decimal"
                   value={x.unit_cost}
-                  onChange={(e) => set(i, { unit_cost: e.target.value.replace(/[^\d.]/g, '') })}
+                  onChange={(e) => set(i, { unit_cost: e.target.value })}
                 />
                 <Input aria-label="Vendor" value={x.vendor} onChange={(e) => set(i, { vendor: e.target.value })} />
                 <NativeSelect aria-label="Made in" value={x.origin} onChange={(e) => set(i, { origin: e.target.value as Draft['origin'] })}>
@@ -586,7 +615,7 @@ function NewSheet({ job, onClose, onMade }: { job: Job; onClose: () => void; onM
                   aria-label="Total weight"
                   inputMode="decimal"
                   value={x.weight}
-                  onChange={(e) => set(i, { weight: e.target.value.replace(/[^\d.]/g, '') })}
+                  onChange={(e) => set(i, { weight: e.target.value })}
                 />
                 <Button
                   type="button"
@@ -597,6 +626,15 @@ function NewSheet({ job, onClose, onMade }: { job: Job; onClose: () => void; onM
                 >
                   <Trash2 />
                 </Button>
+                {x.origin && hasRole('MANAGER') && (
+                  <Input
+                    className="col-span-full"
+                    aria-label="Why the origin differs from the vendor’s country"
+                    placeholder="If this origin differs from the vendor’s country, say why (managers only)"
+                    value={x.origin_note}
+                    onChange={(e) => set(i, { origin_note: e.target.value })}
+                  />
+                )}
                 <details className="col-span-full text-xs text-muted-foreground">
                   <summary className="cursor-pointer">Type this item’s freight by hand (optional)</summary>
                   <div className="mt-1 grid gap-2 sm:grid-cols-[8rem_minmax(0,1fr)]">
@@ -605,7 +643,7 @@ function NewSheet({ job, onClose, onMade }: { job: Job; onClose: () => void; onM
                       placeholder="Freight, $"
                       inputMode="decimal"
                       value={x.freight_override}
-                      onChange={(e) => set(i, { freight_override: e.target.value.replace(/[^\d.]/g, '') })}
+                      onChange={(e) => set(i, { freight_override: e.target.value })}
                     />
                     <Input
                       aria-label="Why this freight share"
@@ -641,12 +679,7 @@ function NewSheet({ job, onClose, onMade }: { job: Job; onClose: () => void; onM
               {readFreight.isPending && <Loader2 className="animate-spin" />} Read the freight
             </Button>
             <Field label="Freight to the port (blank = not known yet)">
-              <Input
-                inputMode="decimal"
-                className="w-40"
-                value={freight}
-                onChange={(e) => setFreight(e.target.value.replace(/[^\d.]/g, ''))}
-              />
+              <Input inputMode="decimal" className="w-40" value={freight} onChange={(e) => setFreight(e.target.value)} />
             </Field>
           </div>
           {candidates.length > 0 && (
@@ -665,7 +698,9 @@ function NewSheet({ job, onClose, onMade }: { job: Job; onClose: () => void; onM
             Cancel
           </Button>
           {named.length > 0 && !ready && (
-            <span className="mr-auto self-center text-xs text-muted-foreground">Give the unit cost for every item first.</span>
+            <span className="mr-auto self-center text-xs text-muted-foreground">
+              {badCost ? 'A unit cost has to be digits and a point, for example 12.50.' : 'Give the unit cost for every item first.'}
+            </span>
           )}
           <Button disabled={!ready || make.isPending} onClick={() => make.mutate()}>
             {make.isPending && <Loader2 className="animate-spin" />} Make the sheet

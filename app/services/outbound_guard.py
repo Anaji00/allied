@@ -26,7 +26,7 @@ def audience_of(args: Dict[str, Any]) -> str:
     """The stricter of what the draft says and what its address shows: a vendor address makes it a vendor draft whatever it claims, and a draft tied to a job, RFQ or PO that has no audience and goes outside is guarded as a vendor draft."""
     from app.services.coordination import blind
 
-    aud = str(args.get("_audience") or "").strip().lower()
+    aud = str(args.get("_audience") or args.get("audience") or "").strip().lower()          # both spellings: a caller that says "audience" is believed too
     if aud in VENDOR_SIDE:
         return aud
     try:
@@ -58,7 +58,7 @@ _DIGIT_LOOKALIKES = ({ord("0"): "o", ord("1"): "i", ord("3"): "e", ord("4"): "a"
 
 def _with_digit_lookalikes(text: str) -> List[str]:
     """The text as written, and again with digits standing in for letters read as those letters ("0wens C0rning" -> "owens corning"), so a name typed with look-alike digits is still found."""
-    return [text] + [text.translate(m) for m in _DIGIT_LOOKALIKES if re.search(r"[A-Za-z][013457 8]|[013457 8][A-Za-z]", text)]
+    return [text] + [text.translate(m) for m in _DIGIT_LOOKALIKES if re.search(r"[A-Za-z][0134578]|[0134578][A-Za-z]", text)]
 
 
 def vendor_problems(args: Dict[str, Any]) -> List[str]:
@@ -149,8 +149,21 @@ def enforce_po(body: Any, line_texts: List[str], job_id: Any = None, subject: st
         raise ValueError(" ".join(found) + " It was not sent.")
 
 
+_PLAIN_TO = re.compile(r"^[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$")
+
+
+def plain_address(to: Any) -> str:
+    """The one plain address in `to`, or ValueError: a line break, a comma, a semicolon, a second address or a display name is never passed on to the mail service."""
+    text = str(to or "")
+    if not _PLAIN_TO.fullmatch(text.strip()) or len(text.strip()) > 254:
+        raise ValueError("The address must be one plain email address (no line breaks, no second address).")
+    return text.strip()
+
+
 def enforce(args: Dict[str, Any]) -> None:
     """Raises ValueError with the plain sentences when the draft may not go to a vendor or forwarder."""
+    if str(args.get("audience") or "").strip().lower() in VENDOR_SIDE and args.get("to") is not None:                      # a price request: the address is checked as well as the words
+        plain_address(args.get("to"))
     found = problems(args)
     if found:
         raise ValueError(" ".join(found))

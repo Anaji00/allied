@@ -25,6 +25,8 @@ function makeQueryClient() {
         // within this window they share one request instead of each polling.
         staleTime: 30_000,
         refetchOnWindowFocus: true,
+        // A hidden tab does not poll: monday is slow to answer and a screen nobody can see should not ask it.
+        refetchIntervalInBackground: false,
         // A 4xx will not fix itself on retry; a dropped connection might.
         retry: (count, error) => !(error instanceof ApiError && error.status < 500) && count < 2,
       },

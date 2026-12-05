@@ -78,7 +78,7 @@ const NAV_ALL: NavGroup[] = [
         hidden: true,
         href: '/jobs',
         label: 'Jobs',
-        description: 'Each job from the customer’s request to the shipment, as a board next to your monday boards',
+        description: 'Your jobs and their milestones, what is behind, and the monday boards, all on one page',
         icon: Route,
       },
       {
@@ -118,6 +118,13 @@ const NAV_ALL: NavGroup[] = [
         label: 'Projects',
         description: 'Milestones from monday, design documents to submit and review, and what is behind',
         icon: FolderKanban,
+      },
+      {
+        href: '/logistics',
+        hidden: true,
+        label: 'Shipping',
+        description: 'Shipments on the way, packing slips, and carrier freight prices',
+        icon: Ship,
       },
       {
         href: '/shipments',
@@ -205,7 +212,7 @@ const NAV_ALL: NavGroup[] = [
 const ALL = NAV_ALL.flatMap((group) => group.items);
 
 // The menu: seven doors. Every other page is still here (reached by the tabs on these pages, the search box and old links).
-const SEVEN = ['/inbox', '/jobs', '/orders', '/secretary/mail', '/contacts', '/boards', '/admin'].map((href) => ({
+const SEVEN = ['/inbox', '/jobs', '/orders', '/secretary/mail', '/contacts', '/admin'].map((href) => ({
   ...ALL.find((item) => item.href === href)!,
   hidden: false,
 }));
@@ -232,7 +239,7 @@ const TABBED: Record<string, string[]> = {
     '/admin/names',
     '/chat',
   ],
-  '/boards': ['/projects'],
+  '/jobs': ['/boards', '/projects'],
   '/contacts': ['/vendors'],
   '/orders': ['/rfqs'],
 };

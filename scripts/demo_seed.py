@@ -229,7 +229,7 @@ def _records(people: dict) -> None:
     maple = purchase_orders.create(j3["ref"], "Maple Fab Ltd", ops, lines=[{"description": "Mounting bracket per drawing OC-MB-07", "quantity": 4, "unit_cost": 40, "revision": "A"}])
     purchase_orders.update(maple["id"], {"vendor_email": "orders@maple-fab-demo.example.test"}, boss)
     purchase_orders.approve(maple["id"], boss)
-    purchase_orders.email_draft(maple["id"], ops)                   # waits for a reviewer (the demo manager and admin); nothing is sent
+    purchase_orders.email_draft(maple["id"], boss)                 # waits for a reviewer (the demo manager and admin); nothing is sent
 
     # 4. A quote that really is overdue (received 9 days ago), so the urgent alert and the RFQ screen agree. Made after the jobs so the job numbers stay 1, 2, 3.
     from datetime import datetime, timezone

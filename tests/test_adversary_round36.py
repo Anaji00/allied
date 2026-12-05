@@ -17,6 +17,7 @@ from tests.conftest import staff_token
 TAG = uuid.uuid4().hex[:5]
 ADMIN = {"email": f"admin36-{TAG}@alliedweldingsystems.com", "role": "ADMIN"}
 BOSS = {"email": f"boss36-{TAG}@alliedweldingsystems.com", "role": "MANAGER"}
+OTHER_BOSS = {"email": "other-" + BOSS["email"], "role": "MANAGER"}                          # a manager who did not draft the job: nobody overrides a gate on a job they drafted
 OPER = {"email": f"op36-{TAG}@alliedweldingsystems.com", "role": "OPERATOR"}
 CUSTOMER = f"Quillon Mills {TAG}"
 VENDOR = f"Nibrock{TAG} Fabrication"
@@ -161,7 +162,7 @@ def test_handoff_is_refused_until_gate_2_has_passed_and_a_manager_override_with_
     assert blocked.status_code == 409 and isinstance(blocked.json()["detail"], str)
     with pytest.raises(Exception):
         gates.override(j["id"], 2, "operator tries to pass the gate", OPER)
-    gates.override(j["id"], 2, "photos approved by phone, Athish confirmed", BOSS)
+    gates.override(j["id"], 2, "photos approved by phone, Athish confirmed", OTHER_BOSS)
     ok = _handoff(api, po["id"])
     assert ok.status_code == 200 and ok.json()["drafted"] is True
     with SessionLocal() as db:
@@ -175,7 +176,7 @@ def test_handoff_draft_never_names_the_customer_or_carries_prices_and_checks_the
     from app.services import gates
 
     po, j = _po_for_handoff()
-    gates.override(j["id"], 2, "photos approved by phone, Athish confirmed", BOSS)
+    gates.override(j["id"], 2, "photos approved by phone, Athish confirmed", OTHER_BOSS)
     ok = _handoff(api, po["id"], note="Please call Maria on arrival")
     assert ok.status_code == 200
     with SessionLocal() as db:
@@ -194,7 +195,7 @@ def test_h1_the_handoff_note_is_checked_for_prices():
     from app.services import follow_ups, gates
 
     po, j = _po_for_handoff()
-    gates.override(j["id"], 2, "photos approved by phone, Athish confirmed", BOSS)
+    gates.override(j["id"], 2, "photos approved by phone, Athish confirmed", OTHER_BOSS)
     from app.core.database import SessionLocal
     from app.models.db_models import AssistantActionDB
 

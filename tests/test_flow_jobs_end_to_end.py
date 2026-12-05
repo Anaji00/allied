@@ -104,8 +104,8 @@ def test_the_jobs_journey_from_rfq_to_packing_slip_over_http(api, monkeypatch):
     api("PATCH", f"/purchase-orders/{po['id']}", json={"lines": bigger}, role="OPERATOR", expect=400)          # the core of a line is frozen once approved
 
     # ---- 4. the vendor mail is only a DRAFT in the review queue; nothing is sent
-    api("PATCH", f"/purchase-orders/{po['id']}", json={"vendor_email": f"helen{TAG}@vendor-example.test"}, role="MANAGER")
-    queued = api("POST", f"/purchase-orders/{po['id']}/email-draft").json()
+    # the vendor list is the one source of the address: no typed address is needed (a different one would be refused)
+    queued = api("POST", f"/purchase-orders/{po['id']}/email-draft", role="MANAGER").json()
     assert queued["action_id"]
     with SessionLocal() as db:
         draft = db.get(AssistantActionDB, queued["action_id"])
@@ -123,7 +123,7 @@ def test_the_jobs_journey_from_rfq_to_packing_slip_over_http(api, monkeypatch):
     assert custom["incoterm"] == "FOB" and custom["lines"][0]["hts_code"]
     facts = api("GET", f"/purchase-orders/{po['id']}/import-paperwork", params={"destination": "US", "currency": "USD"}).json()
     assert facts["origins"] == ["China"] and facts["complete"] is True and any("China" in n for n in facts["notes"])
-    ci = api("GET", f"/purchase-orders/{po['id']}/commercial-invoice.pdf", params={"destination": "US", "currency": "USD"})
+    ci = api("GET", f"/purchase-orders/{po['id']}/commercial-invoice.pdf", role="MANAGER", params={"destination": "US", "currency": "USD"})
     pl = api("GET", f"/purchase-orders/{po['id']}/packing-list.pdf", params={"destination": "US", "currency": "USD"})
     ci_text, pl_text = _pdf_text(ci.content), _pdf_text(pl.content)
     assert po_no in ci_text and po_no in pl_text and "COMMERCIAL INVOICE" in ci_text
@@ -167,7 +167,7 @@ def test_the_jobs_journey_from_rfq_to_packing_slip_over_http(api, monkeypatch):
     assert any(row.get("sales_order_number") == so for row in staff_pos)                          # staff do see it
 
     po_pdf = _pdf_text(api("GET", f"/purchase-orders/{po['id']}/pdf", role="MANAGER").content)             # the PO PDF holds its prices: managers and administrators only
-    ci_after = _pdf_text(api("GET", f"/purchase-orders/{po['id']}/commercial-invoice.pdf", params={"destination": "US", "currency": "USD"}).content)
+    ci_after = _pdf_text(api("GET", f"/purchase-orders/{po['id']}/commercial-invoice.pdf", role="MANAGER", params={"destination": "US", "currency": "USD"}).content)
     pl_after = _pdf_text(api("GET", f"/purchase-orders/{po['id']}/packing-list.pdf", params={"destination": "US", "currency": "USD"}).content)
     with SessionLocal() as db:
         draft_after = db.get(AssistantActionDB, queued["action_id"])
@@ -264,7 +264,7 @@ def test_customs_after_send_china_to_canada_paperwork_and_who_may_do_what(api, m
     api("PATCH", f"/purchase-orders/{po['id']}", json={"terms": "Net 10"}, expect=400)                              # the commercial terms are not
     facts = api("GET", f"/purchase-orders/{po['id']}/import-paperwork", params={"destination": "CA", "currency": "CNY"}).json()
     assert facts["destination"] == "CA" and facts["currency"] == "CNY" and facts["origins"] == ["China"] and any("surtax" in n for n in facts["notes"])
-    invoice = _pdf_text(api("GET", f"/purchase-orders/{po['id']}/commercial-invoice.pdf", params={"destination": "CA", "currency": "CNY"}).content)
+    invoice = _pdf_text(api("GET", f"/purchase-orders/{po['id']}/commercial-invoice.pdf", role="MANAGER", params={"destination": "CA", "currency": "CNY"}).content)
     assert "CNY" in invoice and "Canada" in invoice and "COMMERCIAL INVOICE" in invoice
     api("GET", f"/purchase-orders/{po['id']}/import-paperwork", params={"destination": "US", "currency": "DOLLAR"}, expect=422)       # more than three letters
     api("GET", f"/purchase-orders/{po['id']}/import-paperwork", params={"destination": "US", "currency": "U5D"}, expect=400)

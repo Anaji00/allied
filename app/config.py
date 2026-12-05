@@ -175,11 +175,16 @@ class Settings(BaseSettings):
     MONDAY_PROJECTS_BOARD_ID: str = ""
     MONDAY_PROJECTS_LAYOUT: str = "subitems"
     # Full re-read of every board: a safety net once change checks are on.
-    PROJECTS_POLL_SECONDS: int = 3600
+    PROJECTS_POLL_SECONDS: int = 14400
     # A one-call check of each board's last change; only changed boards are read.
     # 0 turns it off (then boards are only read every PROJECTS_POLL_SECONDS).
-    MONDAY_CHANGE_CHECK_SECONDS: int = 90
-    MONDAY_CHANGE_CHECK_OFF_HOURS_SECONDS: int = 900
+    MONDAY_CHANGE_CHECK_SECONDS: int = 900
+    MONDAY_CHANGE_CHECK_OFF_HOURS_SECONDS: int = 3600
+    # The full read goes one step at a time: a short pause between steps and between boards, so it never arrives as a burst. A limit from monday (HTTP 429)
+    # starts one shared cool-down for every read; the boards screen shows the last saved copy meanwhile.
+    MONDAY_STEP_PAUSE_SECONDS: float = 3.0
+    MONDAY_BOARD_PAUSE_SECONDS: float = 1.0
+    BOARDS_CACHE_PATH: str = ""            # blank = boards_cache.json beside the database file (the last good copy of the monday boards)
     PROJECT_OWNER_COLUMN_ID: str = "person"
     PROJECT_DUE_COLUMN_ID: str = "date"
     PROJECT_STATUS_COLUMN_ID: str = "status"
@@ -372,10 +377,10 @@ class Settings(BaseSettings):
     WEBHOOK_SWEEP_SECONDS: int = 20
     # Allied's system, not monday, runs every automation; monday only holds
     # the job data. The board reader checks the trigger column this often
-    # through the API (300s = 288 calls a day of the 1,000 allowed on the
+    # through the API (3600s = 24 calls a day of the 1,000 allowed on the
     # cheaper plans) and spends no monday automation or integration actions.
     # Webhooks stay optional for instant reactions. 0 turns the reader off.
-    MONDAY_POLL_SECONDS: int = 300
+    MONDAY_POLL_SECONDS: int = 3600
 
     # Sage 50 US Accounting (ODBC & COM SDK)
     SAGE_ODBC_DSN: str = "Peachtree"

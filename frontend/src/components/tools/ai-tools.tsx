@@ -23,7 +23,7 @@ const LANGS = [
   ['zh', 'Mandarin'],
 ] as const;
 
-const SLOW = 'The model can take up to a minute.';
+const SLOW = 'This can take up to a minute.';
 
 /** Two columns on wide screens: what you give it, and what comes back. */
 function Split({ left, right }: { left: ReactNode; right: ReactNode }) {

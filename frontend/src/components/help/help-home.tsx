@@ -53,7 +53,7 @@ const TASKS: Task[] = [
   },
   {
     title: 'Record a payment to a vendor',
-    how: 'Open the job. In Payments to vendors, press Record a payment once. It updates the job, the ledger and writes a remittance draft.',
+    how: 'Open the job. In Payments to vendors, press Record a payment once. It updates the job, adds the payment to the payments sheet, and writes a payment-confirmation email for you to check.',
     href: '/boards?board=jobs',
     words: 'pay payment deposit 50% 20% vendor wire',
   },

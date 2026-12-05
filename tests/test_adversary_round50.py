@@ -744,7 +744,6 @@ def test_a_cut_import_never_turns_a_cut_off_address_into_a_wrong_valid_one(api):
     assert addr[:-1] not in _users()
 
 
-@pytest.mark.xfail(strict=False, reason="ADV50-P1 /alerts/contacts/paste cuts the pasted text at 200,000 characters without saying so, and an address cut inside its top-level domain ('Cut Person <x@alliedweldingsystems.co' with the 'm' lost) is still a valid address: a wrong alert recipient is saved, a real person is missed, and nobody is told the paste was cut. The account import survives because its role column is cut too. Fix: refuse a paste over the limit (413/422) or drop the last partial line and say 'the paste was cut after line N'")
 def test_p1_a_cut_paste_never_saves_a_cut_off_address(api):
     addr, text = _cut_text("paste")
     assert _paste(api, text, True).status_code in (200, 413, 422)

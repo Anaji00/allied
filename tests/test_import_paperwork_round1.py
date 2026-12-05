@@ -133,9 +133,13 @@ def test_the_paperwork_endpoints_are_staff_only_and_give_plain_errors(client, au
         assert client.get(f"/api/v1/purchase-orders/999999/{path}", headers=op).status_code == 404
     facts = client.get(f"/api/v1/purchase-orders/{po}/import-paperwork?destination=CA&currency=CNY", headers=op)
     assert facts.status_code == 200 and facts.json()["complete"] is True and facts.json()["destination"] == "CA"
-    for path in ("commercial-invoice.pdf", "packing-list.pdf"):
-        r = client.get(f"/api/v1/purchase-orders/{po}/{path}", headers=op)
-        assert r.status_code == 200 and r.headers["content-type"] == "application/pdf" and r.content.startswith(b"%PDF")
+    r = client.get(f"/api/v1/purchase-orders/{po}/packing-list.pdf", headers=op)
+    assert r.status_code == 200 and r.headers["content-type"] == "application/pdf" and r.content.startswith(b"%PDF")
+    assert client.get(f"/api/v1/purchase-orders/{po}/commercial-invoice.pdf", headers=op).status_code == 403            # it prints the PO prices: managers and administrators only (the 26 Nov rule)
+    mgr = _h("mgr-imp@alliedweldingsystems.com", "MANAGER")
+    ci = client.get(f"/api/v1/purchase-orders/{po}/commercial-invoice.pdf", headers=mgr)
+    assert ci.status_code == 200 and ci.headers["content-type"] == "application/pdf" and ci.content.startswith(b"%PDF")
+    assert all(ln.get("unit_cost") is None and ln.get("amount") is None for ln in facts.json()["lines"]) and facts.json()["total"] is None                # an operator sees the facts, never the PO prices
 
 
 def test_a_missing_currency_is_listed_not_assumed_and_the_date_is_the_approval_date():

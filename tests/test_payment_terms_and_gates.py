@@ -93,7 +93,8 @@ def engineer(monkeypatch):
     return {"email": "athish@allied.test", "role": "OPERATOR"}
 
 
-def test_with_no_approver_list_nobody_can_approve():
+def test_with_no_approver_list_nobody_can_approve(monkeypatch):
+    monkeypatch.setattr(settings, "ENGINEER_APPROVERS", "")           # never depend on the machine's .env
     job_id, _ = _po()
     g = gates.request(job_id, 1, {"email": "ops@allied.test", "role": "OPERATOR"})
     assert gates.approvers() == []

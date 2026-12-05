@@ -62,6 +62,10 @@ def scrub_problems(pairs: List[tuple], vendors: Any = ()) -> List[str]:
         hits = blind.found(text, names, min_len=3)
         folded = redaction.fold(text)                                                # the same fold as the drawing check: spaces, dots and invisible letters do not hide a name
         hits += [n for n in names if n not in hits and len(redaction.fold(n)) >= 4 and not redaction.fold(n).startswith("allied") and redaction.fold(n) in folded]
+        from app.services.ai.masking import _fold_map, fuzzy_spans
+
+        fmap, fidx = _fold_map(text)
+        hits += [n for n in names if n not in hits and fuzzy_spans(fmap, fidx, n, loose=True)]                       # a misspelt or sound-alike vendor name ("Nibrok", "Nye brock") is caught too
         word = _ORIGIN_COST.search(re.sub(r"[\u200b-\u200f\u2060\ufeff]", "", text))
         if hits:
             out.append(f"{label} names a vendor ({', '.join(sorted(set(hits))[:3])}). A customer is never told who makes the part: take the name out.")

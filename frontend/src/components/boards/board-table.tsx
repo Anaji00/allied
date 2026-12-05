@@ -61,7 +61,7 @@ export function groupByColumn(board: Board, items: Item[], columnId: string): [G
   const column = board.columns.find((c) => c.id === columnId);
   if (!column) return groupsOf(board, items);
   const valuesOf = (i: Item) => {
-    const v = (i.values[columnId] ?? '').trim();
+    const v = String(i.values[columnId] ?? '').trim();
     return v
       ? v
           .split(',')

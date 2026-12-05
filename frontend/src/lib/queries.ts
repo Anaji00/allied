@@ -23,7 +23,7 @@ export function useHealth() {
     queryKey: ['health'],
     queryFn: async () => (await ok(api.GET('/api/v1/health'))) as Health,
     enabled: isAuthenticated,
-    refetchInterval: 30_000,
+    refetchInterval: 60_000,
   });
 }
 

@@ -725,7 +725,10 @@ function Accounts() {
   return (
     <div className="grid gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <p className="text-sm text-muted-foreground">Who can sign in, and what they can do. Changes apply to their very next click.</p>
+        <p className="text-sm text-muted-foreground">
+          Who can sign in, and what they can do. Changes apply to their very next click. A new person cannot sign in until you open them and
+          set their first password.
+        </p>
         <span className="ml-auto flex flex-wrap items-center gap-2">
           <AddStaffAccounts />
           <Button size="sm" onClick={() => setAdding(true)}>
@@ -791,7 +794,9 @@ function UserForm({ user }: { user: User }) {
           ? `${user.full_name} can no longer sign in`
           : body.is_active
             ? `${user.full_name} can sign in again`
-            : 'Saved',
+            : body.new_password
+              ? 'Password set. Give it to them in person, not by email.'
+              : 'Saved',
       );
       setPassword('');
       setConfirmDisable(false);

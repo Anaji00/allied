@@ -96,7 +96,7 @@ def test_the_vendor_master_decides_the_origin_by_the_whole_name_and_an_item_can_
     assert q.vendor_origin("Supereal") is None and q.vendor_origin("Somebody Else") is None                 # a part of a name is not the vendor
     auto = q.compute([{"description": "a", "quantity": 1, "unit_cost": "100", "vendor": "Zibo Supereal Industrial Ceramic Co. Ltd"}], "0")["items"][0]
     assert auto["origin"] == "NON_US" and auto["origin_source"] == "the vendor's address" and auto["tariff"] == "37.50"
-    forced = q.compute([{"description": "a", "quantity": 1, "unit_cost": "100", "vendor": "Zibo Supereal Industrial Ceramic Co. Ltd", "origin": "US"}], "0")["items"][0]
+    forced = q.compute([{"description": "a", "quantity": 1, "unit_cost": "100", "vendor": "Zibo Supereal Industrial Ceramic Co. Ltd", "origin": "US", "origin_note": "stock held in Houston"}], "0")["items"][0]
     assert forced["origin"] == "US" and forced["tariff"] == "0.00" and forced["origin_source"] == "set on the item"
 
 

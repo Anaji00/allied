@@ -35,7 +35,8 @@ export type Job = JobRow & {
   checks?: { key: string; level: 'warn' | 'info'; text: string }[];
   /** One entry per stage, in order, with the date it was reached and, on the first unfinished one, why it is stuck. */
   stages?: { stage: string; done: boolean; entered_at?: string | null; by?: string | null; blocked_reason?: string | null }[];
-  next_steps?: { key: string; text: string }[];
+  /** `action`, when the server sends one, is the step done in one press: a method, a path and an optional body. */
+  next_steps?: { key: string; text: string; action?: { label: string; method: string; path: string; body?: unknown } | null }[];
   customer_reference?: string | null;
   rfq?: { id: number; number: string; status?: string } | null;
   research?: { id: number | string; title: string; url?: string; note?: string; at?: string; source?: string }[];

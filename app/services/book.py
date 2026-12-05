@@ -62,7 +62,7 @@ def _plain_text(kind: str, field: str, ctype: str, v: Any) -> str:
     if ctype == "date" or field in ("promised_on", "due"):
         try:
             d = _date.fromisoformat(str(v)[:10])
-            return f"{d.strftime('%a')} {d.day} {d.strftime('%b')}" + (f" {d.year}" if d.year != _date.today().year else "")
+            return f"{d.strftime('%a')} {d.day} {d.strftime('%b')}" + (f" {d.year}" if d.year != business_today().year else "")
         except ValueError:
             return str(v)
     if field in ("total_revenue", "total"):
@@ -125,6 +125,7 @@ def _late(kind: str, data: Dict[str, Any]) -> bool:
     return kind == "job" and not b.get("resolved") and (b.get("days_waiting") or 0) > LATE_DAYS and data.get("stage") != "CLOSED"
 
 
+from app.core.clock import business_today
 from app.services import monday_state  # noqa: E402
 
 

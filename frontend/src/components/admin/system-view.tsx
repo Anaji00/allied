@@ -581,7 +581,7 @@ function Monday() {
         stats: Record<string, number>;
         events: Event[];
       },
-    refetchInterval: 30_000,
+    refetchInterval: 60_000,
   });
   const setup = useQuery({
     queryKey: ['monday', 'setup'],

@@ -1,5 +1,6 @@
 'use client';
 
+import { InlineCell } from '@/components/data/inline-cell';
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -260,8 +261,14 @@ function Jobs({
         );
       },
     }),
-    col.accessor('expected', { header: 'Vendor says', cell: (x) => day(x.getValue()) }),
-    col.accessor('need_by', { header: 'Must ship by', cell: (x) => day(x.getValue()) }),
+    col.accessor('expected', {
+      header: 'Vendor says',
+      cell: (x) => <DateCell job={x.row.original} field="promised_on" label="the vendor’s promised ship date" shown={day(x.getValue())} />,
+    }),
+    col.accessor('need_by', {
+      header: 'Must ship by',
+      cell: (x) => <DateCell job={x.row.original} field="need_by" label="the date it must ship by" shown={day(x.getValue())} />,
+    }),
     col.accessor('slack_days', {
       header: 'Days to spare',
       meta: {
@@ -407,6 +414,25 @@ function Jobs({
       </div>
       {canEdit && <AddJob open={adding} onOpenChange={setAdding} onAdded={(jid) => void setId(jid).then(() => setShow('all'))} />}
     </div>
+  );
+}
+
+/** A date on a vendor order that an operator can change where it sits. A later promise counts as a slip on the vendor's score, which the server works out. */
+function DateCell({ job, field, label, shown }: { job: Job; field: 'promised_on' | 'need_by'; label: string; shown: string }) {
+  const client = useQueryClient();
+  const { hasRole } = useAuth();
+  if (!hasRole('OPERATOR')) return <>{shown}</>;
+  return (
+    <InlineCell
+      type="date"
+      label={label}
+      value={String((field === 'promised_on' ? job.promised_on : job.need_by) ?? '').slice(0, 10)}
+      shown={shown}
+      save={async (text) => {
+        await updateVendorJob(job.id, { [field]: text });
+        void client.invalidateQueries({ queryKey: ['vendors'] });
+      }}
+    />
   );
 }
 

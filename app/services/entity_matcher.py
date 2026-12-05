@@ -55,59 +55,70 @@ class EntityMatcher:
 
         self.load_catalogs()
 
+    def _stamp(self, p: Path) -> Optional[Tuple[int, int]]:
+        """(modification time in ns, size) of a catalogue file, or None when it is not there."""
+        try:
+            st = p.stat()
+            return (st.st_mtime_ns, st.st_size)
+        except Exception:  # noqa: BLE001
+            return None
+
     def check_and_reload_if_stale(self) -> bool:
-        """Checks if any master CSV/JSON file on disk has been updated since last load."""
+        """Re-reads the master files when any of them CHANGED on disk since the last good load (a different time or size, so a restored older file counts too).
+        A file that cannot be read leaves the last good catalogues in place and is reported once per change; the next edit is tried again."""
         stale = False
         for p in [self.items_path, self.customers_path, self.vendors_path, self.alias_path]:
             if p and p.exists():
-                try:
-                    mtime = p.stat().st_mtime
-                    if mtime > self._last_loaded_mtimes.get(str(p), 0):
-                        stale = True
-                        break
-                except Exception:
-                    pass
-        if stale:
+                stamp = self._stamp(p)
+                if stamp is not None and self._last_loaded_mtimes.get(str(p)) != stamp:
+                    stale = True
+                    break
+        if not stale:
+            return False
+        marker = tuple(self._stamp(p) for p in [self.items_path, self.customers_path, self.vendors_path, self.alias_path] if p)
+        if getattr(self, "_failed_marker", None) == marker:
+            return False                                              # this exact set of files already failed to load: do not re-read them on every call
+        try:
             self.load_catalogs()
-            return True
-        return False
+        except Exception as exc:  # noqa: BLE001 - the last good lists stay; a half-saved file must never empty or half-replace them
+            if getattr(self, "_failed_marker", None) != marker:
+                self._failed_marker = marker
+                logger.error(f"Master files changed but could not be reloaded ({type(exc).__name__}: {str(exc)[:160]}); the last good lists are still in use.")
+            return False
+        return True
 
     def load_catalogs(self) -> None:
-        """Loads all CSV and JSON catalogs into memory."""
-        self._last_loaded_mtimes = {}
-        for p in [self.items_path, self.customers_path, self.vendors_path, self.alias_path]:
-            if p and p.exists():
-                try:
-                    self._last_loaded_mtimes[str(p)] = p.stat().st_mtime
-                except Exception:
-                    pass
+        """Loads all CSV and JSON catalogs into memory: everything is read into new tables first and swapped in together, so a file that fails (or an empty vendor
+        file replacing a list that had vendors) changes nothing."""
+        paths = [self.items_path, self.customers_path, self.vendors_path, self.alias_path]
+        stamps = {str(p): self._stamp(p) for p in paths if p and p.exists()}
 
-        # Load items
+        items, customers, vendors, aliases = self.items_cache, self.customers_cache, self.vendors_cache, self.alias_dict
         if self.items_path.exists():
-            with open(self.items_path, mode="r", encoding="utf-8") as f:
-                reader = csv.DictReader(f)
-                self.items_cache = {row["item_id"]: row for row in reader}
-            logger.info(f"Loaded {len(self.items_cache)} items into memory")
-
-        # Load customers
+            with open(self.items_path, mode="r", encoding="utf-8-sig", newline="") as f:
+                items = {row["item_id"]: row for row in csv.DictReader(f)}
         if self.customers_path.exists():
-            with open(self.customers_path, mode="r", encoding="utf-8") as f:
-                reader = csv.DictReader(f)
-                self.customers_cache = {row["customer_id"]: row for row in reader}
-            logger.info(f"Loaded {len(self.customers_cache)} customers into memory")
-
-        # Load vendors
+            with open(self.customers_path, mode="r", encoding="utf-8-sig", newline="") as f:
+                customers = {row["customer_id"]: row for row in csv.DictReader(f)}
         if self.vendors_path.exists():
-            with open(self.vendors_path, mode="r", encoding="utf-8") as f:
-                reader = csv.DictReader(f)
-                self.vendors_cache = {row["vendor_id"]: row for row in reader}
-            logger.info(f"Loaded {len(self.vendors_cache)} vendors into memory")
-
-        # Load alias dictionary
+            with open(self.vendors_path, mode="r", encoding="utf-8-sig", newline="") as f:
+                vendors = {row["vendor_id"]: row for row in csv.DictReader(f)}
+            if not vendors and self.vendors_cache:
+                raise ValueError("The vendor file is empty; the last vendor list is kept.")
         if self.alias_path.exists():
-            with open(self.alias_path, mode="r", encoding="utf-8") as f:
-                self.alias_dict = json.load(f)
-            logger.info(f"Loaded {len(self.alias_dict)} alias mappings")
+            with open(self.alias_path, mode="r", encoding="utf-8-sig") as f:
+                aliases = json.load(f)
+        if not items and self.items_cache and self.items_path.exists():
+            raise ValueError("The item file is empty; the last item list is kept.")
+        if not customers and self.customers_cache and self.customers_path.exists():
+            raise ValueError("The customer file is empty; the last customer list is kept.")
+
+        self.items_cache, self.customers_cache, self.vendors_cache, self.alias_dict = items, customers, vendors, aliases
+        self._last_loaded_mtimes = stamps
+        logger.info(f"Loaded {len(self.items_cache)} items into memory")
+        logger.info(f"Loaded {len(self.customers_cache)} customers into memory")
+        logger.info(f"Loaded {len(self.vendors_cache)} vendors into memory")
+        logger.info(f"Loaded {len(self.alias_dict)} alias mappings")
 
         self._build_scan_index()
 

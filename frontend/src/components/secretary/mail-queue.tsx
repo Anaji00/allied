@@ -149,10 +149,7 @@ export function MailQueue() {
         </div>
       </div>
       <p className="text-xs text-muted-foreground">
-        Mail that reaches the shared company inbox. Replies are drafts; nothing is sent until you approve it.{' '}
-        <a href="#reply-helper" className="underline underline-offset-2">
-          Reply helper settings
-        </a>
+        Mail that reaches the shared company inbox. Replies are drafts; nothing is sent until you approve it.
       </p>
       {show === 'drafts' && <DraftsQueue />}
       {show !== 'drafts' && !mineOk && (

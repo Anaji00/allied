@@ -873,7 +873,7 @@ def test_an_operator_who_overwrites_a_hidden_price_on_their_own_card_still_never
     a = _row(me, tool="record_vendor_quote", args={"job": "JOB-1", "vendor": "V", "total": "4321.09", "date": "2026-01-02"}, summary="Record V's quotation on JOB-1")
     shown = json.dumps([x for x in api("get", "/assistant/actions").json()["actions"] if x["id"] == a])
     assert "4321" not in shown
-    ed = api("patch", f"/assistant/actions/{a}", json={"changes": {"total": "9876.54"}})
+    ed = api("patch", f"/assistant/actions/{a}", json={"changes": {"total": "9876.54"}, "version": _version(a)})
     assert ed.status_code in (200, 400, 403, 422) and "9876" not in ed.text and "4321" not in ed.text
     full = api("get", f"/assistant/actions/{a}/full")
     assert "4321" not in full.text and "9876" not in full.text

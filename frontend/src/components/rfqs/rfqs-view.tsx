@@ -1,5 +1,6 @@
 'use client';
 
+import { InlineCell, saveRecordField } from '@/components/data/inline-cell';
 import Link from 'next/link';
 import { useState } from 'react';
 import { parseAsBoolean, parseAsInteger, parseAsStringLiteral, useQueryState } from 'nuqs';
@@ -112,6 +113,24 @@ const hoursLeft = (r: Rfq) =>
 const SHOW = ['open', 'mine', 'all'] as const;
 const col = columnHelper<Rfq>();
 
+/** Who looks after a quote request, changed where it sits. Type a name or email; the server finds the person and says if it cannot. */
+function OwnerCell({ rfq, shown }: { rfq: Rfq; shown: string }) {
+  const client = useQueryClient();
+  const { hasRole } = useAuth();
+  if (!hasRole('OPERATOR')) return <>{shown}</>;
+  return (
+    <InlineCell
+      label="who looks after this quote request"
+      value={rfq.owner_email ?? ''}
+      shown={shown}
+      save={async (text) => {
+        await saveRecordField('rfq', rfq.number, 'owner_email', text);
+        void client.invalidateQueries({ queryKey: ['rfqs'] });
+      }}
+    />
+  );
+}
+
 export function RfqsView() {
   useAppPeople(); // warm the people list so the Log an RFQ dialog opens with it ready
   const { hasRole, employeeEmail } = useAuth();
@@ -202,7 +221,11 @@ export function RfqsView() {
         return <ToneBadge tone={s.tone}>{s.label}</ToneBadge>;
       },
     }),
-    col.accessor('owner_email', { header: 'Owner', meta: { hideBelow: '2xl' }, cell: (c) => person(c.getValue(), employeeEmail) || '–' }),
+    col.accessor('owner_email', {
+      header: 'Owner',
+      meta: { hideBelow: '2xl' },
+      cell: (c) => <OwnerCell rfq={c.row.original} shown={person(c.getValue(), employeeEmail) || '–'} />,
+    }),
     col.display({
       id: 'next',
       header: () => <span className="sr-only">Next step</span>,

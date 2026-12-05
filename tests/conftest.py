@@ -172,6 +172,15 @@ def _undo_monkeypatches_left_on_service_objects():
 
 
 @pytest.fixture(autouse=True)
+def _reset_monday_cool_down():
+    """The shared monday read cool-down is process-wide: a test that provokes it must not slow the next one."""
+    from app.services import monday_throttle
+    monday_throttle.reset()
+    yield
+    monday_throttle.reset()
+
+
+@pytest.fixture(autouse=True)
 def _reset_login_throttle():
     """Wrong-password counts are kept in memory; one test must not lock out the next."""
     from app.core import login_guard

@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
-import { Copy, Download, Mail, MessageSquare, MoreHorizontal, Send } from 'lucide-react';
+import { MessageSquare, MoreHorizontal, Send } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { authFetch } from '@/lib/api';
@@ -31,7 +31,7 @@ export type ActionBarProps = {
 };
 
 /**
- * The same five plain buttons on every job, order, purchase order and shipment: Email, Copy, Download, Hand off, Comment.
+ * The same plain buttons on every job, order, purchase order and shipment: Hand off, Follow and Comment, with Email, Copy and Download under "More".
  * Copy puts a clean summary on the clipboard; Hand off passes the ball in one step; Comment jumps to the thread.
  */
 export function ActionBar({
@@ -49,7 +49,8 @@ export function ActionBar({
   const [emailing, setEmailing] = useState(false);
   const [putting, setPutting] = useState(false);
   // Anything with a server record can be put on a monday board (a preview first, saved as a change waiting for monday).
-  const items = [...more, ...(server ? [{ label: 'Put on a monday board', onClick: () => setPutting(true) }] : [])];
+  // The three things people do on every record stay in view; the rest are one press away under "More".
+  const items: { label: string; onClick: () => void }[] = [];
 
   async function copy() {
     try {
@@ -80,19 +81,15 @@ export function ActionBar({
     window.setTimeout(() => box?.querySelector<HTMLTextAreaElement>('textarea')?.focus(), 350);
   }
 
+  items.push({ label: 'Write an email about this', onClick: email });
+  items.push({ label: 'Copy a summary', onClick: () => void copy() });
+  if (onDownload)
+    items.push({ label: downloadLabel === 'Download' ? 'Download' : `Download the ${downloadLabel.toLowerCase()}`, onClick: onDownload });
+  items.push(...more);
+  if (server) items.push({ label: 'Put on a monday board', onClick: () => setPutting(true) });
+
   return (
     <div className="flex flex-wrap items-center gap-1.5" role="toolbar" aria-label="Actions">
-      <Button size="sm" variant="outline" onClick={email}>
-        <Mail /> Email
-      </Button>
-      <Button size="sm" variant="outline" onClick={() => void copy()}>
-        <Copy /> Copy
-      </Button>
-      {onDownload && (
-        <Button size="sm" variant="outline" onClick={onDownload}>
-          <Download /> {downloadLabel}
-        </Button>
-      )}
       {thread && (
         <Button size="sm" variant="outline" onClick={() => setHanding(true)}>
           <Send /> Hand off
@@ -105,10 +102,10 @@ export function ActionBar({
       {items.length > 0 && (
         <DropdownMenu>
           <DropdownMenuTrigger
-            className="grid size-7 place-items-center rounded-md text-muted-foreground outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
-            aria-label="More actions"
+            className="inline-flex h-7 items-center gap-1 rounded-md border px-2.5 text-xs font-medium text-foreground outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+            aria-label="More actions: email, copy, download and more"
           >
-            <MoreHorizontal className="size-4" />
+            More <MoreHorizontal className="size-4" />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             {items.map((m) => (

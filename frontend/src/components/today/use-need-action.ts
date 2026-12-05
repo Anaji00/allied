@@ -16,7 +16,7 @@ export function useNeedAction() {
       const res = await authFetch('/api/v1/my-day', { cache: 'no-store' }).catch(() => null);
       return res?.ok ? ((await res.json()) as { need_action?: number }) : null;
     },
-    refetchInterval: 30_000,
+    refetchInterval: 60_000,
     retry: false,
   });
   const critical = waiting.some((i) => i.severity === 'critical');

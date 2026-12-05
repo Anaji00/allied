@@ -163,12 +163,14 @@ def test_quote_follow_up_in_auto_mode_waits_while_mail_is_off_then_sends_and_ret
     from app.services.outbound_email_service import OutboundEmailService, outbound_email_service
 
     only(quote_followup="auto")
+    fixed = datetime(2026, 12, 9, 18, 0, tzinfo=timezone.utc)          # a Wednesday, midday in Chicago: five calendar days back is three working days, whatever day the suite runs
+    monkeypatch.setattr(workdays, "now", lambda: fixed)
     tag = uuid.uuid4().hex[:6]
     to = f"buyer{tag}@knauf.test"
     r = rfqs.create({"customer": "Knauf", "subject": "D cone liner", "contact_email": to}, OWNER)
     with SessionLocal() as db:
         row = db.get(RfqDB, r["id"])
-        row.status, row.quoted_at, row.quote_number = "QUOTE_SENT", datetime.now(timezone.utc) - timedelta(days=5), "Q-77"
+        row.status, row.quoted_at, row.quote_number = "QUOTE_SENT", fixed - timedelta(days=5), "Q-77"
         db.commit()
 
     # Mail is off (as in every test): auto can't really send, so it waits for a person.
@@ -193,7 +195,7 @@ def test_quote_follow_up_in_auto_mode_waits_while_mail_is_off_then_sends_and_ret
 
     # Quotes long past the last follow-up step are left alone.
     with SessionLocal() as db:
-        db.get(RfqDB, r["id"]).quoted_at = datetime.now(timezone.utc) - timedelta(days=60)
+        db.get(RfqDB, r["id"]).quoted_at = fixed - timedelta(days=60)
         db.commit()
     assert all(r["number"] not in d["what"] for d in autopilot.run("quote_followup", dry_run=True)["plays"]["quote_followup"]["did"])
 

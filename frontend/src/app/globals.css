@@ -69,7 +69,7 @@
   --secondary: oklch(0.964 0.004 250);
   --secondary-foreground: var(--foreground);
   --muted: oklch(0.964 0.004 250);
-  --muted-foreground: oklch(0.53 0.012 256);
+  --muted-foreground: oklch(0.45 0.014 256);
   --accent: oklch(0.948 0.012 250);
   --accent-foreground: var(--foreground);
   --destructive: oklch(0.53 0.19 25);
@@ -89,7 +89,7 @@
   --brand: oklch(0.55 0.205 27);
   --ok: oklch(0.50 0.12 152);
   --ok-soft: oklch(0.955 0.035 152);
-  --warn: oklch(0.52 0.12 65);
+  --warn: oklch(0.45 0.13 60);
   --warn-soft: oklch(0.962 0.045 85);
   --bad: oklch(0.53 0.19 25);
   --bad-soft: oklch(0.955 0.03 25);
@@ -271,8 +271,12 @@
 
 /* Phones and touch screens: things you tap must be big enough to hit without zooming. */
 @media (max-width: 640px), (pointer: coarse) {
-  main :is(button, select, [role='tab']):not([data-slot='sheet-close']) {
-    min-height: 2.5rem;
+  :is(main, header, nav) :is(button, select, [role='tab']):not([data-slot='sheet-close']) {
+    min-height: 2.75rem;
+  }
+  :is(header, nav) a[aria-label] {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
   }
   /* Filter chips and small buttons look the same, just taller to tap. */
   main :is(button, select)[class*='rounded-full'] {
@@ -292,6 +296,28 @@
   }
   main input:not([type='checkbox'], [type='radio'], [type='file']) {
     min-height: 2.5rem;
+  }
+  /* The little tab links under the page title (Shipping, Sales) and the buttons in a pop-up are finger-sized too. */
+  nav a:not([aria-label]) {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
+  }
+  [role='dialog'] :is(button, select) {
+    min-height: 2.75rem;
+  }
+  /* A small text link keeps its look but gets a taller tap area above and below it. */
+  main a[class*='underline'] {
+    position: relative;
+  }
+  main a[class*='underline']::after {
+    content: '';
+    position: absolute;
+    inset: -0.95rem 0;
+  }
+  /* A grid cell may shrink to the screen; a wide table inside it scrolls by itself instead of widening the page. */
+  main .grid > * {
+    min-width: 0;
   }
 }
 

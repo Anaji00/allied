@@ -116,7 +116,7 @@ def test_an_edit_changes_the_version_so_an_older_screen_can_neither_edit_nor_sen
 def test_an_edit_cannot_change_who_it_is_for_or_which_record_it_is_about(api):
     a = _row(api.email("OPERATOR"), tool="send_email", args={"to": "x@somewhere-example.test", "subject": "Hello", "body": "Text", "_audience": "customer", "_job_id": 5}, summary="Email")
     for changes in ({"_audience": "vendor"}, {"_job_id": 9}, {"_attachments": [{"name": "x"}]}, {"_origin": {"a": 1}}):
-        out = api("patch", f"/assistant/actions/{a}", json={"changes": changes})
+        out = api("patch", f"/assistant/actions/{a}", json={"changes": changes, "version": _version(a)})
         assert out.status_code in (400, 422), changes
     with SessionLocal() as db:
         args = dict(db.get(AssistantActionDB, a).args)

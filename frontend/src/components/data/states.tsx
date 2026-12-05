@@ -12,13 +12,20 @@ export function EmptyState({ title, children, action }: { title: string; childre
   );
 }
 
-/** What failed, in the server's words, and a way to try again. */
+/** What failed, in plain words, and a way to try again. */
 export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
-  const message = error instanceof Error ? error.message : 'Something went wrong.';
+  const raw = error instanceof Error ? error.message : 'Something went wrong.';
+  const message = /401/.test(raw)
+    ? 'Your session expired. Sign in again to continue.'
+    : /403/.test(raw)
+      ? 'You don’t have permission to view this. Ask a manager if you need access.'
+      : /\(5\d\d\)|failed to fetch|network/i.test(raw)
+        ? 'The server didn’t respond. Try again, or tell your administrator if it keeps happening.'
+        : raw;
   return (
     <div role="alert" className="grid justify-items-center gap-2 px-6 py-10 text-center">
       <p className="text-sm font-medium text-bad">Couldn’t load this.</p>
-      <p className="max-w-md text-sm text-muted-foreground">{message}</p>
+      <p className="max-w-prose text-sm text-muted-foreground">{message}</p>
       {onRetry && (
         <Button variant="outline" size="sm" onClick={onRetry}>
           Try again

@@ -20,6 +20,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
+from app.core.clock import business_today
 from app.core.logging import logger
 
 _LOGS = ("query ($b: [ID!], $f: ISO8601DateTime, $p: Int!) { boards(ids: $b) { "
@@ -211,7 +212,7 @@ def dashboard(board_id: str, days_ahead: int = 30) -> Dict[str, Any]:
             w = workload.setdefault(name, {"open": 0, "by_state": {}})
             w["open"] += 1
             w["by_state"][state] = w["by_state"].get(state, 0) + 1
-    today = datetime.now(timezone.utc).date()
+    today = business_today()
     due = _due_columns(view["role"])
     date_cols = [c for c in view["columns"] if c["id"] in due or c["title"] in due]
     calendar = []
@@ -274,7 +275,7 @@ def timeline(board_id: str, hide_done: bool = True, start: Optional[str] = None,
     finish = _col(cols, {"projects": [settings.MILESTONE_DUE_COLUMN_ID, settings.PROJECT_DUE_COLUMN_ID],
                          "vendors": [settings.VENDOR_PROMISED_COLUMN_ID]}.get(role, []))
     target = _col(cols, [settings.VENDOR_CUSTOMER_DUE_COLUMN_ID]) if role == "vendors" else None
-    today = datetime.now(timezone.utc).date()
+    today = business_today()
     lo = _day(start) or today.replace(day=1).isoformat()
     hi = _day(end) or (today.replace(day=1) + timedelta(days=92)).isoformat()
     due = [c for c in cols if c["id"] in _due_columns(role) or c["title"] in _due_columns(role)]

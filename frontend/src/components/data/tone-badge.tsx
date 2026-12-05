@@ -16,7 +16,7 @@ export function ToneBadge({ tone = 'neutral', children, className }: { tone?: To
   return (
     <span
       className={cn(
-        'inline-flex h-5 items-center gap-1 rounded px-1.5 text-[11.5px] font-medium whitespace-nowrap',
+        'inline-flex min-h-6 items-center gap-1 rounded px-2 text-xs font-medium whitespace-nowrap',
         TONES[tone],
         className,
       )}

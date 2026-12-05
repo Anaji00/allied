@@ -8,6 +8,7 @@ granular General Ledger (GL) account assignment.
 import csv
 import io
 import re
+import unicodedata
 import threading
 from datetime import date, datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
@@ -107,6 +108,8 @@ def _dec(value: Any) -> Optional[Decimal]:
 def safe_text(value: Any, limit: int = 200) -> str:
     """Text for a Sage import cell: one line, no control characters, and never something a spreadsheet would run as a formula (a leading = + - @)."""
     text = " ".join(re.sub(r"[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]+", " ", str(value if value is not None else "")).split())[:limit]
+    while text and unicodedata.category(text[0]) in ("Cf", "Zs", "Zl", "Zp", "Cc"):          # an invisible first character (no-break space, zero-width, BOM, word joiner) must not hide a leading = + - @ from the test below
+        text = text[1:]
     return "'" + text if text[:1] in ("=", "+", "-", "@") and text != "-" else text
 
 

@@ -50,7 +50,10 @@ def interval() -> int:
     """Seconds until the next check: short in working hours, long outside them."""
     now = alerts.now_local()
     working = workdays.is_workday(now.date()) and settings.BUSINESS_DAY_START <= now.hour < settings.BUSINESS_DAY_END
-    return max(30, settings.MONDAY_CHANGE_CHECK_SECONDS if working else settings.MONDAY_CHANGE_CHECK_OFF_HOURS_SECONDS)
+    from app.services import monday_throttle
+
+    base = max(30, settings.MONDAY_CHANGE_CHECK_SECONDS if working else settings.MONDAY_CHANGE_CHECK_OFF_HOURS_SECONDS)
+    return int(max(base, monday_throttle.remaining() + 15))                    # never sooner than the end of a cool-down
 
 
 def changed(client=None) -> List[str]:
@@ -62,6 +65,10 @@ def changed(client=None) -> List[str]:
 
     client = client or _client()
     if not client.live:
+        return []
+    from app.services import monday_throttle
+
+    if monday_throttle.remaining() > 0:                                       # monday is limiting us: no call now, the next check comes after the cool-down
         return []
     data = (client.execute_query(_QUERY, {"ids": boards}).get("data") or {}).get("boards") or []
     out = []

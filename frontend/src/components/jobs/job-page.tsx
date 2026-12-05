@@ -1,13 +1,14 @@
 'use client';
 
 import { ask } from '@/lib/ask';
+import { authFetch } from '@/lib/api';
 import { useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ArrowLeft, Check, Loader2 } from 'lucide-react';
-import { PanelHeading } from '@/components/data/filters';
+import { PanelHeading, SectionTabs } from '@/components/data/filters';
 import { EmptyState, ErrorState, RowsSkeleton } from '@/components/data/states';
 import { ToneBadge, type Tone } from '@/components/data/tone-badge';
 import { FileChip } from '@/components/data/item-files';
@@ -45,6 +46,11 @@ const PO_STATUS: Record<string, { label: string; tone: Tone }> = {
   APPROVED: { label: 'Approved', tone: 'info' },
   SENT: { label: 'Sent to the vendor', tone: 'ok' },
   ACKNOWLEDGED: { label: 'Vendor confirmed', tone: 'ok' },
+};
+const PATH_LABEL: Record<string, string> = {
+  US_OFFICE_PARCEL: 'US parcel',
+  US_MOUNTAIN_MOVERS: 'US drop-ship',
+  CN_FREIGHT_FORWARDER: 'China freight',
 };
 const text = (v: unknown) => (typeof v === 'string' || typeof v === 'number' ? String(v) : '');
 const pick = (r: Record<string, unknown>, keys: string[]) => keys.map((k) => text(r[k])).find(Boolean) ?? '';
@@ -124,19 +130,90 @@ export function JobPage() {
     onError: (e) => toast.error('The design wasn’t approved', { description: e.message }),
   });
 
+  const doAction = useMutation({
+    mutationFn: async (a: { method: string; path: string; body?: unknown }) => {
+      const res = await authFetch(a.path, {
+        method: a.method,
+        headers: a.body ? { 'Content-Type': 'application/json' } : undefined,
+        body: a.body ? JSON.stringify(a.body) : undefined,
+      });
+      if (!res.ok) {
+        const j = (await res.json().catch(() => null)) as { detail?: unknown } | null;
+        throw new Error(typeof j?.detail === 'string' ? j.detail : `That didn’t work (${res.status}).`);
+      }
+    },
+    onSuccess: () => {
+      toast.success('Done');
+      void client.invalidateQueries({ queryKey: ['jobs'] });
+    },
+    onError: (e) => toast.error('That didn’t work', { description: e.message }),
+  });
   const [comparing, setComparing] = useState(false);
   const [prepping, setPrepping] = useState(false);
   const [noting, setNoting] = useState(false);
   const [packet, setPacket] = useState(false);
+  const [showOverseas, setShowOverseas] = useState(false);
+  const [section, setSection] = useState<'overview' | 'engineering' | 'purchasing' | 'shipping'>('overview');
   if (q.isPending) return <RowsSkeleton rows={6} />;
   if (q.isError) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   const job = q.data;
   if (!job) return <EmptyState title="Job not found">It may not exist, or jobs aren’t switched on yet.</EmptyState>;
 
   const approved = Boolean(job.design?.approved_at);
+  /**
+   * The first thing to do on this job, as one button. A step the server gives a ready-made action for is done right here; the ones
+   * that need a form or a choice take you to the box that has it.
+   */
+  const NextButton = ({ step }: { step: NonNullable<Job['next_steps']>[number] }) => {
+    const go = (to: typeof section) => (
+      <Button
+        size="sm"
+        onClick={() => {
+          setSection(to);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+      >
+        {to === 'purchasing' ? 'Open the purchase orders' : to === 'shipping' ? 'Open shipping' : 'Open it'}
+      </Button>
+    );
+    if (step.action) {
+      const a = step.action;
+      return (
+        <Button
+          size="sm"
+          disabled={doAction.isPending}
+          onClick={async () => {
+            if (await ask(`${a.label}?`, { yes: `Yes, ${a.label.toLowerCase()}` })) doAction.mutate(a);
+          }}
+        >
+          {doAction.isPending && <Loader2 className="animate-spin" />} {a.label}
+        </Button>
+      );
+    }
+    if (step.key === 'approve_design')
+      return hasRole('MANAGER') ? (
+        <Button
+          size="sm"
+          disabled={approve.isPending}
+          onClick={async () => {
+            if (await ask('Approve this design? Purchase orders for the job can then go to the vendor.', { yes: 'Yes, approve it' }))
+              approve.mutate();
+          }}
+        >
+          {approve.isPending && <Loader2 className="animate-spin" />} Approve the design
+        </Button>
+      ) : (
+        <span className="text-xs text-muted-foreground">A manager approves the design.</span>
+      );
+    if (step.key === 'approve_po' || step.key === 'make_sales_order') return go('purchasing');
+    if (step.key === 'ship') return go('shipping');
+    return null;
+  };
   const pos = job.purchase_orders ?? [];
   const drafts = job.drafts ?? [];
   const ships = job.shipments ?? [];
+  const isDomestic = job.fulfilment_path === 'US_OFFICE_PARCEL' || job.fulfilment_path === 'US_MOUNTAIN_MOVERS';
+  const showGatesAndPayments = !isDomestic || showOverseas;
 
   return (
     <div className="grid gap-4">
@@ -148,6 +225,7 @@ export function JobPage() {
           <h2 className="text-xl font-semibold tracking-tight">{job.title}</h2>
           <span className="font-mono text-xs text-muted-foreground">{job.ref}</span>
           <ToneBadge tone="info">{stageLabel(job.stage)}</ToneBadge>
+          {job.fulfilment_path && <ToneBadge tone="neutral">{PATH_LABEL[job.fulfilment_path] ?? words(job.fulfilment_path)}</ToneBadge>}
         </div>
         <p className="text-sm text-muted-foreground">
           {job.customer || 'Customer not named'}
@@ -190,23 +268,10 @@ export function JobPage() {
         ]}
       />
 
-      <Tags kind="job" refId={job.ref} />
-      <GoTo
-        links={[
-          { label: 'Sales order', href: job.sales_order?.number ? `/orders?order=${encodeURIComponent(job.sales_order.number)}` : null },
-          { label: 'Quote request', href: job.rfq?.number ? '/orders?tab=rfqs' : null },
-          { label: 'Shipments', href: (job.shipments?.length ?? 0) > 0 ? '/logistics' : null },
-          { label: 'On the Jobs board', href: `/boards?board=jobs&q=${encodeURIComponent(job.ref)}` },
-          { label: 'Mill certificates', href: '/logistics?section=certificates' },
-        ]}
-      />
       {comparing && <CompareJobFiles job={job} onClose={() => setComparing(false)} />}
       {packet && <PacketRead jobRef={job.ref} onClose={() => setPacket(false)} />}
       {noting && <CallNote jobRef={job.ref} onClose={() => setNoting(false)} />}
       {prepping && <PrepDialog kind="job" refId={job.ref} onClose={() => setPrepping(false)} />}
-      <SinceStrip kind="job" refId={job.ref} />
-      <AutomationLog jobRef={job.ref} />
-      <RecordFields kind="job" refId={job.ref} title="Details (click to change)" />
 
       <StageBar job={job} />
 
@@ -237,6 +302,9 @@ export function JobPage() {
             ))}
           </ul>
           <span className="ml-auto flex flex-wrap items-center gap-2">
+            {job.next_steps!.slice(0, 1).map((s) => (
+              <NextButton key={s.key} step={s} />
+            ))}
             {job.next_steps!.some((s) => s.key === 'ask_vendor') && <VendorQuoteButton job={job} />}
             <AskVendorsForPrice job={job} />
           </span>
@@ -249,134 +317,214 @@ export function JobPage() {
         </div>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Card title="Waiting on" empty="Nothing is waiting right now.">
-          {(job.waiting?.length ?? 0) > 0 ? (
-            <ul className="grid gap-2 text-[13px]">
-              {job.waiting!.map((w, i) => (
-                <li key={i} className="flex flex-wrap items-baseline gap-2">
-                  <span className="font-medium">{w.what}</span>
-                  {w.who && <span className="text-muted-foreground">{w.who}</span>}
-                  {w.since && <span className="text-xs text-muted-foreground">{since(w.since)}</span>}
-                  {w.action_id && hasRole('MANAGER') && (
-                    <Link href="/inbox?show=approvals" className="ml-auto text-xs underline">
-                      Open in Approvals
-                    </Link>
-                  )}
-                </li>
-              ))}
-            </ul>
-          ) : undefined}
-        </Card>
+      <SectionTabs
+        label="Job sections"
+        value={section}
+        onChange={setSection}
+        tabs={[
+          ['overview', 'Overview & Discussion'],
+          ['engineering', 'Engineering & Files'],
+          ['purchasing', 'Purchasing & Costing'],
+          ['shipping', 'Shipping & Docs'],
+        ]}
+      />
 
-        <Card title="Design">
-          <Button size="xs" variant="outline" className="mb-2 justify-self-start" onClick={() => setComparing(true)}>
-            Compare drawings
-          </Button>
-          <div className="grid gap-2 text-[13px]">
-            {approved ? (
-              <p className="flex items-center gap-2">
-                <ToneBadge tone="ok">Approved</ToneBadge>
-                <span className="text-muted-foreground">
-                  by {job.design?.approved_by} · {dateTime(job.design?.approved_at)}
-                </span>
-              </p>
-            ) : (
-              <p className="text-muted-foreground">
-                Not approved yet. Purchase orders for this job stay locked until a manager approves the design.
-              </p>
-            )}
-            {(job.design?.files?.length ?? 0) > 0 ? (
-              <div className="flex flex-wrap gap-1.5">
-                {job.design!.files!.map((f) => (
-                  <FileChip key={f.id} file={{ id: Number(f.id), filename: f.name, size: f.size ?? 0 }} />
-                ))}
-              </div>
-            ) : (
-              <p className="text-xs text-muted-foreground">
-                No design files yet. Add them in the Files box below; they go to the vendor with the purchase order.
-              </p>
-            )}
-            {!approved && hasRole('MANAGER') && (
-              <Button
-                size="sm"
-                className="justify-self-start"
-                disabled={approve.isPending}
-                onClick={() => {
-                  void ask('Approve this design? Purchase orders for the job can then go to the vendor.').then((yes) => {
-                    if (yes) approve.mutate();
-                  });
-                }}
-              >
-                {approve.isPending && <Loader2 className="animate-spin" />}
-                Approve the design
+      {section === 'overview' && (
+        <>
+          <RecordFields kind="job" refId={job.ref} title="Details (click to change)" />
+          <GoTo
+            links={[
+              {
+                label: 'Sales order',
+                href: job.sales_order?.number ? `/orders?order=${encodeURIComponent(job.sales_order.number)}` : null,
+              },
+              { label: 'Quote request', href: job.rfq?.number ? '/orders?tab=rfqs' : null },
+              { label: 'Shipments', href: (job.shipments?.length ?? 0) > 0 ? '/logistics' : null },
+              { label: 'On the Jobs board', href: `/boards?board=jobs&q=${encodeURIComponent(job.ref)}` },
+              { label: 'Mill certificates', href: '/logistics?section=certificates' },
+            ]}
+          />
+          <div className="grid gap-4 lg:grid-cols-2">
+            <Card title="Waiting on" empty="Nothing is waiting right now.">
+              {(job.waiting?.length ?? 0) > 0 ? (
+                <ul className="grid gap-2 text-[13px]">
+                  {job.waiting!.map((w, i) => (
+                    <li key={i} className="flex flex-wrap items-baseline gap-2">
+                      <span className="font-medium">{w.what}</span>
+                      {w.who && <span className="text-muted-foreground">{w.who}</span>}
+                      {w.since && <span className="text-xs text-muted-foreground">{since(w.since)}</span>}
+                      {w.action_id && hasRole('MANAGER') && (
+                        <Link href="/inbox?show=approvals" className="ml-auto text-xs underline">
+                          Open in Approvals
+                        </Link>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              ) : undefined}
+            </Card>
+            <OrderJourney job={job} />
+            <ThreadSummary job={job} />
+            <Card title="Drafts & waiting changes" empty="No drafts or waiting changes yet.">
+              {drafts.length > 0 ? (
+                <ul className="divide-y text-[13px]">
+                  {drafts.map((d) => (
+                    <li key={d.id} className="flex flex-wrap items-center gap-2 py-1.5 first:pt-0 last:pb-0">
+                      <span>{d.summary}</span>
+                      <ToneBadge tone={d.status === 'PENDING' ? 'warn' : 'neutral'}>
+                        {d.status === 'PENDING' ? 'Waiting for your OK' : d.status.toLowerCase()}
+                      </ToneBadge>
+                    </li>
+                  ))}
+                  <li className="pt-1.5 text-xs">
+                    <Link href="/inbox?show=approvals" className="underline">
+                      Open Approvals
+                    </Link>
+                  </li>
+                </ul>
+              ) : undefined}
+            </Card>
+          </div>
+          {job.thread ? (
+            <div id="item-thread" className="grid gap-2">
+              <h3 className="text-sm font-semibold">Files &amp; discussion</h3>
+              <UpdatesPanel
+                itemType={job.thread.entity === 'rfq' ? 'rfq' : (job.thread.entity as 'order')}
+                itemRef={String(job.thread.id)}
+              />
+            </div>
+          ) : null}
+          <Tags kind="job" refId={job.ref} />
+          <SinceStrip kind="job" refId={job.ref} />
+          <AutomationLog jobRef={job.ref} />
+        </>
+      )}
+
+      {section === 'engineering' && (
+        <>
+          <div className="grid gap-4 lg:grid-cols-2">
+            <Card title="Design">
+              <Button size="xs" variant="outline" className="mb-2 justify-self-start" onClick={() => setComparing(true)}>
+                Compare drawings
               </Button>
+              <div className="grid gap-2 text-[13px]">
+                {approved ? (
+                  <p className="flex items-center gap-2">
+                    <ToneBadge tone="ok">Approved</ToneBadge>
+                    <span className="text-muted-foreground">
+                      by {job.design?.approved_by} · {dateTime(job.design?.approved_at)}
+                    </span>
+                  </p>
+                ) : (
+                  <p className="text-muted-foreground">
+                    Not approved yet. Purchase orders for this job stay locked until a manager approves the design.
+                  </p>
+                )}
+                {(job.design?.files?.length ?? 0) > 0 ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {job.design!.files!.map((f) => (
+                      <FileChip key={f.id} file={{ id: Number(f.id), filename: f.name, size: f.size ?? 0 }} />
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    No design files yet. Add them in the Files box below; they go to the vendor with the purchase order.
+                  </p>
+                )}
+                {!approved && hasRole('MANAGER') && (
+                  <Button
+                    size="sm"
+                    className="justify-self-start"
+                    disabled={approve.isPending}
+                    onClick={() => {
+                      void ask('Approve this design? Purchase orders for the job can then go to the vendor.').then((yes) => {
+                        if (yes) approve.mutate();
+                      });
+                    }}
+                  >
+                    {approve.isPending && <Loader2 className="animate-spin" />}
+                    Approve the design
+                  </Button>
+                )}
+              </div>
+            </Card>
+            <SeenBefore job={job} />
+            {showGatesAndPayments ? (
+              <>
+                <GatesCard job={job} />
+                <RedactionPanel job={job} />
+              </>
+            ) : (
+              <Card title="Gates & drawing redaction">
+                <p className="text-xs text-muted-foreground">
+                  Hidden for {PATH_LABEL[job.fulfilment_path ?? ''] ?? 'US'} shipments so the screen stays focused.
+                </p>
+                <Button size="xs" variant="outline" className="justify-self-start" onClick={() => setShowOverseas(true)}>
+                  Show gates &amp; redaction
+                </Button>
+              </Card>
             )}
           </div>
-        </Card>
+          <ResearchCard job={job} />
+          {job.thread ? (
+            <div className="grid gap-2">
+              <h3 className="text-sm font-semibold">Files &amp; engineering discussion</h3>
+              <UpdatesPanel
+                itemType={job.thread.entity === 'rfq' ? 'rfq' : (job.thread.entity as 'order')}
+                itemRef={String(job.thread.id)}
+              />
+            </div>
+          ) : null}
+        </>
+      )}
 
-        <ThreadSummary job={job} />
-        <SeenBefore job={job} />
-        <QuoteSheetCard job={job} />
-        <OrderJourney job={job} />
-        <PurchaseOrders job={job} />
-        <GatesCard job={job} />
-        <RedactionPanel job={job} />
-        <PaymentsCard job={job} />
-
-        <SalesOrderCard job={job} />
-
-        <Card title="Shipments" empty="Nothing has shipped yet.">
-          {ships.length > 0 ? (
-            <ul className="divide-y text-[13px]">
-              {ships.map((s, i) => (
-                <li key={i} className="flex flex-wrap items-center gap-2 py-1.5 first:pt-0 last:pb-0">
-                  <Link href={s.id ? `/shipments?id=${encodeURIComponent(String(s.id))}` : '/shipments'} className="underline">
-                    {pick(s, ['reference', 'container', 'booking', 'tracking', 'id']) || 'Shipment'}
-                  </Link>
-                  {pick(s, ['status']) && <ToneBadge>{words(pick(s, ['status']))}</ToneBadge>}
-                  {pick(s, ['eta', 'eta_current', 'eta_original']) && (
-                    <span className="text-xs text-muted-foreground">arrives {day(pick(s, ['eta', 'eta_current', 'eta_original']))}</span>
-                  )}
-                </li>
-              ))}
-            </ul>
+      {section === 'purchasing' && (
+        <div className="grid gap-4 lg:grid-cols-2">
+          <QuoteSheetCard job={job} />
+          <PurchaseOrders job={job} />
+          {showGatesAndPayments ? (
+            <PaymentsCard job={job} />
           ) : (
-            <p className="text-sm text-muted-foreground">Nothing has shipped yet.</p>
+            <Card title="Payment splits">
+              <p className="text-xs text-muted-foreground">Hidden for {PATH_LABEL[job.fulfilment_path ?? ''] ?? 'US'} shipments.</p>
+              <Button size="xs" variant="outline" className="justify-self-start" onClick={() => setShowOverseas(true)}>
+                Show payment splits
+              </Button>
+            </Card>
           )}
-          {hasRole('OPERATOR') && <AddJobShipment job={job} />}
-        </Card>
-
-        <Card title="Emails written for this job" empty="No drafts yet.">
-          {drafts.length > 0 ? (
-            <ul className="divide-y text-[13px]">
-              {drafts.map((d) => (
-                <li key={d.id} className="flex flex-wrap items-center gap-2 py-1.5 first:pt-0 last:pb-0">
-                  <span>{d.summary}</span>
-                  <ToneBadge tone={d.status === 'PENDING' ? 'warn' : 'neutral'}>
-                    {d.status === 'PENDING' ? 'Waiting for your OK' : d.status.toLowerCase()}
-                  </ToneBadge>
-                </li>
-              ))}
-              <li className="pt-1.5 text-xs">
-                <Link href="/inbox?show=approvals" className="underline">
-                  Open Approvals
-                </Link>
-              </li>
-            </ul>
-          ) : undefined}
-        </Card>
-      </div>
-
-      <JobPacket job={job} />
-      <ResearchCard job={job} />
-
-      {job.thread ? (
-        <div id="item-thread" className="grid gap-2">
-          <h3 className="text-sm font-semibold">Discussion, files and who has the ball</h3>
-          <UpdatesPanel itemType={job.thread.entity === 'rfq' ? 'rfq' : (job.thread.entity as 'order')} itemRef={String(job.thread.id)} />
+          <SalesOrderCard job={job} />
         </div>
-      ) : null}
+      )}
+
+      {section === 'shipping' && (
+        <>
+          <div className="grid gap-4 lg:grid-cols-2">
+            <Card title="Shipments" empty="Nothing has shipped yet.">
+              {ships.length > 0 ? (
+                <ul className="divide-y text-[13px]">
+                  {ships.map((s, i) => (
+                    <li key={i} className="flex flex-wrap items-center gap-2 py-1.5 first:pt-0 last:pb-0">
+                      <Link href={s.id ? `/shipments?id=${encodeURIComponent(String(s.id))}` : '/shipments'} className="underline">
+                        {pick(s, ['reference', 'container', 'booking', 'tracking', 'id']) || 'Shipment'}
+                      </Link>
+                      {pick(s, ['status']) && <ToneBadge>{words(pick(s, ['status']))}</ToneBadge>}
+                      {pick(s, ['eta', 'eta_current', 'eta_original']) && (
+                        <span className="text-xs text-muted-foreground">
+                          arrives {day(pick(s, ['eta', 'eta_current', 'eta_original']))}
+                        </span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-sm text-muted-foreground">Nothing has shipped yet.</p>
+              )}
+              {hasRole('OPERATOR') && <AddJobShipment job={job} />}
+            </Card>
+          </div>
+          <JobPacket job={job} />
+        </>
+      )}
     </div>
   );
 }

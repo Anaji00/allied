@@ -21,6 +21,7 @@ from tests.conftest import staff_token
 
 TAG = uuid.uuid4().hex[:5]
 BOSS = {"email": f"boss38-{TAG}@alliedweldingsystems.com", "role": "MANAGER"}
+OTHER_BOSS = {"email": "other-" + BOSS["email"], "role": "MANAGER"}                          # a manager who did not draft the job: nobody overrides a gate on a job they drafted
 OPER = {"email": f"op38-{TAG}@alliedweldingsystems.com", "role": "OPERATOR"}
 CUSTOMER = f"Quillon Mills {TAG}"
 ROLES = ["VIEWER", "OPERATOR", "MANAGER", "ADMIN"]
@@ -164,7 +165,7 @@ def test_the_other_vendor_side_drafts_refuse_the_customers_name_in_their_text(no
     po = purchase_orders.create(j["id"], "Vendor38 Ltd", BOSS, lines=[{"description": "plate", "quantity": 1, "unit_cost": 10}])
     purchase_orders.update(po["id"], {"vendor_email": f"s@vendor38-{TAG}.test"}, BOSS)
     po = purchase_orders.approve(po["id"], BOSS)
-    gates.override(j["id"], 2, "photos approved by phone, Athish confirmed", BOSS)
+    gates.override(j["id"], 2, "photos approved by phone, Athish confirmed", OTHER_BOSS)
     with pytest.raises(Exception):
         follow_ups.handoff_draft(po["id"], "fwd@forwarder-example.test", f"for {CUSTOMER}", OPER)
     with pytest.raises(lc.CostError):
@@ -315,7 +316,7 @@ def test_v1_a_batch_with_versions_missing_for_some_ids_does_not_decide_those_ids
 
 def test_the_version_changes_with_every_edit_and_an_underscore_field_cannot_be_edited(api):
     aid, v1 = _draft()
-    out = api("patch", f"/assistant/actions/{aid}", role="MANAGER", json={"changes": {"body": "new", "_audience": "customer", "_attach": []}})
+    out = api("patch", f"/assistant/actions/{aid}", role="MANAGER", json={"changes": {"body": "new", "_audience": "customer", "_attach": []}, "version": v1})
     assert out.status_code in (200, 422)
     with SessionLocal() as db:
         row = db.get(AssistantActionDB, aid)

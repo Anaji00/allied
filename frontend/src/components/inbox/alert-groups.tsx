@@ -38,7 +38,7 @@ export function AlertGroups({ everyone }: { everyone: boolean }) {
       const res = await authFetch(`/api/v1/alerts/rollup${everyone ? '?everyone=true' : ''}`, { cache: 'no-store' }).catch(() => null);
       return res?.ok ? ((await res.json()) as Group[]) : [];
     },
-    refetchInterval: 30_000,
+    refetchInterval: 60_000,
     retry: false,
   });
 

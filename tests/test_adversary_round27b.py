@@ -16,6 +16,7 @@ from tests.conftest import staff_token
 
 TAG = uuid.uuid4().hex[:5]
 BOSS = {"email": f"boss-r27b-{TAG}@alliedweldingsystems.com", "role": "MANAGER"}
+OTHER_BOSS = {"email": "other-" + BOSS["email"], "role": "MANAGER"}                          # a manager who did not draft the job: nobody overrides a gate on a job they drafted
 OP = {"email": f"op-r27b-{TAG}@alliedweldingsystems.com", "role": "OPERATOR"}
 ATH = f"athish-r27b-{TAG}@alliedweldingsystems.com"
 ENG = {"email": ATH, "role": "OPERATOR"}
@@ -139,11 +140,11 @@ def test_t2_two_decisions_at_once_leave_one_final_decision(approvers):
 def test_an_override_needs_a_written_reason_and_a_manager(approvers, reason, ok):
     po, j = _po()
     if ok:
-        assert gates.override(j["id"], 1, reason, BOSS)["status"] == "OVERRIDDEN"
+        assert gates.override(j["id"], 1, reason, OTHER_BOSS)["status"] == "OVERRIDDEN"
         assert gates.blocked(j["id"], 1, po["id"]) is None
     else:
         with pytest.raises(gates.GateError):
-            gates.override(j["id"], 1, reason, BOSS)
+            gates.override(j["id"], 1, reason, OTHER_BOSS)
     with pytest.raises(gates.GateError):
         gates.override(j["id"], 2, "a proper reason", OP)
     with pytest.raises(gates.GateError):
@@ -170,8 +171,8 @@ def test_revoke_needs_a_reason_a_manager_and_a_decided_gate_and_a_revoked_gate_b
 def test_t3_a_gate_for_a_job_or_po_that_does_not_exist_or_does_not_match_is_refused(approvers):
     po, j = _po()
     other, oj = _po()
-    for call in (lambda: gates.override(987654321, 1, "a proper reason", BOSS), lambda: gates.request(987654321, 1, OP), lambda: gates.request(j["id"], 1, OP, po_id=other["id"]),
-                 lambda: gates.override(j["id"], 1, "a proper reason", BOSS, po_id=other["id"])):
+    for call in (lambda: gates.override(987654321, 1, "a proper reason", OTHER_BOSS), lambda: gates.request(987654321, 1, OP), lambda: gates.request(j["id"], 1, OP, po_id=other["id"]),
+                 lambda: gates.override(j["id"], 1, "a proper reason", OTHER_BOSS, po_id=other["id"])):
         with pytest.raises(gates.GateError):
             call()
 
@@ -233,7 +234,7 @@ def test_crating_words_and_a_ship_date_are_blocked_until_gate_2_passes_and_an_ov
     line = _line(po)
     assert "Gate 2" in (_try(line, status=status) or "")
     assert "Gate 2" in (_try(line, shipped_on=date.today().isoformat()) or "")
-    gates.override(j["id"], 2, "engineer saw the photos by phone", BOSS)
+    gates.override(j["id"], 2, "engineer saw the photos by phone", OTHER_BOSS)
     assert _try(line, status=status) is None
 
 

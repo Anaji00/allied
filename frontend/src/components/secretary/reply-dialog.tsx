@@ -1,9 +1,16 @@
 'use client';
 
+import { useState } from 'react';
 import Link from 'next/link';
+import { Loader2 } from 'lucide-react';
+import { toast } from 'sonner';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
 import { ToneBadge } from '@/components/data/tone-badge';
+import { Field } from '@/components/data/filters';
+import { editDraft } from '@/lib/assistant-api';
 
 export type Draft = {
   source: 'rule' | 'ai' | 'template';
@@ -21,8 +28,36 @@ const SOURCE: Record<Draft['source'], string> = {
   template: 'Plain template',
 };
 
-/** Shows the reply the app wrote. It is already waiting in Approvals; nothing has been sent. */
+/** Shows the reply the app wrote, lets you tweak it in place, and links to Drafts to send. Nothing is sent here. */
 export function ReplyDialog({ draft, onClose }: { draft: Draft | null; onClose: () => void }) {
+  const [subject, setSubject] = useState(draft?.subject ?? '');
+  const [body, setBody] = useState(draft?.body ?? '');
+  const [saving, setSaving] = useState(false);
+
+  // A new draft replaces what was being typed (set during render, which React allows, instead of in an effect).
+  const [shown, setShown] = useState(draft);
+  if (shown !== draft) {
+    setShown(draft);
+    setSubject(draft?.subject ?? '');
+    setBody(draft?.body ?? '');
+  }
+
+  const canEdit = Boolean(draft?.action_id);
+  const dirty = draft != null && (subject !== draft.subject || body !== draft.body);
+
+  async function save() {
+    if (!draft?.action_id) return;
+    setSaving(true);
+    try {
+      await editDraft(String(draft.action_id), { subject, body });
+      toast.success('Draft saved');
+    } catch (e) {
+      toast.error('Couldn’t save the draft', { description: e instanceof Error ? e.message : undefined });
+    } finally {
+      setSaving(false);
+    }
+  }
+
   return (
     <Dialog open={Boolean(draft)} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-w-lg">
@@ -30,9 +65,11 @@ export function ReplyDialog({ draft, onClose }: { draft: Draft | null; onClose: 
           <>
             <DialogHeader>
               <DialogTitle>Reply waiting for your OK</DialogTitle>
-              <DialogDescription>Nothing has been sent. Open it in Approvals to edit it and send it.</DialogDescription>
+              <DialogDescription>
+                Nothing has been sent yet. Edit the wording below, then open Drafts when you’re ready to send.
+              </DialogDescription>
             </DialogHeader>
-            <div className="grid gap-2 text-[13px]">
+            <div className="grid gap-2.5 text-[13px]">
               <div className="flex flex-wrap items-center gap-2">
                 <ToneBadge tone={draft.source === 'ai' ? 'info' : 'neutral'}>{SOURCE[draft.source]}</ToneBadge>
                 {draft.rule && <span className="text-xs text-muted-foreground">Rule: {draft.rule}</span>}
@@ -42,17 +79,35 @@ export function ReplyDialog({ draft, onClose }: { draft: Draft | null; onClose: 
                 <span className="text-muted-foreground">To </span>
                 {draft.to || 'Nobody yet'}
               </p>
-              <p className="font-medium">{draft.subject}</p>
-              <pre className="max-h-64 overflow-auto rounded-md bg-muted/50 p-3 font-sans text-[13px] whitespace-pre-wrap">
-                {draft.body || 'No text yet. Open it in Drafts to write it.'}
-              </pre>
+              {canEdit ? (
+                <>
+                  <Field label="Subject">
+                    <Input value={subject} onChange={(e) => setSubject(e.target.value)} />
+                  </Field>
+                  <Field label="Message">
+                    <Textarea rows={7} value={body} onChange={(e) => setBody(e.target.value)} />
+                  </Field>
+                </>
+              ) : (
+                <>
+                  <p className="font-medium">{draft.subject}</p>
+                  <pre className="max-h-64 overflow-auto rounded-md bg-muted/50 p-3 font-sans text-[13px] whitespace-pre-wrap">
+                    {draft.body || 'No text yet. Open it in Drafts to write it.'}
+                  </pre>
+                </>
+              )}
             </div>
             <DialogFooter>
               <Button variant="ghost" onClick={onClose}>
                 Close
               </Button>
+              {canEdit && dirty && (
+                <Button variant="outline" disabled={saving} onClick={() => void save()}>
+                  {saving && <Loader2 className="animate-spin" />} Save changes
+                </Button>
+              )}
               <Link href="/secretary/mail?filter=drafts" className={buttonVariants()}>
-                See it in Drafts
+                Review &amp; send in Drafts
               </Link>
             </DialogFooter>
           </>

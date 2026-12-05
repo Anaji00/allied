@@ -149,7 +149,9 @@ class EditIn(BaseModel):
 @router.patch("/actions/{action_id}", summary="Edit a waiting draft or proposal before sending it")
 def edit(action_id: str, body: EditIn, user: dict = Depends(require_viewer)):
     try:
-        return agent.edit_action(action_id, body.changes, user, body.version)
+        return agent.edit_action(action_id, body.changes, user, body.version, require_version=True)
+    except agent.MissingVersion as exc:
+        raise HTTPException(status_code=status.HTTP_428_PRECONDITION_REQUIRED, detail=str(exc))
     except Exception as exc:  # noqa: BLE001
         _fail(exc)
 

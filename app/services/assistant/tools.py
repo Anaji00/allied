@@ -476,16 +476,17 @@ def _send_vendor_po(args: Dict[str, Any], user: Dict[str, Any]) -> Dict[str, Any
 
 def send_vendor_price_request(args: Dict[str, Any], user: Dict[str, Any]) -> Dict[str, Any]:
     """Sends a reviewed price request to a vendor with the chosen drawings attached (only ever from the review queue)."""
+    from app.services import outbound_guard
     from app.services.coordination import purchase_orders
     from app.services.outbound_email_service import outbound_email_service
-
-    from app.services.coordination import files as item_files
 
     allowed = purchase_orders.design_file_ids(str(args["rfq_number"])) if args.get("rfq_number") else set()
     ids = list(args.get("attach_file_ids") or [])
     if any(i not in allowed for i in ids):          # editing a draft cannot attach a file that is not a design file of this RFQ
         raise ValueError("This draft attaches a file that is not a design file of this RFQ. Only files marked as design files can go to a vendor.")
-    entry = outbound_email_service.send(to=str(args["to"]), subject=str(args.get("subject") or "Price request"), body=str(args.get("body") or ""),
+    outbound_guard.enforce({**args, "audience": "vendor"})
+    to = outbound_guard.plain_address(args["to"])
+    entry = outbound_email_service.send(to=to, subject=str(args.get("subject") or "Price request"), body=str(args.get("body") or ""),
                                         category="PRICE_REQUEST", reference=str(args.get("rfq_number") or "") or None,
                                         attachments=purchase_orders.attachments(ids, strict=True) or None)
     return {"done": f"Price request {entry.get('status', 'recorded').lower()} to {args['to']}.", "status": entry.get("status")}

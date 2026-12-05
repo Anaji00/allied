@@ -8,7 +8,7 @@ import { ArrowLeft } from 'lucide-react';
 import { EmptyState, RowsSkeleton } from '@/components/data/states';
 import { Button } from '@/components/ui/button';
 import { authFetch } from '@/lib/api';
-import { dateTime, day, money } from '@/lib/format';
+import { dateTime, day, money, words } from '@/lib/format';
 
 type Person = { name?: string | null; email?: string | null; phone?: string | null; purpose?: string | null; sources?: string[] };
 type Row = Record<string, string | number | null | undefined>;
@@ -67,6 +67,12 @@ async function getJson<T>(path: string): Promise<T | null> {
   return (await res.json().catch(() => null)) as T | null;
 }
 
+/** The server names a company's own page "/accounts/<id>"; the screen for it is /contacts/<id>. Every other link is used as it comes. */
+const pageLink = (l: string) => {
+  const m = /^\/accounts\/(.+)$/.exec(l);
+  return m ? `/contacts/${encodeURIComponent(decodeURIComponent(m[1]))}` : l;
+};
+
 const str = (v: unknown) => (v == null || v === '' ? null : String(v));
 const join = (...v: unknown[]) => v.map(str).filter(Boolean).join(' · ');
 const dayOr = (v: unknown, pre: string) => (str(v) ? `${pre} ${day(String(v))}` : '');
@@ -117,7 +123,7 @@ function Group({
           return (
             <li key={i}>
               {link ? (
-                <Link href={link} className="flex flex-wrap items-baseline gap-x-3 px-3 py-1.5 hover:bg-muted/40">
+                <Link href={pageLink(link)} className="flex flex-wrap items-baseline gap-x-3 px-3 py-1.5 hover:bg-muted/40">
                   {body}
                 </Link>
               ) : (
@@ -181,7 +187,7 @@ function TimelineBox({ id }: { id: string }) {
               return (
                 <li key={i} className="text-[13px]">
                   {e.link ? (
-                    <Link href={e.link} className="flex items-baseline gap-2 rounded-md px-2 py-1 hover:bg-muted/40">
+                    <Link href={pageLink(e.link)} className="flex items-baseline gap-2 rounded-md px-2 py-1 hover:bg-muted/40">
                       {body}
                     </Link>
                   ) : (
@@ -257,7 +263,16 @@ export function CompanyPage() {
               <li key={i} className="flex flex-wrap items-baseline gap-x-3 px-3 py-1.5">
                 <span className="font-medium">{p.name || p.email || 'Someone'}</span>
                 {p.purpose && <span className="rounded-full bg-muted px-2 py-0.5 text-[11px]">{p.purpose}</span>}
-                <span className="text-xs text-muted-foreground">{join(p.name ? p.email : null, p.phone)}</span>
+                {p.email && (
+                  <a href={`mailto:${p.email}`} className="text-xs text-muted-foreground underline-offset-2 hover:underline">
+                    {p.email}
+                  </a>
+                )}
+                {p.phone && (
+                  <a href={`tel:${p.phone}`} className="text-xs text-muted-foreground underline-offset-2 hover:underline">
+                    {p.phone}
+                  </a>
+                )}
                 {p.sources?.length ? <span className="ml-auto text-xs text-muted-foreground">from {p.sources.join(', ')}</span> : null}
               </li>
             ))}
@@ -269,20 +284,27 @@ export function CompanyPage() {
         <Box title="Plants and parts" count={plants.length}>
           <ul className="grid divide-y rounded-md border text-[13px]">
             {plants.map((p) => (
-              <li key={p.plant} className="flex flex-wrap items-baseline gap-x-3 px-3 py-1.5">
-                <span className="font-medium">{p.plant}</span>
-                <span className="text-xs text-muted-foreground">{p.equipment} equipment</span>
-                <span className={p.due_soon > 0 ? 'text-xs font-medium text-warn' : 'text-xs text-muted-foreground'}>
-                  {p.due_soon > 0
-                    ? `${p.due_soon} part${p.due_soon === 1 ? '' : 's'} due soon${
-                        p.soonest_days != null
-                          ? p.soonest_days < 0
-                            ? ', one is already past due'
-                            : `, the first in ${p.soonest_days} days`
-                          : ''
-                      }`
-                    : 'Nothing due soon'}
-                </span>
+              <li key={p.plant}>
+                <Link
+                  href={`/jobs?q=${encodeURIComponent(p.plant)}`}
+                  className="flex flex-wrap items-baseline gap-x-3 px-3 py-1.5 hover:bg-muted/40"
+                >
+                  <span className="font-medium underline-offset-2 hover:underline">{p.plant}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {p.equipment} {p.equipment === 1 ? 'machine' : 'machines'}
+                  </span>
+                  <span className={p.due_soon > 0 ? 'text-xs font-medium text-warn' : 'text-xs text-muted-foreground'}>
+                    {p.due_soon > 0
+                      ? `${p.due_soon} part${p.due_soon === 1 ? '' : 's'} due soon${
+                          p.soonest_days != null
+                            ? p.soonest_days < 0
+                              ? ', one is already past due'
+                              : `, the first in ${p.soonest_days} days`
+                            : ''
+                        }`
+                      : 'Nothing due soon'}
+                  </span>
+                </Link>
               </li>
             ))}
           </ul>
@@ -300,7 +322,7 @@ export function CompanyPage() {
                 r.ref,
                 r.sales_order_number ? `SO ${r.sales_order_number}` : null,
                 r.po_number ? `PO ${r.po_number}` : null,
-                r.status,
+                r.status ? words(String(r.status)) : null,
                 dayOr(r.promised_on, 'promised'),
                 dayOr(r.eta_on, 'arrives'),
               )
@@ -311,28 +333,35 @@ export function CompanyPage() {
             title="Open quotes"
             rows={a.open_quotes}
             main={(r) => String(r.subject || r.number)}
-            sub={(r) => join(r.number, r.status, r.quote_number ? `quote ${r.quote_number}` : null, r.owner ? `with ${r.owner}` : null)}
+            sub={(r) =>
+              join(
+                r.number,
+                r.status ? words(String(r.status)) : null,
+                r.quote_number ? `quote ${r.quote_number}` : null,
+                r.owner ? `with ${r.owner}` : null,
+              )
+            }
             amount={(r) => r.amount}
           />
           <Group
             title="Open orders"
             rows={a.open_orders_list}
             main={(r) => `Order ${r.sales_order_number}`}
-            sub={(r) => join(r.customer_po_number ? `their PO ${r.customer_po_number}` : null, r.status)}
+            sub={(r) => join(r.customer_po_number ? `their PO ${r.customer_po_number}` : null, r.status ? words(String(r.status)) : null)}
             amount={(r) => r.amount}
           />
           <Group
             title="Open purchase orders"
             rows={a.open_purchase_orders}
             main={(r) => `PO ${r.po_number}`}
-            sub={(r) => join(r.job_ref, r.status, dayOr(r.sent_at, 'sent'))}
+            sub={(r) => join(r.job_ref, r.status ? words(String(r.status)) : null, dayOr(r.sent_at, 'sent'))}
             amount={(r) => r.total}
           />
           <Group
             title="Open shipments"
             rows={a.open_shipments}
             main={(r) => String(r.reference || `Shipment ${r.id}`)}
-            sub={(r) => join(r.container_no, r.status, r.forwarder, dayOr(r.eta, 'arrives'))}
+            sub={(r) => join(r.container_no, r.status ? words(String(r.status)) : null, r.forwarder, dayOr(r.eta, 'arrives'))}
           />
         </Box>
       )}
