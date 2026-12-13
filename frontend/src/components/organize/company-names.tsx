@@ -72,7 +72,7 @@ export function CompanyNamesTool() {
   });
 
   if (q.isPending) return <Loader2 className="animate-spin text-muted-foreground" />;
-  if (q.error) return <EmptyState title="Not switched on yet">This isn’t switched on yet. Tell your administrator.</EmptyState>;
+  if (q.error) return <EmptyState title="Not switched on yet">This isn’t turned on yet. Ask whoever looks after the app.</EmptyState>;
   const r = check.data;
   return (
     <section className="grid max-w-3xl gap-4">

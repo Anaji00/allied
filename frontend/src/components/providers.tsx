@@ -1,7 +1,7 @@
 'use client';
 
-import type { ReactNode } from 'react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { useEffect, type ReactNode } from 'react';
+import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { ThemeProvider } from 'next-themes';
 import { NuqsAdapter } from 'nuqs/adapters/next/app';
 import { LangSync } from '@/components/lang-sync';
@@ -41,6 +41,24 @@ function getQueryClient() {
   return browserQueryClient;
 }
 
+/** After any change that worked, every list on screen re-reads (the rest are marked old), so nothing waits for the next visit. */
+function RefetchAfterChange() {
+  const client = useQueryClient();
+  useEffect(() => {
+    let timer: number | undefined;
+    const changed = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => void client.invalidateQueries(), 400);
+    };
+    window.addEventListener('allied:changed', changed);
+    return () => {
+      window.removeEventListener('allied:changed', changed);
+      window.clearTimeout(timer);
+    };
+  }, [client]);
+  return null;
+}
+
 export function Providers({ children }: { children: ReactNode }) {
   return (
     <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange>
@@ -49,6 +67,7 @@ export function Providers({ children }: { children: ReactNode }) {
           <AuthProvider>
             <TooltipProvider>
               <LangSync />
+              <RefetchAfterChange />
               <ShortcutsSheet />
               <QuickCreate />
               <CompareHost />

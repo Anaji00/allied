@@ -29,6 +29,9 @@ const KINDS = [
   ['po', 'Purchase orders'],
 ] as const;
 const KIND_WORD: Record<string, string> = { rfq: 'Quote request', so: 'Sales order', po: 'Purchase order', job: 'Job' };
+// A purchase order's own reference is id-7 / po-88101 / draft-3 for the server; people see the number (a draft says so).
+const shown = (r: Row) =>
+  r.kind === 'po' ? (r.ref.startsWith('draft-') ? `Draft ${r.ref.slice(6)}` : r.ref.replace(/^(id|po)-/, '')) : r.ref;
 const show = (v: unknown) => (v === null || v === undefined || v === '' ? '–' : String(v));
 
 /**
@@ -113,18 +116,18 @@ export function BookGrid({ area }: { area: 'orders' | 'jobs' }) {
       {list.isPending ? (
         <RowsSkeleton rows={6} />
       ) : !data ? (
-        <EmptyState title="Not available yet">This list shows here once it is switched on.</EmptyState>
+        <EmptyState title="Not ready yet">This list shows here once it is turned on. Ask whoever looks after the app.</EmptyState>
       ) : data.rows.length === 0 ? (
         <EmptyState title="Nothing here">Try another kind or a shorter search.</EmptyState>
       ) : (
         <div className="overflow-x-auto rounded-lg border bg-card">
           <table className="w-full border-collapse text-[13px]">
             <tbody>
-              {data.rows.map((r) => (
-                <tr key={`${r.kind}-${r.ref}`} className="border-b align-top last:border-0">
+              {data.rows.map((r, i) => (
+                <tr key={`${r.kind}-${r.ref}-${i}`} className="border-b align-top last:border-0">
                   <td className="w-28 px-3 py-2 text-xs text-muted-foreground">
                     {KIND_WORD[r.kind] ?? r.kind}
-                    <span className="block font-mono text-foreground">{r.ref}</span>
+                    <span className="block font-mono text-foreground">{shown(r)}</span>
                     {r.needs_me && <span className="text-warn">needs you</span>}
                     {r.check_currency && (
                       <span className="block text-warn" title={r.check_currency_reason ?? undefined}>
@@ -136,7 +139,7 @@ export function BookGrid({ area }: { area: 'orders' | 'jobs' }) {
                     <div className="flex flex-wrap gap-x-5 gap-y-1">
                       {cols(r).map((c) => {
                         const cell = r.cells[c.field];
-                        const key = `${r.kind}-${r.ref}-${c.field}`;
+                        const key = `${r.kind}-${r.ref}-${i}-${c.field}`;
                         if (!cell) return null;
                         return (
                           <div key={c.field} className="grid min-w-24 gap-0.5">

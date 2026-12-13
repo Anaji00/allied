@@ -23,7 +23,8 @@ export function SecretaryTabs() {
   const daily = ['/inbox', '/orders', '/contacts', '/secretary/mail', '/jobs'].some((h) => pathname === h || pathname.startsWith(`${h}/`));
   if (!active && !daily) return null;
   return (
-    <nav aria-label="Workspace sections" className="mb-4 flex gap-1 overflow-x-auto border-b">
+    <nav aria-label="Also open" className="mb-3 flex flex-wrap items-center gap-x-4 text-xs text-muted-foreground">
+      <span>Also open:</span>
       {visible.map((t) => {
         const on = [t.href, ...(t.also ?? [])].some((h) => pathname === h || pathname.startsWith(`${h}/`));
         return (
@@ -31,10 +32,7 @@ export function SecretaryTabs() {
             key={t.href}
             href={t.href}
             aria-current={on ? 'page' : undefined}
-            className={cn(
-              '-mb-px shrink-0 border-b-2 px-3 py-2 text-sm whitespace-nowrap',
-              on ? 'border-primary font-medium text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground',
-            )}
+            className={cn('underline-offset-2 hover:underline', on ? 'font-medium text-foreground' : '')}
           >
             {navLabel(t.href, t.label, language)}
           </Link>

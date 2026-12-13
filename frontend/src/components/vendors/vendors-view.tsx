@@ -1,5 +1,6 @@
 'use client';
 
+import { DuplicateNote } from '@/components/data/duplicate-note';
 import { InlineCell } from '@/components/data/inline-cell';
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
@@ -19,7 +20,7 @@ import { ToneBadge, type Tone } from '@/components/data/tone-badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { BulkBar } from '@/components/data/bulk-bar';
-import { RowActions } from '@/components/data/row-actions';
+import { RowActions, useServerRowActions, withNext, type ServerAction, type NextAction } from '@/components/data/row-actions';
 import { Input } from '@/components/ui/input';
 import { Kbd } from '@/components/ui/kbd';
 import { Textarea } from '@/components/ui/textarea';
@@ -33,6 +34,10 @@ import { cn } from '@/lib/utils';
 import { VendorReplyDraft } from './vendor-reply-draft';
 
 type Job = {
+  editable?: boolean;
+  locked_reason?: string | null;
+  actions?: ServerAction[];
+  next_action?: NextAction | null;
   /** The company page (vendor:<ref>); null when the vendor is not on the vendor list. */
   account_id?: string | null;
   id: number;
@@ -56,6 +61,7 @@ type Job = {
   watchdog?: { tier: 'OVERDUE' | 'APPROACHING_3' | 'APPROACHING_7'; days_left?: number | null; due_on?: string | null } | null;
   text?: string | null;
   next_step_suggested?: string | null;
+  sailing?: { sentence?: string | null; state?: string | null } | null;
   ordered_on?: string | null;
   requested_on?: string | null;
   acknowledged_on?: string | null;
@@ -100,6 +106,7 @@ export const STATE: Record<string, { label: string; tone: Tone }> = {
   will_miss: { label: 'Will make project late', tone: 'bad' },
   at_risk: { label: 'At risk', tone: 'warn' },
   no_ack: { label: 'PO not confirmed', tone: 'warn' },
+  waiting_for_deposit: { label: 'Waiting for the deposit', tone: 'warn' },
   checkin: { label: 'Reconfirm date', tone: 'info' },
   no_dates: { label: 'No dates yet', tone: 'neutral' },
   on_track: { label: 'On track', tone: 'ok' },
@@ -241,6 +248,7 @@ function Jobs({
   });
 
   const c = data.counts ?? {};
+  const serverActions = useServerRowActions(() => void client.invalidateQueries({ queryKey: ['vendors'] }));
   const columns = col.columns([
     col.accessor('vendor', {
       header: 'Vendor',
@@ -299,15 +307,15 @@ function Jobs({
       cell: (x) => {
         const j = x.row.original;
         const ready = hasRole('OPERATOR') && j.follow_up?.due && j.board_id && j.monday_item_id;
+        const fromServer = serverActions(withNext(j), String(j.id), () => open(j));
+        const own = ready
+          ? { label: 'Follow up', busy: followUp.isPending && followUp.variables?.id === j.id, onClick: () => followUp.mutate(j) }
+          : null;
         return (
           <RowActions
             rowLabel={j.vendor}
-            main={
-              ready
-                ? { label: 'Follow up', busy: followUp.isPending && followUp.variables?.id === j.id, onClick: () => followUp.mutate(j) }
-                : null
-            }
-            more={[{ label: 'Open details', onClick: () => open(j) }]}
+            main={own ?? fromServer[0] ?? null}
+            more={[...(own ? fromServer : fromServer.slice(1)), { label: 'Open details', onClick: () => open(j) }]}
           />
         );
       },
@@ -424,6 +432,7 @@ function DateCell({ job, field, label, shown }: { job: Job; field: 'promised_on'
   if (!hasRole('OPERATOR')) return <>{shown}</>;
   return (
     <InlineCell
+      lockedReason={job.editable === false ? (job.locked_reason ?? 'This row is locked.') : undefined}
       type="date"
       label={label}
       value={String((field === 'promised_on' ? job.promised_on : job.need_by) ?? '').slice(0, 10)}
@@ -514,17 +523,18 @@ function JobDetail({ job: j, canEdit }: { job: Job; canEdit: boolean }) {
           className={`rounded-md px-3 py-2 text-[13px] ${j.watchdog.tier === 'OVERDUE' ? 'bg-bad-soft text-bad' : 'bg-warn-soft text-warn'}`}
         >
           {j.watchdog.tier === 'OVERDUE'
-            ? `Overdue${j.watchdog.due_on ? `: it was due ${j.watchdog.due_on}` : ''}.`
-            : `Due in ${j.watchdog.days_left ?? (j.watchdog.tier === 'APPROACHING_3' ? 3 : 7)} days${j.watchdog.due_on ? ` (${j.watchdog.due_on})` : ''}. A check-in is drafted for you.`}
+            ? `Overdue${j.watchdog.due_on ? `: it was due ${day(j.watchdog.due_on)}` : ''}.`
+            : `Due in ${j.watchdog.days_left ?? (j.watchdog.tier === 'APPROACHING_3' ? 3 : 7)} days${j.watchdog.due_on ? ` (${day(j.watchdog.due_on)})` : ''}. A check-in is drafted for you.`}
         </p>
       )}
       {(j.assessment?.text ?? j.text) && <p className="text-[13px]">{j.assessment?.text ?? j.text}</p>}
+      {j.sailing?.sentence && <p className="rounded-md bg-muted/50 px-3 py-2 text-[13px]">{j.sailing.sentence}</p>}
       {(j.assessment?.next_step_suggested ?? j.next_step_suggested) && (
         <p className="rounded-md bg-info-soft px-3 py-2 text-[13px]">
           Suggested next step: {j.assessment?.next_step_suggested ?? j.next_step_suggested}
         </p>
       )}
-      {canEdit && <VendorReplyDraft jobId={j.id} />}
+      {canEdit && <VendorReplyDraft jobId={j.id} vendor={j.vendor} />}
       <Facts
         items={[
           [
@@ -559,12 +569,12 @@ function JobDetail({ job: j, canEdit }: { job: Job; canEdit: boolean }) {
           ['Shipped', day(j.shipped_on)],
           ['Expected', j.expected ? `${day(j.expected)} (${j.expected_basis})` : '–'],
           ['Must ship by', j.need_by ? `${day(j.need_by)} (${j.need_source})` : 'No project due date'],
-          ['Spare', slack(j.slack_days) || '–'],
+          ['Days to spare', slack(j.slack_days) || '–'],
           ['Project due', day(j.project_due)],
           ['By', j.mode],
           ['Owner', person(j.owner_email, employeeEmail) || '–'],
-          ['Date moved', j.slips ? `${j.slips}×` : 'Never'],
-          ['From', j.source === 'monday' ? 'The monday vendor board' : 'Entered here'],
+          ['Times the vendor moved the date', j.slips ? `${j.slips}` : 'Never'],
+          ['Where it came from', j.source === 'monday' ? 'The monday vendor board' : 'Typed in here'],
         ]}
       />
 
@@ -598,7 +608,7 @@ function JobDetail({ job: j, canEdit }: { job: Job; canEdit: boolean }) {
             </Field>
           </div>
           <p className="text-xs text-muted-foreground">A later promised date counts as a slip on the vendor’s score.</p>
-          <Field label="Ship-by override" hint="Only if the worked-out date is wrong for this job.">
+          <Field label="Ship-by date to use instead" hint="Only if the worked-out date is wrong for this job.">
             <Input type="date" value={form.need_by} onChange={set('need_by')} />
           </Field>
           <Field label="Note">
@@ -705,6 +715,9 @@ function AddJob({ open, onOpenChange, onAdded }: { open: boolean; onOpenChange: 
           <Field label="Vendor promised">
             <Input type="date" value={form.promised_on} onChange={set('promised_on')} />
           </Field>
+          <div className="sm:col-span-2">
+            <DuplicateNote kind="po" fields={{ vendor: form.vendor, po_number: form.po_number }} />
+          </div>
           <Field label="Freight">
             <NativeSelect value={form.mode} onChange={set('mode')}>
               {MODES.map(([v, l]) => (

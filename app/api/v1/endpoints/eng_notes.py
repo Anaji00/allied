@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Upload
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from app.core.security import require_manager, require_viewer
+from app.core.security import require_manager, require_operator, require_viewer
 from app.services.coordination import eng_notes
 
 router = APIRouter()
@@ -37,13 +37,13 @@ def post_note(body: NoteIn, user: dict = Depends(require_manager)) -> Dict[str, 
         _fail(exc)
 
 
-@router.post("/voice", summary="Send a spoken note: written out, translated if asked, and kept to play",
+@router.post("/voice", summary="Send a spoken voice memo on any job, project, or monday item: written out, translated if asked, and kept permanently to play",
              status_code=status.HTTP_201_CREATED)
 def post_voice_note(file: UploadFile = File(..., description="The recording (webm, ogg, m4a, mp4, mp3, wav, ...)"),
-                    item_id: str = Form(..., max_length=32), text: str = Form("", max_length=4000),
+                    item_id: str = Form(..., max_length=80), text: str = Form("", max_length=4000),
                     languages: str = Form("", max_length=10, description="zh, vi or zh,vi"),
                     urgent: bool = Form(False), to: str = Form("", max_length=2000, description="Emails, comma-separated"),
-                    user: dict = Depends(require_manager)) -> Dict[str, Any]:
+                    user: dict = Depends(require_operator)) -> Dict[str, Any]:
     data, size = [], 0
     while chunk := file.file.read(1024 * 1024):          # stop as soon as it passes the limit
         size += len(chunk)

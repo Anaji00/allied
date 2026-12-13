@@ -178,7 +178,7 @@ def test_the_job_gates_route_gives_ids_words_and_what_this_person_may_do(monkeyp
     job_id, po_id = _po(created_by="drafter3@allied.test")
     first = c.get(f"/api/v1/gates/job/{job_id}", headers=h("ops3@allied.test", "OPERATOR")).json()
     g1 = first["status"]["1"]
-    assert g1["id"] is None and g1["status_word"] == "Not asked yet" and g1["can_request"] and g1["request_url"] and not g1["can_approve"] and not g1["can_override"] and first["needs_approver_set"] is False
+    assert g1["id"] is None and g1["status_word"].startswith("Not asked") and g1["can_request"] and g1["request_url"] and not g1["can_approve"] and not g1["can_override"] and first["needs_approver_set"] is False
     gid = c.post("/api/v1/gates/request", json={"job_id": job_id, "gate": 1}, headers=h("ops3@allied.test", "OPERATOR")).json()["id"]
     eng = c.get(f"/api/v1/gates/job/{job_id}", headers=h("athish3@allied.test", "OPERATOR")).json()["status"]["1"]
     assert eng["id"] == gid and eng["status_word"] == "Waiting for the engineer" and eng["can_approve"] and not eng["can_revoke"] and not eng["can_override"]

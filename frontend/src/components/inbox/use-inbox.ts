@@ -60,6 +60,8 @@ export type InboxItem = {
     attachments?: { name: string; size?: number | null }[];
     /** A suggested row for the Open RFQs board, edited and added from the detail panel. */
     row?: { item_name: string; customer: string; status: string; notes: string };
+    /** What the email is about, so the writing tools can add the order status or ask for what is missing. */
+    related?: { job?: string; rfqId?: string; audience?: string };
   };
 };
 
@@ -377,6 +379,11 @@ function fromDraft(d: Draft): InboxItem {
       kind,
       email,
       why: d.why ?? [],
+      related: {
+        job: args._job_id != null && args._job_id !== '' ? String(args._job_id) : undefined,
+        rfqId: args._rfq_id != null && args._rfq_id !== '' ? String(args._rfq_id) : undefined,
+        audience: typeof args._audience === 'string' ? args._audience : undefined,
+      },
       attachments: (Array.isArray(args._attachments) ? (args._attachments as { name?: unknown; size?: unknown }[]) : [])
         .filter((a) => typeof a?.name === 'string')
         .map((a) => ({ name: a.name as string, size: typeof a.size === 'number' ? a.size : null })),

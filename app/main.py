@@ -47,6 +47,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # Initialize persistent database (SQLite WAL)
     from app.core.database import init_database
     init_database()
+    from app.services import account_safety
+
+    account_safety.load_policy()
     logger.info("Database initialized (SQLite WAL mode)")
     from app.core.database import check_live_database
 
@@ -107,8 +110,9 @@ app = FastAPI(
     description="High-performance bridge connecting Monday.com with on-premise Sage 50 US Accounting.",
     version="2.0.0",
     lifespan=lifespan,
-    docs_url="/docs",
-    redoc_url="/redoc",
+    docs_url="/docs" if settings.api_docs_on else None,
+    redoc_url="/redoc" if settings.api_docs_on else None,
+    openapi_url="/openapi.json" if settings.api_docs_on else None,
 )
 
 # CORS Configuration
@@ -121,7 +125,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "X-API-Key", "X-Correlation-ID"],
-    expose_headers=["X-Correlation-ID"],
+    expose_headers=["X-Correlation-ID", "X-Batch-Id", "X-Sage-Exported-Orders", "Content-Disposition"],
 )
 
 
@@ -170,10 +174,31 @@ async def correlation_id_middleware(request: Request, call_next):
     finally:
         reset_correlation_id(token)
     response.headers["X-Correlation-ID"] = correlation_id
+    if request.method in ("POST", "PUT", "PATCH", "DELETE") and response.status_code < 400 and request.url.path.startswith("/api/"):
+        from app.services import today_cache
+
+        today_cache.mark_dirty()                               # a write (approve, take, send, add...) changes what Today shows: the last good answer is kept, the next call rebuilds it and waits a few seconds for it
     return response
 
 
 # Global Exception Handlers
+from starlette.exceptions import HTTPException as _StarletteHTTPException  # noqa: E402
+
+_AUTH_CODES = {"must_change_password": "password_change_required"}
+
+
+@app.exception_handler(_StarletteHTTPException)
+async def http_error_handler(request: Request, exc: _StarletteHTTPException) -> JSONResponse:
+    """The usual {"detail": ...} answer, plus a machine-readable `code` (and `message`) when the refusal names a reason the screen can act on: password_change_required, sessions_ended, token_expired and so on."""
+    headers = dict(getattr(exc, "headers", None) or {})
+    body = {"detail": exc.detail}
+    code = headers.get("X-Auth-Code")
+    if code:
+        body["code"] = _AUTH_CODES.get(code, code)
+        body["message"] = exc.detail if isinstance(exc.detail, str) else "Not allowed."
+    return JSONResponse(status_code=exc.status_code, content=body, headers=headers or None)
+
+
 @app.exception_handler(Exception)
 async def unexpected_error_handler(request: Request, exc: Exception) -> JSONResponse:
     """Any error nobody planned for: the full traceback goes to the log with the request's method, path and an id, and the caller gets that id in a short plain answer (never the raw error)."""

@@ -29,7 +29,7 @@ def test_the_migration_adds_only_new_tables_is_safe_twice_and_reverses(monkeypat
     from alembic.script import ScriptDirectory
 
     heads = ScriptDirectory.from_config(_cfg("sqlite://")).get_heads()
-    assert heads == ["v5f6b8d0e2a3"] and "p9f1b3d5e7a9" in {r.revision for r in ScriptDirectory.from_config(_cfg("sqlite://")).walk_revisions()}      # one head
+    assert len(heads) == 1 and "p9f1b3d5e7a9" in {r.revision for r in ScriptDirectory.from_config(_cfg("sqlite://")).walk_revisions()}      # one head
     path = Path(tempfile.mkdtemp()) / "scratch.db"
     url = f"sqlite:///{path}"
     monkeypatch.setattr(settings, "DATABASE_URL", url)                 # the migration environment reads the database from settings

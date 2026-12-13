@@ -7,9 +7,10 @@ import re
 import unicodedata
 import threading
 import uuid
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 
 from app.config import settings
@@ -114,16 +115,65 @@ def address_check(r: PurchaseOrderDB) -> Dict[str, Any]:
             "vendor_not_on_list": bool(saved and not master)}          # the list has no usable address for this vendor (not on it, ambiguous, a blank or damaged cell, or the list cannot be read): the saved address is unconfirmed
 
 
+def quote_check(r: PurchaseOrderDB) -> Dict[str, Any]:
+    """The ONE place a PO's total is set against the vendor's quotation on the same job. {quote_total, quote_currency, quote_date, quote_difference, quote_matches, quote_note}.
+    quote_matches is None when there is nothing safe to compare (no quotation, no total, or a different or unknown currency). Used by the PO detail, the job page and the approval row."""
+    from app.models.db_models import JobDocumentDB
+    from app.services import order_documents
+
+    empty = {"quote_total": None, "quote_currency": None, "quote_date": None, "quote_difference": None, "quote_matches": None, "quote_note": None}
+    try:
+        with SessionLocal() as db:
+            docs = [dict(d.fields or {}) for d in db.query(JobDocumentDB).filter(JobDocumentDB.job_id == r.job_id, JobDocumentDB.kind == "vendor_quote").all()]
+    except Exception:  # noqa: BLE001
+        return empty
+    mine = [f for f in docs if f.get("total") and jobs.same_vendor_name(f.get("vendor", ""), r.vendor)]
+    if not mine:
+        return empty
+    f = sorted(mine, key=lambda x: str(x.get("date") or ""))[-1]
+    q_total, q_cur = jobs._amount(f)
+    if q_total is None:
+        return empty
+    po_total = lines_total(r.lines)
+    po_cur = effective_currency(r)["currency"]
+    out = {**empty, "quote_total": round(q_total, 2), "quote_currency": jobs._cur(q_cur) if q_cur else None, "quote_date": f.get("date")}
+    if not po_total or (po_cur and out["quote_currency"] and jobs._cur(po_cur) != out["quote_currency"]) or out["quote_currency"] == "?":
+        out["quote_note"] = "The quotation and this purchase order cannot be compared (no PO total yet, or the currencies differ or are unclear)."
+        return out
+    diff = round(po_total - q_total, 2)
+    out["quote_difference"], out["quote_matches"] = diff, abs(diff) < 0.005
+    out["quote_note"] = None if out["quote_matches"] else f"This purchase order adds up to {po_total:,.2f}; the vendor's quotation was {q_total:,.2f} ({diff:+,.2f})."
+    return out
+
+
+def send_queued(r: PurchaseOrderDB) -> Optional[Dict[str, Any]]:
+    """Set when a person confirmed the send but email is off (draft only) here, so the mail was saved and NOT delivered. The purchase order stays APPROVED. The mark holds only while email is still off:
+    once email is on again the purchase order is offered for sending as before."""
+    marks = r.revision_marks if isinstance(r.revision_marks, dict) else {}
+    q = marks.get("send_queued")
+    if not q or r.status != "APPROVED":
+        return None
+    try:
+        from app.services.assistant import agent
+
+        if not str(agent.delivery_note() or "").startswith("Draft only"):
+            return None
+    except Exception:  # noqa: BLE001
+        return None
+    return q
+
+
 def _as_dict(r: PurchaseOrderDB) -> Dict[str, Any]:
     revs = revision_view(r)
     return {**effective_currency(r), "revisions": revs, "revision_mismatch": [x["line"] for x in revs if x["mismatch"]],
             "revision_sent": [x["revision_sent"] for x in revs], "revision_acked": [x["revision_acked"] for x in revs],
             "id": r.id, "job_id": r.job_id, "po_number": r.po_number, "vendor": r.vendor, "vendor_email": r.vendor_email, **address_check(r), "lines": r.lines or [],
             "terms": r.terms, "ship_via": r.ship_via, "good_thru": r.good_thru, "status": r.status, "approved_by": r.approved_by,
-            "status_word": status_words.word("po", r.status), "approved_at": _iso(r.approved_at), "sent_at": _iso(r.sent_at), "action_id": r.action_id,
+            "status_word": ("Waiting to send" if send_queued(r) else status_words.word("po", r.status)), "approved_at": _iso(r.approved_at), "sent_at": _iso(r.sent_at), "action_id": r.action_id,
+            "send_queued": send_queued(r), "sent_by_hand": (r.revision_marks or {}).get("sent_by_hand") if isinstance(r.revision_marks, dict) else None,
             "cancelled_at": _iso(r.cancelled_at), "cancel_reason": r.cancel_reason, "incoterm": r.incoterm, "incoterm_place": r.incoterm_place,
             "customs_changed_after_send": (r.revision_marks or {}).get("customs_after_send") if isinstance(r.revision_marks, dict) and r.status in ("SENT", "ACKNOWLEDGED") else None,
-            "total": lines_total(r.lines), "approval_limit": float(getattr(settings, "PO_APPROVAL_LIMIT", 0.0) or 0.0) or None,
+            "total": lines_total(r.lines), **quote_check(r), "approval_limit": float(getattr(settings, "PO_APPROVAL_LIMIT", 0.0) or 0.0) or None,
             "needs_admin": bool((float(getattr(settings, "PO_APPROVAL_LIMIT", 0.0) or 0.0) > 0 and lines_total(r.lines) > float(getattr(settings, "PO_APPROVAL_LIMIT", 0.0))
                                  or not_in_dollars(r) is not None) and r.status == "DRAFT"),"approved_by_creator": _same_person(r.approved_by, r.created_by),
             "pdf_url": f"/api/v1/purchase-orders/{r.id}/pdf", "job_ref": _job_ref_of(r.job_id),
@@ -403,8 +453,8 @@ def _approve_row(po_id: int, user: Dict[str, Any], job: Dict[str, Any]) -> Dict[
     raise jobs.JobError("This purchase order could not be given a number just now. Try again.")
 
 
-def approve(po_id: int, user: Dict[str, Any]) -> Dict[str, Any]:
-    """Refused until a manager has approved the design. Approving assigns the PO number, once."""
+def approve(po_id: int, user: Dict[str, Any], override_reason: str = "") -> Dict[str, Any]:
+    """Refused until a manager has approved the design AND the customer's PO is in (a manager may go ahead without the customer's PO by giving a written reason: audited). Approving assigns the PO number, once."""
     if user.get("role") not in ("ADMIN", "MANAGER"):
         raise jobs.JobError("Only a manager can approve a purchase order.")
     with _lock:
@@ -417,7 +467,20 @@ def approve(po_id: int, user: Dict[str, Any]) -> Dict[str, Any]:
                 raise jobs.JobError(f"The design for {job['ref']} is not approved yet. A manager approves it on the job first.")
             if not (row.lines or []):
                 raise jobs.JobError("This purchase order has no lines yet.")
-        return _approve_row(po_id, user, job)
+            from app.services import job_checklist
+
+            waived = False
+            if row.status == "DRAFT" and job_checklist.gate_on() and not job_checklist.customer_po_in(job.get("done")):          # only a first approval can be an override: approving again changes and audits nothing
+                import unicodedata
+
+                reason = " ".join("".join(ch for ch in unicodedata.normalize("NFKC", str(override_reason or "")) if unicodedata.category(ch) not in ("Cc", "Cf", "Cs", "Co", "Cn") or ch in " \t").split())
+                if len(reason) < 5:
+                    raise jobs.JobError(f"The customer's PO for {job['ref']} is not in yet, and it comes before the vendor's PO. Ask the customer for it, or go ahead with a reason in writing (override_reason).")
+                waived = True
+        out = _approve_row(po_id, user, job)
+        if waived:
+            audit_log("PO_APPROVED_WITHOUT_CUSTOMER_PO", "purchase_orders", str(po_id), actor_email=user.get("email", ""), actor_role=user.get("role", ""), detail=f"{job['ref']}: {reason[:300]}")
+        return out
 
 
 def _vendor_address(vendor: str) -> str:
@@ -453,6 +516,24 @@ def _shipping_paragraph() -> str:
     return f"SHIPPING INSTRUCTIONS:\n{tpl['text']}\n\n" if tpl["present"] else ""
 
 
+def _email_body(r: Any, po_number: Any, file_ids: Optional[List[int]] = None):
+    """The vendor email's body, the ids of the files that go and the files, for this purchase order; and the outbound guard (nothing about the customer, no SO number, no Allied price goes to a vendor) is run on it."""
+    from app.services import outbound_guard
+
+    job = jobs.get(r.job_id)
+    files = [f for f in job["design"]["files"] if (f["id"] in set(file_ids) if file_ids is not None else f.get("design"))]
+    lines = "\n".join((f"  - {ln.get('qty') or ''} {ln.get('description') or ''}" + (f" (drawing revision {ln['revision']})" if ln.get("revision") else "")).replace("\n", " ")
+                      for ln in (r.lines or []))
+    ids = [f["id"] for f in files]
+    drawings = " and the approved drawings" if ids else ""
+    body = (f"Hello,\n\nPlease find Allied Welding Systems purchase order {po_number}{drawings} attached.\n\nItems:\n{lines}\n\n"
+            "Please send us your proforma invoice with your lead time and freight"
+            + (", and confirm you are working to the attached drawing revision" if ids else "") + ".\n\n"
+            f"BLIND SHIPMENT: {order_documents.default_notes(r.vendor)[0]}\n\n" + _shipping_paragraph() + "Thank you,\nAllied Welding Systems")
+    outbound_guard.enforce_po(body, [str(ln.get("description") or "") for ln in (r.lines or []) if isinstance(ln, dict)], r.job_id)
+    return body, ids, files
+
+
 def email_draft(po_id: int, user: Dict[str, Any], file_ids: Optional[List[int]] = None) -> Dict[str, Any]:
     """Queues the vendor email (PO PDF + the job's design files) for a person to OK. Nothing is sent here. Asking again while that draft is
     still waiting returns it, so the vendor can never be queued the same PO twice. `file_ids` picks which of the job's files go (default: all)."""
@@ -479,19 +560,7 @@ def email_draft(po_id: int, user: Dict[str, Any], file_ids: Optional[List[int]] 
             waiting = db.get(AssistantActionDB, r.action_id)
             if waiting is not None and waiting.status == "PENDING":
                 return _as_dict(r)
-        job = jobs.get(r.job_id)
-        files = [f for f in job["design"]["files"] if (f["id"] in set(file_ids) if file_ids is not None else f.get("design"))]
-        lines = "\n".join((f"  - {ln.get('qty') or ''} {ln.get('description') or ''}" + (f" (drawing revision {ln['revision']})" if ln.get("revision") else "")).replace("\n", " ")
-                          for ln in (r.lines or []))
-        ids = [f["id"] for f in files]
-        drawings = " and the approved drawings" if ids else ""
-        body = (f"Hello,\n\nPlease find Allied Welding Systems purchase order {r.po_number}{drawings} attached.\n\nItems:\n{lines}\n\n"
-                "Please send us your proforma invoice with your lead time and freight"
-                + (", and confirm you are working to the attached drawing revision" if ids else "") + ".\n\n"
-                f"BLIND SHIPMENT: {order_documents.default_notes(r.vendor)[0]}\n\n" + _shipping_paragraph() + "Thank you,\nAllied Welding Systems")
-        from app.services import outbound_guard
-
-        outbound_guard.enforce_po(body, [str(ln.get("description") or "") for ln in (r.lines or []) if isinstance(ln, dict)], r.job_id)      # nothing about the customer, no SO number, no Allied price goes to a vendor
+        body, ids, files = _email_body(r, r.po_number, file_ids)
         shown = [{"name": f"PO_{r.po_number}.pdf", "size": None}] + [{"name": f["name"], "size": f["size"]} for f in files]
         why = [] if ids else ["No drawings are marked for the vendor on this job, so none are attached. Mark the design files first, or send without drawings."]
         key = f"vendor-po:{r.po_number}:{uuid.uuid4().hex[:6]}"
@@ -700,6 +769,47 @@ def resolve_send(po_id: int, sent: bool, user: Dict[str, Any]) -> Dict[str, Any]
         return _as_dict(r)
 
 
+SENT_BY_HAND_HOW = ("email", "phone", "portal", "other")
+
+
+def mark_sent_by_hand(po_id: int, how: Any, when: Any, note: Any, user: Dict[str, Any]) -> Dict[str, Any]:
+    """"I already sent this purchase order myself" (own email, a call, the vendor's portal). Records who, how and when, moves an APPROVED purchase order to SENT, and starts the first payment (the deposit
+    becomes due, as when the app's own email goes). Nothing is sent, and nothing reaches Sage or monday from here. A manager or administrator may do it for any PO; an operator only for a PO they made."""
+    how_s = str(how or "").strip().lower()
+    if how_s not in SENT_BY_HAND_HOW:
+        raise jobs.JobError("Say how you sent it: " + ", ".join(SENT_BY_HAND_HOW) + ".")
+    at = datetime.now(timezone.utc)
+    if when not in (None, ""):
+        try:
+            day = date.fromisoformat(str(when)[:10])
+        except ValueError:
+            raise jobs.JobError("The date you sent it must be a real date, YYYY-MM-DD.")
+        if day > datetime.now(timezone.utc).date() + timedelta(days=1):
+            raise jobs.JobError("The date you sent it cannot be in the future.")
+        at = datetime.combine(day, time(12, 0), tzinfo=timezone.utc)
+    text = " ".join(re.sub(r"[\x00-\x1f\x7f]+", " ", str(note or "")).split())[:300]
+    who = str(user.get("email") or "unknown")
+    with _lock, SessionLocal() as db:
+        r = _row(db, po_id)
+        if str(user.get("role") or "").upper() not in ("MANAGER", "ADMIN") and str(r.created_by or "").strip().lower() != who.strip().lower():
+            raise PermissionError("Only a manager, or the person who made this purchase order, can record that it was sent by hand.")
+        if r.status in ("SENT", "ACKNOWLEDGED") or r.status == "SENDING":
+            raise jobs.JobError("This purchase order has already been sent (or is being sent), so it cannot be marked as sent again.")
+        if r.status != "APPROVED":
+            raise jobs.JobError("Only an approved purchase order can be marked as sent. Approve it first." if r.status == "DRAFT" else "A cancelled purchase order cannot be marked as sent.")
+        marks = dict(r.revision_marks) if isinstance(r.revision_marks, dict) else {}
+        marks["sent_by_hand"] = {"how": how_s, "when": at.date().isoformat(), "note": text, "by": who, "at": datetime.now(timezone.utc).isoformat()}
+        r.revision_marks = marks
+        r.status, r.sent_at = "SENT", at
+        db.commit()
+        audit_log("PO_SENT_BY_HAND", "purchase_orders", str(r.po_number), actor_email=who, actor_role=user.get("role", ""), detail=f"{how_s}, {at.date().isoformat()}" + (f": {text}" if text else ""))
+        out = _as_dict(r)
+    from app.services import payments
+
+    payments.fire(int(po_id), "PO_ISSUED")                                    # the deposit (first payment) is due now that the vendor has the PO
+    return out
+
+
 def record_revision_ack(po_id: int, line: Any, revision: Any, by: Any, user: Dict[str, Any]) -> Dict[str, Any]:
     """Records which drawing revision the vendor said it is making for one line (1 is the first line). Only a sent purchase order has one to
     acknowledge. A different revision from the one sent is kept and shown as a mismatch; nothing is blocked."""
@@ -855,7 +965,8 @@ def unified(q: str = "", vendor: str = "", status: str = "", staff: bool = True)
         jobs_by_id = {j.id: j.ref for j in db.query(JobDB).all()}
         for p in db.query(PurchaseOrderDB).filter(PurchaseOrderDB.po_number.isnot(None)).all():
             r = row(p.po_number, p.vendor)
-            r.update(vendor=p.vendor, status=p.status, job=jobs_by_id.get(p.job_id), purchase_order_id=p.id)
+            r.update(vendor=p.vendor, status=p.status, job=jobs_by_id.get(p.job_id), purchase_order_id=p.id, send_queued=bool(send_queued(p)),
+                     status_word=("Waiting to send" if send_queued(p) else status_words.word("po", p.status)))
             r["sources"].append("purchase order")
         for v in db.query(VendorJobDB).filter(VendorJobDB.po_number.isnot(None)).all():
             r = row(v.po_number, v.vendor)
@@ -879,3 +990,322 @@ def unified(q: str = "", vendor: str = "", status: str = "", staff: bool = True)
         out = [r for r in out if status.casefold() in f"{r['status'] or ''} {r['board_status'] or ''}".casefold()]
     out.sort(key=lambda r: (-int(r["po_number"]) if r["po_number"].isdigit() else 0, r["po_number"]))
     return out
+
+
+def _validate_vendor_address(po_id: int, to: Any) -> str:
+    """Check an address a manager typed for this PO's vendor WITHOUT saving or changing anything, and return it clean. One plain address; not Allied's (any subdomain); not an accounts or billing address; not a
+    customer's, a customer contact's, a quote contact's or anyone at a customer's company (same domain, parent or sub domain, free mail compared by mailbox only); not another vendor's; and when this vendor
+    already has a different listed address, that one wins (a change is a vendor-list edit). Raises JobError with a plain sentence."""
+    from app.models.db_models import RfqDB
+    from app.services import contact_book, master_vendors, quote_ai, vendor_list_add
+
+    if not isinstance(to, str):
+        raise jobs.JobError("Give the vendor's email as one plain address (name@company.com).")
+    if any(label.startswith("xn--") for label in to.casefold().rpartition("@")[2].split(".")):
+        raise jobs.JobError("That address uses an encoded (punycode) domain name, which can hide who it really is. Type the plain address.")
+    with SessionLocal() as db:
+        vendor = _row(db, po_id).vendor
+        rfq_contacts = {contact_book.mailbox(r[0]) for r in db.query(RfqDB.contact_email).filter(RfqDB.contact_email.isnot(None)).limit(20000)}
+    try:
+        n, e = vendor_list_add._clean(vendor, to)
+        vendor_list_add._not_a_customer(n, e)
+    except vendor_list_add.VendorAddError as exc:
+        raise jobs.JobError(str(exc)) from exc
+    mb = contact_book.mailbox(e)
+    local, _, dom = mb.partition("@")
+    if re.match(r"^(accounts?|ap|ar|billing|invoices?|payables?|finance|accounting)([._+-]|$)", local):
+        raise jobs.JobError("That looks like an accounts or billing address. A purchase order goes to the vendor's order or sales desk.")
+    customers = set(contact_book.customer_addresses()) | rfq_contacts
+    cust_domains = {m.rsplit("@", 1)[-1] for m in customers if "@" in m} - quote_ai._FREE_MAIL
+    if mb in customers or (dom not in quote_ai._FREE_MAIL and any(dom == d or dom.endswith("." + d) or d.endswith("." + dom) for d in cust_domains)):
+        raise jobs.JobError("That address belongs to a customer (or to someone at a customer's company). A purchase order goes to the vendor, never to a customer.")
+    if dom not in quote_ai._FREE_MAIL:
+        from app.services.coordination import blind
+
+        if any(k in quote_ai._skeleton(dom.rsplit(".", 1)[0]) for k in quote_ai._customer_keys(blind.customer_names())):
+            raise jobs.JobError("That address is at a customer's company. A purchase order goes to the vendor, never to a customer.")
+    listed = master_vendors.email_for(vendor)
+    if listed and contact_book.mailbox(listed) != mb:
+        raise jobs.JobError(f"{vendor} already has the address {listed} on the vendor list. Use that one, or change it on the vendor list first.")
+    if not listed:
+        mine = contact_book.norm(vendor)
+        owners = [c for c in master_vendors.rows().values() if c.get("email") and contact_book.mailbox(c.get("email")) == mb and contact_book.norm(c.get("vendor_name") or "") != mine]
+        if owners or any(mb == contact_book.mailbox(v.get("email")) for v in __import__("app.services.coordination.blind", fromlist=["x"])._matcher().vendors_cache.values() if v.get("email") and contact_book.norm(v.get("vendor_name") or "") != mine):
+            raise jobs.JobError("That address already belongs to a different vendor. Check the address.")
+    if dom not in quote_ai._FREE_MAIL:                                           # the company's domain belongs to another vendor: a different mailbox there is still that vendor's desk
+        mine = contact_book.norm(vendor)
+        others = [c for c in master_vendors.rows().values() if c.get("email") and contact_book.norm(c.get("vendor_name") or "") != mine]
+        from app.services.coordination import blind
+
+        others += [v for v in blind._matcher().vendors_cache.values() if v.get("email") and contact_book.norm(v.get("vendor_name") or "") != mine]
+        if any((od := contact_book.mailbox(o.get("email")).rpartition("@")[2]) and od not in quote_ai._FREE_MAIL and (od == dom or od.endswith("." + dom) or dom.endswith("." + od)) for o in others):
+            raise jobs.JobError("That address is at another vendor's company. Check the address.")
+    return e
+
+
+def _save_vendor_address(po_id: int, e: str, user: Dict[str, Any]) -> None:
+    """The LAST step, after the address has been checked and the purchase order has passed its gates: save the address to the vendor list when the vendor has none (audited, same write as /vendor-list/add)
+    and put it on this purchase order."""
+    from app.services import master_vendors, vendor_list_add
+
+    with SessionLocal() as db:
+        vendor = _row(db, po_id).vendor
+    try:
+        if not master_vendors.email_for(vendor):
+            vendor_list_add.add(vendor, e, user, True, vendor_list_add._version(vendor_list_add._clean(vendor, e)[0], e))
+    except vendor_list_add.VendorAddError as exc:
+        raise jobs.JobError(str(exc)) from exc
+    with SessionLocal() as db:
+        r = _row(db, po_id)
+        if (r.vendor_email or "").strip().casefold() == e.strip().casefold():
+            return                                                               # nothing changed: no second audit row for a replay
+        r.vendor_email = e
+        db.commit()
+    audit_log(action="PO_VENDOR_EMAIL_SET", resource_type="PURCHASE_ORDER", resource_id=str(po_id), actor_email=user.get("email", ""), actor_role=user.get("role", ""), detail=f"{vendor} -> {e}"[:200])
+
+
+def prefill(po_id: int, user: Dict[str, Any]) -> Dict[str, Any]:
+    """What is remembered so nothing is typed twice: the vendor's email (this PO's own, else the one last used for this vendor, else the vendor list's), and for each line the price and quantity last paid
+    to this vendor for the same item on an earlier order. Prices only for a manager or administrator."""
+    from app.services import master_vendors
+
+    money = str(user.get("role") or "").upper() in ("MANAGER", "ADMIN")
+    with SessionLocal() as db:
+        r = _row(db, po_id)
+        vendor, own, lines = r.vendor, r.vendor_email, list(r.lines or [])
+        past = (db.query(PurchaseOrderDB).filter(func.lower(PurchaseOrderDB.vendor) == vendor.casefold(), PurchaseOrderDB.id != po_id, PurchaseOrderDB.status != "CANCELLED")
+                .order_by(PurchaseOrderDB.id.desc()).limit(50).all())
+        past_view = [(p.po_number, p.vendor_email, p.sent_at or p.approved_at or p.created_at, list(p.lines or [])) for p in past]
+    email, source = None, None
+    if own:
+        email, source = own, "this_purchase_order"
+    else:
+        last = next(((e, n) for n, e, _d, _l in past_view if e), None)
+        if last:
+            email, source = last[0], f"last_used_for_vendor (PO {last[1]})" if last[1] else "last_used_for_vendor"
+        else:
+            listed = master_vendors.email_for(vendor)
+            if listed:
+                email, source = listed, "vendor_list"
+    out_lines = []
+    for n, ln in enumerate(lines, 1):
+        key = str(ln.get("item") or ln.get("description") or "").strip().casefold()
+        hit = None
+        for num, _e, when, pl in past_view:
+            for q in pl:
+                if key and str(q.get("item") or q.get("description") or "").strip().casefold() == key:
+                    hit = (num, when, q)
+                    break
+            if hit:
+                break
+        row = {"line": n, "item": ln.get("item") or ln.get("description"), "last_po": hit[0] if hit else None, "last_date": hit[1].date().isoformat() if hit and hit[1] else None}
+        if money and hit:
+            row.update({"last_unit_cost": hit[2].get("unit_cost"), "last_qty": hit[2].get("qty")})
+        out_lines.append(row)
+    vrec = master_vendors.get(vendor)
+    return {"po_id": po_id, "vendor": vendor, "vendor_id": (vrec or {}).get("vendor_id"), "vendor_email": email, "email_source": source, "lines": out_lines,
+            "message": "Remembered from earlier orders; check it, then use it. Nothing was changed."}
+
+
+def send_flow(po_id: int, user: Dict[str, Any], confirm: bool = False, action_id: Optional[str] = None, file_ids: Optional[List[int]] = None, approve_and_send: bool = False, override_reason: str = "", to: Any = None) -> Dict[str, Any]:
+    """ONE action to send a purchase order. Without confirm it queues the vendor email (the usual guard and design-hold checks) and SHOWS it: to, subject, body, attachments, with the call that sends it.
+    With confirm it sends that draft through the usual draft decision (the outbound guard runs again), marks the purchase order sent and returns the job's fresh next steps, so nothing still reads
+    "Waiting for your OK". Only the person asked, nothing is sent without confirm."""
+    from app.models.db_models import AssistantActionDB
+    from app.services.assistant import agent
+
+    if approve_and_send:
+        with _po_lock(po_id):                                                    # replays and double clicks of the one click take turns: the second sees the first's result
+            return _send_flow(po_id, user, confirm, action_id, file_ids, approve_and_send, override_reason, to)
+    return _send_flow(po_id, user, confirm, action_id, file_ids, approve_and_send, override_reason, to)
+
+
+_po_locks: Dict[int, Any] = {}
+_po_locks_guard = threading.Lock()
+
+
+def _po_lock(po_id: int) -> Any:
+    with _po_locks_guard:
+        return _po_locks.setdefault(int(po_id), threading.RLock())
+
+
+def _send_flow(po_id: int, user: Dict[str, Any], confirm: bool, action_id: Optional[str], file_ids: Optional[List[int]], approve_and_send: bool, override_reason: str, to: Any) -> Dict[str, Any]:
+    from app.models.db_models import AssistantActionDB
+    from app.services.assistant import agent
+
+    with SessionLocal() as db:
+        r = _row(db, po_id)
+        status, job_id = r.status, r.job_id
+    is_manager = str(user.get("role") or "").upper() in ("MANAGER", "ADMIN")
+    if approve_and_send and not is_manager:
+        raise PermissionError("Only a manager can approve and send a purchase order in one step.")
+    resolved = None
+    if approve_and_send:                                                        # 1. EVERYTHING that can refuse is checked first, so a refused call leaves the purchase order exactly as it was
+        if status == "CANCELLED":
+            raise jobs.JobError("This purchase order was cancelled, so it cannot be approved or sent. Nothing was saved.")
+        if status in ("SENT", "ACKNOWLEDGED", "SENDING"):
+            out = get(po_id)                                                    # a replay of a send that already went: the same answer, nothing sent again, nothing written
+            sending = out["status"] == "SENDING"
+            return {"po_id": po_id, "sent": True, "outcome": "sending" if sending else "sent", "email_mode": None, "already_sent": True,
+                    "facts": {"vendor": out["vendor"], "to": out.get("vendor_email"), "subject": None, "attachments": [], "po_number": out.get("po_number")},
+                    "status": out["status"], "po": out, "next_steps": jobs.get(job_id, staff=True).get("next_steps") or [],
+                    "message": "Already sent." if not sending else "Sending. Check again in a moment."}
+        resolved = _validate_vendor_address(po_id, to) if to not in (None, "") else _remembered_address(po_id, user)
+        _preflight_send(po_id, resolved)                                        # the outbound guard on the email it would send
+    if status == "DRAFT" and is_manager:
+        approve(po_id, user, override_reason if approve_and_send else "")      # 2. the gates (design, customer PO, limit, audited override): a refusal here leaves NOTHING saved
+    elif status in ("SENT", "ACKNOWLEDGED", "SENDING"):
+        raise jobs.JobError("This purchase order has already been sent.")
+    elif status == "DRAFT":
+        raise PermissionError("A manager has to approve this purchase order first.")
+    try:
+        if approve_and_send and resolved:
+            if to not in (None, ""):
+                _save_vendor_address(po_id, resolved, user)                     # 3. the address was typed ONCE: saved (vendor list + this PO), then used
+            else:
+                _set_po_email(po_id, resolved)                                  # the remembered address the row showed is the one that is used
+        email_draft(po_id, user, file_ids)
+    except Exception as exc:  # noqa: BLE001 - after the approval ANY failure (a transport error too) is told plainly and kept retryable, never a 500
+        if not approve_and_send:
+            raise
+        _log_not_sent(po_id, exc)
+        return _approved_not_sent(po_id, user, str(exc) or type(exc).__name__)
+    with SessionLocal() as db:
+        r = _row(db, po_id)
+        aid = r.action_id
+        row = db.get(AssistantActionDB, aid) if aid else None
+        if row is None or row.status != "PENDING":
+            raise jobs.JobError("There is no draft waiting for this purchase order.")
+        args = dict(row.args or {})
+        shown = {"to": args.get("to"), "subject": args.get("subject") or f"Purchase order {r.po_number} - Allied Welding Systems", "body": args.get("body"),
+                 "attachments": [a.get("name") for a in (args.get("_attachments") or []) if isinstance(a, dict)], "po_number": r.po_number, "vendor": r.vendor}
+        version = agent.draft_version(row)
+    if approve_and_send:
+        confirm, action_id = True, None                                         # one call: approve, queue, show and send this very draft (the outbound guard runs in decide)
+    if not confirm:
+        return {"po_id": po_id, "sent": False, "action_id": aid, "draft": shown, "version": version,
+                "confirm": {"label": "Send the purchase order", "method": "POST", "path": f"/api/v1/purchase-orders/{po_id}/send", "body": {"action_id": aid, "confirm": True}},
+                "message": "This is what the vendor will get. Nothing is sent until you confirm."}
+    if action_id and action_id != aid:
+        raise jobs.JobError("That draft is not the one waiting for this purchase order. Reload and look again.")
+    try:
+        agent.decide(aid, True, user, version, anyone_for_po=True)
+    except Exception as exc:  # noqa: BLE001
+        if not approve_and_send:
+            raise
+        _log_not_sent(po_id, exc)
+        return _approved_not_sent(po_id, user, str(exc) or type(exc).__name__)
+    out = get(po_id)
+    note = None
+    if out["status"] in ("SENT", "ACKNOWLEDGED"):
+        outcome, message = "sent", "Sent."
+        _set_queued(po_id, None)
+    elif out["status"] == "SENDING":
+        outcome, message = "sending", "Sending. Check again in a moment."
+    else:
+        try:
+            note = agent.delivery_note()
+        except Exception:  # noqa: BLE001
+            pass
+        outcome = "queued_email_off" if str(note or "").startswith("Draft only") else "not_sent"
+        message = ("Queued, not sent: email is off here, so the message was only saved as a draft. The purchase order stays Approved until email is on and it is sent."
+                   if outcome == "queued_email_off" else "It was not sent. The purchase order is still Approved: try again, or record that you sent it yourself.")
+        _set_queued(po_id, {"at": datetime.now(timezone.utc).isoformat(), "by": user.get("email"), "reason": "email is off (draft only)" if outcome == "queued_email_off" else "the send did not go through"})
+        out = get(po_id)
+    steps = jobs.get(job_id, staff=True).get("next_steps") or []
+    facts = {"vendor": shown["vendor"], "to": shown["to"], "subject": shown["subject"], "attachments": shown["attachments"], "po_number": shown["po_number"]}
+    return {"po_id": po_id, "sent": outcome in ("sent", "sending"), "outcome": outcome, "email_mode": note, "facts": facts,
+            "status": out["status"], "po": out, "next_steps": steps, "message": message}
+
+
+def _remembered_address(po_id: int, user: Dict[str, Any]) -> str:
+    """The address the Today row and the prefill show (this PO's, else the last one used for this vendor, else the vendor list's), checked with the same rules as a typed one. None at all is refused."""
+    pre = prefill(po_id, user)
+    if not pre.get("vendor_email"):
+        raise jobs.JobError(f"No email on file for {pre.get('vendor')}. Type the vendor's email to approve and send. Nothing was approved.")
+    return _validate_vendor_address(po_id, pre["vendor_email"])
+
+
+def _preflight_send(po_id: int, email: str) -> None:
+    """The refusals the email step would give, worked out BEFORE the purchase order is approved: the address check against the vendor list and the outbound guard on the email body (with a stand-in number)."""
+    with SessionLocal() as db:
+        r = _row(db, po_id)
+        r_view = type("R", (), {"vendor": r.vendor, "vendor_email": email, "lines": r.lines, "job_id": r.job_id})()
+    _email_body(r_view, "(number given on approval)")
+
+
+def _set_po_email(po_id: int, email: str) -> None:
+    with SessionLocal() as db:
+        r = _row(db, po_id)
+        if (r.vendor_email or "").strip().casefold() != email.strip().casefold():
+            r.vendor_email = email
+            db.commit()
+
+
+def _log_not_sent(po_id: int, exc: BaseException) -> None:
+    """A trace for an approved-not-sent purchase order: the PO id, the vendor, the kind of error and where it was raised. Never the message (it can hold an address), a body or a price."""
+    import traceback
+
+    from app.core.logging import logger
+
+    try:
+        with SessionLocal() as db:
+            vendor = _row(db, po_id).vendor
+    except Exception:  # noqa: BLE001
+        vendor = "?"
+    frames = traceback.extract_tb(exc.__traceback__)
+    where = f"{frames[-1].filename.rsplit('/', 1)[-1].rsplit(chr(92), 1)[-1]}:{frames[-1].lineno}" if frames else "?"
+    logger.error(f"Approved but not sent: purchase order id {po_id}, vendor {vendor}: {type(exc).__name__} at {where}")
+
+
+def _approved_not_sent(po_id: int, user: Dict[str, Any], why: str) -> Dict[str, Any]:
+    """The purchase order IS approved but the send step failed: say so plainly, keep it visible on Today as "Approved, not sent" with a Send action, and let it be retried."""
+    why = " ".join(str(why or "the send did not go through").split())[:300]
+    _set_queued(po_id, {"at": datetime.now(timezone.utc).isoformat(), "by": user.get("email"), "reason": why})
+    out = get(po_id)
+    steps = jobs.get(out["job_id"], staff=True).get("next_steps") or []
+    return {"po_id": po_id, "sent": False, "outcome": "not_sent", "email_mode": None, "facts": {"vendor": out["vendor"], "to": out.get("vendor_email"), "subject": None, "attachments": [], "po_number": out.get("po_number")},
+            "status": out["status"], "po": out, "next_steps": steps, "message": f"Approved but not sent: {why}",
+            "retry": {"label": "Send it again", "method": "POST", "path": f"/api/v1/purchase-orders/{po_id}/send", "body": {"approve_and_send": True}}}
+
+
+def _set_queued(po_id: int, value: Optional[Dict[str, Any]]) -> None:
+    with _lock, SessionLocal() as db:
+        r = db.get(PurchaseOrderDB, int(po_id))
+        if r is None:
+            return
+        marks = dict(r.revision_marks) if isinstance(r.revision_marks, dict) else {}
+        if value:
+            marks["send_queued"] = value
+        else:
+            marks.pop("send_queued", None)
+        r.revision_marks = marks or None
+        db.commit()
+
+def po_link(po_id: Any, po_number: Any = None, known: bool = False) -> str:
+    """Where a purchase order record opens on the Orders page, in a form that can never be read as another PO: `ref=id-<id>` for a numbered one, `ref=draft-<id>` for a draft (no PO number yet). Pass the number
+    when it is at hand (`known=True`); otherwise it is looked up. A vendor order with no PO record opens by number: `po_number_link`. The ONLY place a purchase order link is built."""
+    if po_id is None:
+        return "/orders?kind=po"
+    if not known:
+        try:
+            with SessionLocal() as db:
+                row = db.get(PurchaseOrderDB, int(po_id))
+                po_number = row.po_number if row is not None else po_number
+        except Exception:  # noqa: BLE001 - a link is still better than none
+            pass
+    return f"/orders?kind=po&ref={'draft-' if not str(po_number or '').strip() else 'id-'}{po_id}"
+
+
+def po_number_link(po_number: Any) -> str:
+    """A purchase order opened by its PO NUMBER only (`ref=po-<number>`), for a vendor order that has no PO record."""
+    from urllib.parse import quote
+
+    return f"/orders?kind=po&ref=po-{quote(str(po_number or '').strip(), safe='')}"
+
+
+def po_bare_link(ref: Any) -> str:
+    """A link for a reference a person typed (a hand-off): the old bare form, which the Orders page resolves by number first, then by record id (both shown when both exist)."""
+    from urllib.parse import quote
+
+    return f"/orders?kind=po&ref={quote(str(ref or '').strip(), safe='')}"

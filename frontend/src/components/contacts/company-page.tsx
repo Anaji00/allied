@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
@@ -8,7 +8,10 @@ import { ArrowLeft } from 'lucide-react';
 import { EmptyState, RowsSkeleton } from '@/components/data/states';
 import { Button } from '@/components/ui/button';
 import { authFetch } from '@/lib/api';
-import { dateTime, day, money, words } from '@/lib/format';
+import { rememberRecent } from '@/lib/recent';
+import { AddQuoteContactButton } from './add-quote-contact';
+import { LogNote } from './log-note';
+import { dateTime, day, kindWord, money, plain, poLabel, words } from '@/lib/format';
 
 type Person = { name?: string | null; email?: string | null; phone?: string | null; purpose?: string | null; sources?: string[] };
 type Row = Record<string, string | number | null | undefined>;
@@ -18,6 +21,11 @@ type Account = {
   name: string;
   email?: string | null;
   phone?: string | null;
+  /** Customers: the person who answers quotes (the server picks), the invoice address, and why none was found. */
+  primary_contact?: { name?: string | null; email?: string | null; phone?: string | null; why?: string | null } | null;
+  accounts_email?: string | null;
+  shipping_email?: string | null;
+  primary_contact_note?: string | null;
   last_order_at?: string | null;
   open_orders?: number;
   can_see_money?: boolean;
@@ -29,6 +37,9 @@ type Account = {
   open_shipments?: Row[];
   plants?: { plant: string; equipment: number; due_soon: number; soonest_days?: number | null }[];
 };
+const ACCOUNTS = /^(invoices?|ap|accounts?|accounting|billing|payables?)@/i;
+const PURPOSE: Record<string, string> = { invoices: 'Accounts (invoices)', invoice: 'Accounts (invoices)', billing: 'Accounts (billing)' };
+
 type Event = {
   at: string | null;
   kind: string;
@@ -178,8 +189,10 @@ function TimelineBox({ id }: { id: string }) {
                   </span>
                   <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px]">{EVENT_LABEL[e.kind] ?? e.kind}</span>
                   <span className="min-w-0">
-                    <span className={e.upcoming ? 'font-medium text-warn' : 'font-medium'}>{e.title}</span>
-                    {e.sub && <span className="block text-xs text-muted-foreground">{e.sub}</span>}
+                    <span className={e.upcoming ? 'font-medium text-warn' : 'font-medium'}>
+                      {plain(e.title).replace(/\bPO\s+(PO[\s\-:#])/gi, '$1')}
+                    </span>
+                    {e.sub && <span className="block text-xs text-muted-foreground">{plain(e.sub)}</span>}
                   </span>
                   {e.amount != null && <span className="ml-auto text-xs tabular-nums">{money(e.amount)}</span>}
                 </>
@@ -217,6 +230,10 @@ export function CompanyPage() {
     retry: false,
     queryFn: () => getJson<Account>(`/api/v1/accounts/${encodeURIComponent(id)}`),
   });
+  const openedName = q.data?.name;
+  useEffect(() => {
+    if (openedName) rememberRecent({ label: openedName, href: `/contacts/${encodeURIComponent(id)}`, kind: 'Company' });
+  }, [openedName, id]);
   const back = (
     <Link href="/contacts" className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
       <ArrowLeft className="size-3.5" /> All companies
@@ -229,13 +246,20 @@ export function CompanyPage() {
       <div className="grid gap-3">
         {back}
         <EmptyState title={missing ? 'That company isn’t here' : 'This page isn’t available yet'}>
-          {missing ? 'It may have been renamed. Go back and pick it from the list.' : 'Company pages show here once they are switched on.'}
+          {missing ? 'It may have been renamed. Go back and pick it from the list.' : 'Company pages show here once they are turned on. Ask whoever looks after the app.'}
         </EmptyState>
       </div>
     );
   }
   const a = q.data;
   const plants = a.plants ?? [];
+  // Quotes go to a person who answers them, not the accounts office: a named contact wins over the accounts address.
+  const quoteEmail =
+    a.primary_contact?.email ??
+    (a.people ?? []).find((p) => p.email && !ACCOUNTS.test(p.email))?.email ??
+    (a.email && !ACCOUNTS.test(a.email) ? a.email : null);
+  const mailTo = quoteEmail ?? a.email;
+  const accountsOnly = Boolean(a.email && ACCOUNTS.test(a.email) && !(a.people ?? []).some((p) => p.email && !ACCOUNTS.test(p.email)));
   const openCount = [a.open_jobs, a.open_quotes, a.open_orders_list, a.open_purchase_orders, a.open_shipments].reduce(
     (n, l) => n + (l?.length ?? 0),
     0,
@@ -248,12 +272,64 @@ export function CompanyPage() {
         <p className="text-xs text-muted-foreground">
           {join(
             KIND[a.kind] ?? a.kind,
-            a.email,
-            a.phone,
+            a.primary_contact?.name ? `${a.primary_contact.name}, ${mailTo ?? ''}` : mailTo,
+            a.phone ?? a.primary_contact?.phone,
             a.last_order_at ? `last order ${day(a.last_order_at)}` : null,
             a.open_orders ? `${a.open_orders} open order${a.open_orders === 1 ? '' : 's'}` : null,
           )}
         </p>
+        {(a.accounts_email || a.shipping_email) && (
+          <p className="text-xs text-muted-foreground">
+            {join(
+              a.accounts_email ? `Invoices go to ${a.accounts_email}` : null,
+              a.shipping_email ? `Shipping notices: ${a.shipping_email}` : null,
+            )}
+          </p>
+        )}
+        <div className="flex flex-wrap gap-2 pt-1.5">
+          {mailTo && (
+            <a
+              href={`mailto:${mailTo}`}
+              title={accountsOnly ? 'This is their accounts address, not a person who answers quotes.' : undefined}
+              className="inline-flex min-h-9 items-center rounded-md border px-3 text-[13px] font-medium hover:bg-muted"
+            >
+              {accountsOnly ? 'Email their accounts office' : 'Email them'}
+            </a>
+          )}
+          {accountsOnly && (
+            <p className="flex basis-full flex-wrap items-center gap-2 text-xs text-warn">
+              <span>{a.primary_contact_note || 'Only an accounts address is known. Add a person to ask for quotes.'}</span>
+              {a.kind === 'customer' && (
+                <AddQuoteContactButton
+                  company={a.name}
+                  action={{
+                    label: 'Add a quote contact',
+                    method: 'POST',
+                    path: '/api/v1/customers/quote-contact',
+                    body: { company: a.name },
+                  }}
+                />
+              )}
+            </p>
+          )}
+          {(a.phone ?? a.primary_contact?.phone) && (
+            <a
+              href={`tel:${a.phone ?? a.primary_contact?.phone}`}
+              className="inline-flex min-h-9 items-center rounded-md border px-3 text-[13px] font-medium hover:bg-muted"
+            >
+              Call them
+            </a>
+          )}
+          <LogNote accountId={id} name={a.name} />
+          {a.kind === 'customer' && (
+            <Link
+              href={`/orders?tab=rfqs&new=true&customer=${encodeURIComponent(a.name)}`}
+              className="inline-flex min-h-9 items-center rounded-md border px-3 text-[13px] font-medium hover:bg-muted"
+            >
+              Start a quote request
+            </Link>
+          )}
+        </div>
       </div>
 
       {(a.people ?? []).length > 0 && (
@@ -262,7 +338,9 @@ export function CompanyPage() {
             {a.people!.map((p, i) => (
               <li key={i} className="flex flex-wrap items-baseline gap-x-3 px-3 py-1.5">
                 <span className="font-medium">{p.name || p.email || 'Someone'}</span>
-                {p.purpose && <span className="rounded-full bg-muted px-2 py-0.5 text-[11px]">{p.purpose}</span>}
+                {p.purpose && (
+                  <span className="rounded-full bg-muted px-2 py-0.5 text-[11px]">{PURPOSE[p.purpose.toLowerCase()] ?? p.purpose}</span>
+                )}
                 {p.email && (
                   <a href={`mailto:${p.email}`} className="text-xs text-muted-foreground underline-offset-2 hover:underline">
                     {p.email}
@@ -295,13 +373,9 @@ export function CompanyPage() {
                   </span>
                   <span className={p.due_soon > 0 ? 'text-xs font-medium text-warn' : 'text-xs text-muted-foreground'}>
                     {p.due_soon > 0
-                      ? `${p.due_soon} part${p.due_soon === 1 ? '' : 's'} due soon${
-                          p.soonest_days != null
-                            ? p.soonest_days < 0
-                              ? ', one is already past due'
-                              : `, the first in ${p.soonest_days} days`
-                            : ''
-                        }`
+                      ? p.soonest_days != null && p.soonest_days < 0
+                        ? `${p.due_soon} part${p.due_soon === 1 ? ' is' : 's are'} due, the first ${-p.soonest_days} ${p.soonest_days === -1 ? 'day' : 'days'} overdue`
+                        : `${p.due_soon} part${p.due_soon === 1 ? '' : 's'} due soon${p.soonest_days != null ? `, the first in ${p.soonest_days} days` : ''}`
                       : 'Nothing due soon'}
                   </span>
                 </Link>
@@ -347,7 +421,7 @@ export function CompanyPage() {
             title="Open orders"
             rows={a.open_orders_list}
             main={(r) => `Order ${r.sales_order_number}`}
-            sub={(r) => join(r.customer_po_number ? `their PO ${r.customer_po_number}` : null, r.status ? words(String(r.status)) : null)}
+            sub={(r) => join(r.customer_po_number ? `their ${poLabel(String(r.customer_po_number))}` : null, r.status ? kindWord(String(r.status)) : null)}
             amount={(r) => r.amount}
           />
           <Group

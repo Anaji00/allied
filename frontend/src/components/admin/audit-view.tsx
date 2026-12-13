@@ -75,7 +75,7 @@ const isSecurity = (e: Entry) => SECURITY.test(`${e.text ?? ''} ${e.detail ?? ''
 function sentence(e: Entry) {
   const raw = `${e.text ?? ''} ${e.detail ?? ''} ${e.action ?? ''}`;
   if (/refresh reuse/i.test(raw))
-    return 'A sign-in token was used twice; every session of this person was ended. Usually a stale browser tab.';
+    return 'An old sign-in was used again, so this person was signed out everywhere. Usually a stale browser tab.';
   if (/token refresh|access token renewed/i.test(raw)) return 'A sign-in was renewed in the background.';
   if (/refresh refused/i.test(raw))
     return 'A sign-in renewal was refused because that sign-in had already ended. Usually a stale browser tab.';
@@ -250,7 +250,7 @@ export function AuditView() {
             <ErrorState error={error} onRetry={() => void refetch()} />
           ) : (
             <DataTable
-              label="Audit trail"
+              label="Activity history"
               columns={columns}
               data={rows}
               getRowId={(e) => e.event_id}

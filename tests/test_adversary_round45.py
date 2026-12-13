@@ -417,7 +417,7 @@ def test_a_close_spelling_shows_the_close_name_and_says_so_and_never_another_cus
     from app.services.assistant import find_tools
 
     seen = []
-    monkeypatch.setattr(search, "search", lambda q, limit=8, staff=True: (seen.append(q) or {"total": 0, "groups": []}))
+    monkeypatch.setattr(search, "search", lambda q, limit=8, staff=True, manager=False: (seen.append(q) or {"total": 0, "groups": []}))
     monkeypatch.setattr(contacts, "listing", lambda kind, q="", limit=200, sort="name": {"items": [{"name": "Acme Steel"}, {"name": "Beta Foundry"}]} if kind == "customer" else {"items": []})
     out = find_tools.find_anything({"search": "Zzzz Unknown"}, BOSS)
     assert "Nothing matches" in out and seen == ["Zzzz Unknown"]
@@ -427,7 +427,7 @@ def test_c1_a_swapped_direction_word_is_not_a_typo(monkeypatch):
     from app.services import search
     from app.services.assistant import find_tools
 
-    monkeypatch.setattr(search, "search", lambda q, limit=8, staff=True: {"total": 1 if "southwest" in q.casefold() else 0, "groups": [{"type": "job", "label": "Jobs", "hits": [{"title": "JOB-9 IKO Southwest liners", "sub": "open", "ref": "JOB-9", "link": "/x", "where": "w"}]}] if "southwest" in q.casefold() else []})
+    monkeypatch.setattr(search, "search", lambda q, limit=8, staff=True, manager=False: {"total": 1 if "southwest" in q.casefold() else 0, "groups": [{"type": "job", "label": "Jobs", "hits": [{"title": "JOB-9 IKO Southwest liners", "sub": "open", "ref": "JOB-9", "link": "/x", "where": "w"}]}] if "southwest" in q.casefold() else []})
     monkeypatch.setattr(contacts, "listing", lambda kind, q="", limit=200, sort="name": {"items": [{"name": "IKO Southwest Inc."}, {"name": "Beta Foundry"}]} if kind == "customer" else {"items": []})
     out = find_tools.find_anything({"search": "IKO Southeast Inc."}, BOSS)
     assert "JOB-9" not in out

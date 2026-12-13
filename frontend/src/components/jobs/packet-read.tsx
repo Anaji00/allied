@@ -7,6 +7,7 @@ import { Loader2, Upload } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { authFetch } from '@/lib/api';
+import { T } from '@/components/t';
 
 type Doc = {
   id: number;
@@ -97,7 +98,7 @@ export function PacketRead({ jobRef, onClose }: { jobRef: string; onClose: () =>
               </div>
             ))}
             <Button className="justify-self-end" onClick={onClose}>
-              Done
+              <T>Done</T>
             </Button>
           </div>
         )}

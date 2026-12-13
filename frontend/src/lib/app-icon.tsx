@@ -15,12 +15,10 @@ const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
 export function appIcon(size: number) {
   const mark = Math.round(size * 0.6);
   return new ImageResponse(
-    (
-      <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', background: INK }}>
-        {/* eslint-disable-next-line @next/next/no-img-element -- rendered to PNG, not shown in the page */}
-        <img alt="" width={mark} height={mark} src={`data:image/svg+xml,${encodeURIComponent(svg)}`} />
-      </div>
-    ),
+    <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', background: INK }}>
+      {/* eslint-disable-next-line @next/next/no-img-element -- rendered to PNG, not shown in the page */}
+      <img alt="" width={mark} height={mark} src={`data:image/svg+xml,${encodeURIComponent(svg)}`} />
+    </div>,
     { width: size, height: size },
   );
 }

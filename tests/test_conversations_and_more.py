@@ -34,7 +34,7 @@ def api(auth_enforced, monkeypatch):
 
 def _job(api):
     rfq = api("POST", "/create/rfq", json={"customer": CUSTOMER, "subject": f"Talk {TAG}{uuid.uuid4().hex[:3]}"}).json()
-    job = api("POST", f"/jobs/from-rfq/{rfq['id']}").json()
+    job = api("POST", f"/jobs/from-rfq/{rfq['id']}", role="MANAGER").json()
     return rfq["ref"], job["ref"]
 
 

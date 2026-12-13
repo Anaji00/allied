@@ -1,7 +1,7 @@
 """Purchase orders to vendors: read, edit, approve (after the design is approved), PDF, email draft."""
 
 import re
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response, status
 
@@ -25,7 +25,11 @@ def all_pos(q: str = Query("", max_length=80), vendor: str = Query("", max_lengt
             user: dict = Depends(require_viewer)) -> List[Dict[str, Any]]:
     from app.core.money_view import hide_pos
 
-    return hide_pos(purchase_orders.unified(q, vendor, status_text, staff=user.get("role") in ("ADMIN", "MANAGER", "OPERATOR")), user)
+    rows = hide_pos(purchase_orders.unified(q, vendor, status_text, staff=user.get("role") in ("ADMIN", "MANAGER", "OPERATOR")), user)
+    from app.services import row_rules
+
+    row_rules.decorate("po", rows, user)                                                    # next_action: the one best step for this purchase order
+    return rows
 
 
 @router.get("/{po_id}", summary="One purchase order")
@@ -33,7 +37,18 @@ def one(po_id: int, _user: dict = Depends(require_viewer)) -> Dict[str, Any]:
     from app.core.money_view import hide_po
 
     try:
-        return hide_po(purchase_orders.get(po_id), _user)
+        out = hide_po(purchase_orders.get(po_id), _user)
+        from app.services import row_rules
+
+        row_rules.decorate("po", [out], _user)
+        if str(_user.get("role") or "").upper() in ("MANAGER", "ADMIN"):                  # prices are money: managers and administrators only
+            from app.services import price_memory
+
+            try:
+                out["price_check"] = price_memory.for_po(po_id)                           # last price per line from this vendor; lines well above it are flagged
+            except Exception:  # noqa: BLE001 - the page works without it
+                out["price_check"] = None
+        return out
     except (LookupError, jobs.JobError, ValueError) as exc:
         _fail(exc)
 
@@ -53,9 +68,19 @@ def change(po_id: int, body: Dict[str, Any] = Body(...), user: dict = Depends(re
 
 
 @router.post("/{po_id}/approve", summary="A manager approves it (400 until the design is approved); the PO number is assigned now")
-def approve(po_id: int, user: dict = Depends(require_manager)) -> Dict[str, Any]:
+def approve(po_id: int, body: Optional[Dict[str, Any]] = Body(None), version: Optional[str] = Query(None, max_length=40), user: dict = Depends(require_manager)) -> Dict[str, Any]:
+    from app.services import job_actions
+
     try:
-        return _hide(purchase_orders.approve(po_id, user), user)
+        sent = version or (body or {}).get("version")
+        if sent:
+            job_actions.check(purchase_orders.get(po_id)["job_id"], sent)
+        given = (body or {}).get("override_reason")
+        if given is not None and not isinstance(given, str):
+            raise HTTPException(status_code=400, detail="The reason must be written text.")
+        return _hide(purchase_orders.approve(po_id, user, (given or "")[:300]), user)
+    except job_actions.JobStale as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
     except (LookupError, jobs.JobError, ValueError) as exc:
         _fail(exc)
 
@@ -129,6 +154,52 @@ def email_draft(po_id: int, body: Dict[str, Any] = Body(default={}), user: dict 
         if ids is not None and (not isinstance(ids, list) or not all(isinstance(i, int) for i in ids)):
             raise jobs.JobError("file_ids must be a list of file numbers.")
         return _hide(purchase_orders.email_draft(po_id, user, ids), user)
+    except (LookupError, jobs.JobError, ValueError) as exc:
+        _fail(exc)
+
+
+@router.get("/{po_id}/prefill", summary="What is remembered so nothing is retyped: the vendor's email (this PO's, the last one used for this vendor, or the vendor list's) and, for managers, the last price and quantity for each line's item")
+def prefill(po_id: int, user: dict = Depends(require_operator)) -> Dict[str, Any]:
+    try:
+        return purchase_orders.prefill(po_id, user)
+    except (LookupError, jobs.JobError, ValueError) as exc:
+        _fail(exc)
+
+
+@router.post("/{po_id}/send", summary="ONE action to send the purchase order ({approve_and_send:true, override_reason?} is a manager's single call: approve with the same gates, then send, answering with the outcome and the facts): without confirm it queues and shows the vendor email; with {confirm:true, action_id} it sends that draft (outbound guard runs again), marks the PO sent and returns the job's fresh next_steps. Versioned: {version} is the job version")
+def send_po(po_id: int, body: Dict[str, Any] = Body(default={}), user: dict = Depends(require_operator)) -> Dict[str, Any]:
+    from app.services import job_actions
+
+    try:
+        if body.get("version"):
+            job_actions.check(purchase_orders.get(po_id)["job_id"], body["version"])
+        reason = body.get("override_reason")
+        if reason is not None and not isinstance(reason, str):
+            raise HTTPException(status_code=400, detail="The reason must be written text.")
+        reason = (reason or "")[:300]
+        out = purchase_orders.send_flow(po_id, user, bool(body.get("confirm")), body.get("action_id"), body.get("file_ids"), bool(body.get("approve_and_send")), reason, body.get("to"))
+        return _hide(out, user) if isinstance(out, dict) and "vendor_email" in out else out
+    except job_actions.JobStale as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
+    except (LookupError, jobs.JobError, ValueError) as exc:
+        _fail(exc)
+
+
+@router.post("/{po_id}/mark-sent", summary="\"I already sent this purchase order myself\" ({how: email|phone|portal|other, when?, note?, version?}): records who, how and when, moves an approved PO to Sent and makes the deposit due. Sends nothing. A manager, or the person who made the PO")
+def mark_sent(po_id: int, body: Dict[str, Any] = Body(...), version: Optional[str] = Query(None, max_length=40), user: dict = Depends(require_operator)) -> Dict[str, Any]:
+    from app.services import job_actions
+
+    try:
+        sent = version or body.get("version")
+        if sent:
+            job_actions.check(purchase_orders.get(po_id)["job_id"], sent)
+        return _hide(purchase_orders.mark_sent_by_hand(po_id, body.get("how"), body.get("when"), body.get("note"), user), user)
+    except job_actions.JobStale as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
     except (LookupError, jobs.JobError, ValueError) as exc:
         _fail(exc)
 

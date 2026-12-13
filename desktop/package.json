@@ -1,0 +1,60 @@
+{
+  "name": "allied-operations-desktop",
+  "version": "1.0.0",
+  "description": "Allied Welding Systems — Operations Desktop App (Windows .exe & .msi)",
+  "main": "main.js",
+  "author": "Allied Welding Systems",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "build:win": "electron-builder --win nsis msi",
+    "build:exe": "electron-builder --win nsis",
+    "build:msi": "electron-builder --win msi",
+    "pack": "electron-builder --dir"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.alliedweldingsystems.operations",
+    "productName": "Allied Operations",
+    "copyright": "Copyright © 2026 Allied Welding Systems",
+    "directories": {
+      "output": "dist",
+      "buildResources": "assets"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "offline.html",
+      "settings.html",
+      "starting.html",
+      "assets/icon.png",
+      "assets/icon.ico"
+    ],
+    "win": {
+      "target": [
+        { "target": "nsis", "arch": ["x64"] },
+        { "target": "msi", "arch": ["x64"] }
+      ],
+      "icon": "assets/icon.ico",
+      "artifactName": "Allied-Operations-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Allied Operations"
+    },
+    "msi": {
+      "oneClick": true,
+      "perMachine": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Allied Operations"
+    }
+  }
+}

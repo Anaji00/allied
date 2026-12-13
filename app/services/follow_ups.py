@@ -70,6 +70,7 @@ def email_missing_note(forwarder: Optional[str], found: Dict[frozenset, set]) ->
 
 
 def listing() -> Dict[str, Any]:
+    from app.services import customer_invoicing
     from app.services.coordination import notify
     from app.services.quote_sheet import _toks
 
@@ -93,7 +94,7 @@ def listing() -> Dict[str, Any]:
             day_s = _local_date(at) if at else None                                              # the business's own calendar day
             day = date.fromisoformat(day_s) if day_s else None
             items.append({"shipment_id": s.id, "reference": s.reference, "container_no": s.container_no, "forwarder": s.forwarder, "forwarder_email": emails.get(_toks(s.forwarder)) if s.forwarder else None, "forwarder_email_note": email_missing_note(s.forwarder, found), "origin": s.origin, "destination": s.destination, "delivered_on": day.isoformat() if day else None,
-                          "days_since_delivery": max(0, (today - day).days) if day else None, "has_pod": has_pod, "has_freight_invoice": has_inv, "next_step": step,
+                          "days_since_delivery": max(0, (today - day).days) if day else None, "invoice": (customer_invoicing.for_shipment(s.reference) if step == "add_inland_freight" else None), "has_pod": has_pod, "has_freight_invoice": has_inv, "next_step": step,
                           "next_step_text": {"chase_pod": "Ask the forwarder for the proof of delivery", "chase_freight_invoice": "Ask the forwarder for the freight invoice",
                                              "add_inland_freight": "Both are on file: add the destination inland freight to the sales order and prepare the invoice"}[step]})
     items.sort(key=lambda r: -(r["days_since_delivery"] or 0))

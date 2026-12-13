@@ -2,6 +2,9 @@
 
 from pathlib import Path
 from typing import Optional
+import re as _re
+
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -44,13 +47,19 @@ class Settings(BaseSettings):
     SAGE_QUOTE_AR_ACCOUNT: str = "<Cash Basis>"  # the Accounts Receivable Account written on every row, exactly as Allied's Sage exports it (a literal, because the company is on cash basis)
     SAGE_QUOTE_SALES_TAX_ID: str = ""           # the Sales Tax ID on the staged quote (blank: no tax line); only an exempt id (SAGE_QUOTE_EXEMPT_TAX_IDS) may be staged, a taxed customer needs a person
     SAGE_QUOTE_EXEMPT_TAX_IDS: str = "EXEMPT"   # comma separated Sales Tax IDs that mean "no tax is charged"
-    SAGE_ITEM_MAP: str = '{"PIPE": ["30000", "1"], "FAB-WORK": ["30100", "2"], "FREIGHT": ["40300", "1"]}'   # Sage item ID -> [G/L account, tax type], from Allied's own exported lines; an item not listed cannot be staged
+    SAGE_ITEM_MAP: str = (
+        '{"PIPE": ["30000", "1"], "FAB-WORK": ["30100", "2"], "FREIGHT": ["40300", "1"], '
+        '"FR UPS": ["40300", "1"], "CERAMIC ELBOW": ["30000", "1"], "CERAMIC ADAPTER": ["30100", "2"], '
+        '"SPOOL": ["30000", "1"], "ELBOW": ["30000", "1"], "FLEX-HOSE": ["30000", "1"], '
+        '"REDUCER": ["30000", "1"], "300XL": ["30000", "2"], "SCANNING/ENGINEERING": ["30100", "2"]}'
+    )   # Sage item ID -> [G/L account, tax type], from Allied's own exported lines; an item not listed cannot be staged
     SAILING_WEEKDAY: int = 3                   # a non-US vendor's sea shipment leaves only on this weekday (0 Monday ... 3 Thursday); -1 turns the rule off
     SAILING_CUTOFF_DAYS: int = 0               # days of lead the vendor needs before a sailing day
     QUOTE_VALID_DAYS: int = 30                 # how long the prices on a customer quote hold
     QUOTE_APPROVERS: str = ""                  # comma separated emails of the people who choose a price option (Athish, Doug); administrators always may; empty means administrators only
     FREIGHT_VARIANCE_PCT: float = 10.0        # freight that differs from its quote by more than this percent is flagged (only when FREIGHT_VARIANCE_ENABLED)
     FREIGHT_VARIANCE_ENABLED: bool = False    # the owner does not want freight-variance flags: off hides the flag and its note everywhere (the code is kept)
+    FORCE_PASSWORD_CHANGE_ON_FIRST_SIGN_IN: bool = True   # an account an administrator creates must choose its own password before anything else works
     MANAGER_IDLE_MINUTES: int = 120           # a manager or administrator with no request for this long is signed out (their sessions end; they sign in again); 0 turns it off
     REFRESH_GRACE_SECONDS: float = 600.0      # a refresh token that was just replaced is still honoured this long (a sibling or idle tab); older reuse ends all sessions
     TESSDATA_DIR: Optional[Path] = None       # optional folder holding eng + chi_sim traineddata when Tesseract is installed where it cannot be extended
@@ -197,6 +206,8 @@ class Settings(BaseSettings):
     MILESTONE_SUBMISSION_COLUMN_ID: str = ""
     MILESTONE_SUBMISSION_KEYWORDS: str = "drawing,model,calc,submission,design package,design doc"
     MILESTONE_DONE_LABELS: str = "Done,Approved,Complete,Completed"
+    MONDAY_REQUIRE_DRAWING_UPLOADS: bool = True  # set False in .env when legacy monday boards store drawings in monday chats rather than app uploads
+    MONDAY_AUTO_SYNC_JOBS: bool = False          # True in Allied prod: automatically mirror every monday projects/orders item into stored JobDB as-is (read-only on monday)
     # Open, but waiting on someone else (the customer reviewing, work paused): shown, never chased.
     MILESTONE_HOLD_LABELS: str = "Paused,On Hold"
     # Tell owners (and leadership for unowned work) about open milestones with no due date or owner.
@@ -267,6 +278,13 @@ class Settings(BaseSettings):
     VENDOR_ACK_BUSINESS_DAYS: int = 2      # PO not confirmed after this: chase
     VENDOR_CHECKIN_DAYS: int = 7           # ask the vendor to reconfirm this long before the ship date
     VENDOR_FOLLOWUP_DAYS: int = 30         # not shipped this long after its PO (no quoted lead time): follow the vendor up
+    TIME_SAVED_SHOW_MINUTES: bool = False   # minutes are an invented estimate: off by default, the answer lists the steps prepared instead
+    TIME_SAVED_KEEP_SECONDS: float = 120.0   # the manager's time-saved figure is kept this long (0 = always fresh); a cold build runs in the background
+    TIME_SAVED_WAIT_SECONDS: float = 1.5     # how long a call waits for a cold time-saved build before leaving the figure out
+    TODAY_CACHE_SECONDS: int = 20           # Today and the needs-you count are served from the last good answer for this long (0 = off); a fresh one is built in the background
+    TODAY_AFTER_WRITE_SECONDS: float = 1.0  # after a write the next Today call waits this long for a fresh build; slower than that it serves the last good answer marked stale
+    TODAY_FIRST_BUILD_SECONDS: float = 2.5  # the first build of a person's Today gets this long before the answer says "still loading" (partial) instead of waiting
+    VENDOR_DEPOSIT_CHASE_DAYS: int = 3     # a vendor that starts only after the deposit: chase this many days after the PO if it is unpaid
     VENDOR_HISTORY_MIN_JOBS: int = 5       # fewer shipped jobs: plan on quote + 20%
     VENDOR_OTD_TARGET: float = 0.95
 
@@ -367,7 +385,11 @@ class Settings(BaseSettings):
     NTFY_URL: str = ""
     NTFY_TOPIC: str = ""
     NTFY_TOKEN: str = ""
-    QUICK_LINK_KEY: str = ""        # signs the phone approval links; blank uses JWT_SECRET_KEY. Set it to a separate random value (links already sent keep working until they lapse)
+    EXPECTED_ADMIN_COUNT: int = 3   # how many administrators the owner expects (Athish, Doug, and Karissa since 4 Dec); the staff import warns above this
+    EXPECTED_ADMIN_NAMES: str = "Athish, Doug and Karissa"   # shown in that warning
+    API_DOCS_ENABLED: Optional[bool] = None   # /docs, /redoc, /openapi.json. Blank = on for local/dev, OFF when APP_ENV=production. True/False forces it.
+    PUBLIC_FUNNEL: bool = False     # set True when the app is reachable from the internet (Tailscale Funnel or similar); the System page then insists on APP_ENV=production
+    QUICK_LINK_KEY: str = ""# signs the phone approval links; blank uses JWT_SECRET_KEY. Set it to a separate random value (links already sent keep working until they lapse)
 
     # Inbox processing. Events are persisted before they are acknowledged and
     # retried with exponential backoff; after the last attempt they are parked
@@ -460,6 +482,9 @@ class Settings(BaseSettings):
     # A warning (never a block) appears on a job when the customer's price leaves less than this share of it after the vendor's price. 0 = warn only on a loss.
     MIN_MARGIN_PCT: float = 0.0
     # A purchase order whose lines add up to more than this can only be approved by an ADMIN, not a MANAGER. 0 = no limit.
+    TIME_SAVED_MINUTES: str = '{"ask_vendors": 10, "vendor_prices": 10, "freight_quote": 10, "quote_sheet": 20, "customer_quote": 15, "packing_list": 10, "sales_order": 15, "purchase_order": 20, "order_info_sheet": 15, "track_in_monday": 5}'   # about how many minutes of typing each checklist step takes by hand (an estimate the owner can change)
+    APPROVE_CONFIRM_ABOVE: float = 0.0                           # a purchase order above this amount asks for a second look before the one-click approve (0 = off)
+    REQUIRE_CUSTOMER_PO_BEFORE_VENDOR_PO: bool = True            # Karissa's order: the customer's PO first; a manager may go ahead with a written reason (audited)
     PO_APPROVAL_LIMIT: float = 0.0
     # Board people -> email, as JSON {"Name": "email"}. Anyone not found here or in the staff contacts gets a placeholder address that never receives mail.
     OWNER_EMAILS: str = ""
@@ -597,6 +622,27 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return (self.APP_ENV or "").strip().lower() in {"production", "prod"}
+
+    @model_validator(mode="after")
+    def _warn_if_the_today_cache_is_off_in_production(self):
+        if self.is_production and float(self.TODAY_CACHE_SECONDS or 0) <= 0:
+            import warnings
+
+            warnings.warn("TODAY_CACHE_SECONDS is 0 in production: every Today, Chase and header call builds its own answer (seconds on a big database). Remove the setting or use a value above 0 (the default is 20).", stacklevel=2)
+        return self
+
+    @field_validator("API_DOCS_ENABLED", mode="before")
+    @classmethod
+    def _blank_docs_switch_is_automatic(cls, v):
+        return None if isinstance(v, str) and not v.strip() else v
+
+    @property
+    def api_docs_on(self) -> bool:
+        """The /docs, /redoc and /openapi.json pages: on for local/dev/tests, off in production (or a production-like name) unless API_DOCS_ENABLED is set to true."""
+        if self.API_DOCS_ENABLED is not None:
+            return bool(self.API_DOCS_ENABLED)
+        e = (self.APP_ENV or "").strip().lower()                                          # production, or a name that plainly means it (production-eu, prod-1, production_2, live)
+        return not (self.is_production or e == "live" or bool(_re.fullmatch(r"(production|prod)[-_ ]?(\d+|[a-z]{2})", e)))
 
     # Values shipped in this file or in .env.example. A production server
     # still using one of them would be signing tokens with a public key.

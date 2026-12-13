@@ -74,9 +74,9 @@ def test_the_jobs_journey_from_rfq_to_packing_slip_over_http(api, monkeypatch):
 
     # ---- 1. the customer's RFQ becomes a job
     rfq = api("POST", "/rfqs", json={"customer": CUSTOMER, "subject": f"Flex hose for the forming line {TAG}", "complexity": "STANDARD"}).json()
-    job = api("POST", f"/jobs/from-rfq/{rfq['id']}").json()
+    job = api("POST", f"/jobs/from-rfq/{rfq['id']}", role="MANAGER").json()
     assert job["ref"].startswith("JOB-") and job["stage"] in ("RFQ", "ENGINEERING")
-    assert api("POST", f"/jobs/from-rfq/{rfq['id']}").json()["id"] == job["id"]                 # asking again returns the same job
+    assert api("POST", f"/jobs/from-rfq/{rfq['id']}", role="MANAGER").json()["id"] == job["id"]                 # asking again returns the same job
     ref = job["ref"]
 
     # ---- 2. a vendor PO is drafted (one per vendor per job) and edited while it is a draft
@@ -194,7 +194,7 @@ def test_a_cancelled_po_is_inert_for_the_arriving_order_and_a_new_one_can_follow
     """The cancel path of the same journey: a cancelled PO's number is not reused by the customer's order, and a manager can raise a new PO to that vendor."""
     monkeypatch.setattr(settings, "PO_APPROVAL_LIMIT", 0.0)
     rfq = api("POST", "/rfqs", json={"customer": CUSTOMER, "subject": f"Cancel path {TAG}"}).json()
-    ref = api("POST", f"/jobs/from-rfq/{rfq['id']}").json()["ref"]
+    ref = api("POST", f"/jobs/from-rfq/{rfq['id']}", role="MANAGER").json()["ref"]
     api("POST", f"/jobs/{ref}/design/approve", role="MANAGER")
     po = api("POST", f"/jobs/{ref}/purchase-orders", json={"vendor": CN_VENDOR, "lines": [{"description": "hose", "quantity": 1, "unit_cost": 100, "revision": "A"}]}).json()
     num = str(api("POST", f"/purchase-orders/{po['id']}/approve", role="MANAGER").json()["po_number"])
@@ -214,7 +214,7 @@ def test_rfq_items_sent_over_http_are_kept_and_a_new_po_starts_with_those_lines(
                                                {"description": "mounting bracket", "quantity": 4}]}).json()
     assert [i["description"] for i in rfq["items"]] == ["5in flex hose, 120in long, per drawing", "mounting bracket"]
     assert rfq["items"][0]["quantity"] == 2 and CN_VENDOR in (rfq.get("vendor") or "")
-    ref = api("POST", f"/jobs/from-rfq/{rfq['id']}").json()["ref"]
+    ref = api("POST", f"/jobs/from-rfq/{rfq['id']}", role="MANAGER").json()["ref"]
     po = api("POST", f"/jobs/{ref}/purchase-orders", json={"vendor": CN_VENDOR}).json()                 # no lines typed: copied from the RFQ's items
     assert [ln["description"] for ln in po["lines"]] == [i["description"] for i in rfq["items"]]
     api("POST", f"/rfqs", json={"customer": CUSTOMER, "subject": "bad item", "items": [{"description": "", "quantity": 1}]}, expect=422)
@@ -240,7 +240,7 @@ def test_customs_after_send_china_to_canada_paperwork_and_who_may_do_what(api, m
     monkeypatch.setattr(settings, "PO_APPROVAL_LIMIT", 1000.0)
     rfq = api("POST", "/rfqs", json={"customer": CUSTOMER, "subject": f"Customs after send {TAG}",
                                      "items": [{"description": "ceramic liner tile", "quantity": 400}]}).json()
-    ref = api("POST", f"/jobs/from-rfq/{rfq['id']}").json()["ref"]
+    ref = api("POST", f"/jobs/from-rfq/{rfq['id']}", role="MANAGER").json()["ref"]
     api("POST", f"/jobs/{ref}/design/approve", role="MANAGER")
     po = api("POST", f"/jobs/{ref}/purchase-orders", json={"vendor": CN_VENDOR, "lines": [{"description": "ceramic liner tile", "quantity": 400, "unit_cost": 12, "revision": "A"}]}).json()
     api("POST", f"/purchase-orders/{po['id']}/approve", role="MANAGER", expect=400)              # 4,800 is over the 1,000 limit

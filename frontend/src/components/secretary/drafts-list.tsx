@@ -10,9 +10,11 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
+import { InlineAiBar } from '@/components/ai/inline-ai-bar';
 import { editDraft } from '@/lib/assistant-api';
 import { ago } from '@/lib/format';
 import { useUndoQueue } from '@/lib/undo';
+import { T } from '@/components/t';
 
 /**
  * Every email waiting for a person's OK: who it goes to, what it says, why it was written. Send waits a few seconds so it can be
@@ -113,7 +115,7 @@ export function DraftsList() {
                 )}
                 {email && (
                   <Button size="sm" variant="outline" onClick={() => setEditing(i)}>
-                    Edit
+                    <T>Edit</T>
                   </Button>
                 )}
                 <Button size="sm" variant="ghost" onClick={() => run(i, 'cancel')}>
@@ -178,14 +180,27 @@ function EditDraft({ item, onClose }: { item: InboxItem; onClose: () => void }) 
           </Field>
           <Field label="Message">
             <Textarea rows={9} value={body} onChange={(ev) => setBody(ev.target.value)} />
+            <InlineAiBar
+              text={body}
+              onChange={setBody}
+              onSubject={setSubject}
+              mode="email"
+              recipient={to}
+              job={item.draft!.related?.job}
+              rfqId={item.draft!.related?.rfqId}
+              audience={
+                item.draft!.related?.audience ||
+                (/vendor|chase|supplier|po\b|purchase/i.test(String(item.draft!.kind ?? '')) ? 'vendor' : 'customer')
+              }
+            />
           </Field>
         </div>
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>
-            Cancel
+            <T>Cancel</T>
           </Button>
           <Button disabled={busy || badShape} onClick={() => void save()}>
-            Save changes
+            <T>Save changes</T>
           </Button>
         </DialogFooter>
       </DialogContent>

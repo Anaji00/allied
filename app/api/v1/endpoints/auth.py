@@ -90,8 +90,8 @@ def _checked(password: str) -> str:
     return password
 
 
-def _refuse_weak(new_password: str, current_password: str = None) -> None:
-    problem = login_guard.password_problem(new_password, current_password)
+def _refuse_weak(new_password: str, current_password: str = None, email: str = None) -> None:
+    problem = login_guard.password_problem(new_password, current_password, email)
     if problem:
         raise HTTPException(status_code=422, detail=problem)
 
@@ -133,6 +133,10 @@ def login(request: LoginRequest, http: Request, db: Session = Depends(get_db)):
             detail="Account is disabled. Contact your administrator.",
         )
 
+    from app.services import account_safety
+
+    if account_safety.temp_expired(user.email):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="The temporary password has expired. Ask an administrator for a new one.")
     login_guard.record_success(email, address)
     token_data = {
         "sub": user.email,
@@ -173,6 +177,7 @@ def login(request: LoginRequest, http: Request, db: Session = Depends(get_db)):
             facility=user.facility,
             is_active=user.is_active,
             last_login=user.last_login.isoformat() if user.last_login else None,
+            must_change_password=bool(account_safety.flag(user.email)),
         ),
     )
 
@@ -253,6 +258,10 @@ def refresh_token(request: RefreshRequest, http: Request, db: Session = Depends(
 
     email = payload.get("sub") or ""
     assert_account_active(db, email)
+    from app.services import account_safety
+
+    if account_safety.temp_expired(email):
+        raise _refused("Your temporary password has expired. Ask an administrator for a new one.", "temp_expired")
     user = DatabaseService.get_user_by_email(db, email)
 
     # Re-read role and facility from the database so that a demotion takes
@@ -316,6 +325,7 @@ def get_profile(
         facility=user.facility,
         is_active=user.is_active,
         last_login=user.last_login.isoformat() if user.last_login else None,
+        must_change_password=bool(_flag(user.email)),
     )
 
 
@@ -339,7 +349,17 @@ def create_user(
             detail=f"Invalid facility '{request.facility}'. Must be one of: {VALID_FACILITIES}",
         )
 
-    existing = DatabaseService.get_user_by_email(db, request.email)
+    from app.services import contact_book
+
+    clean_email = str(request.email or "").strip()
+    if not contact_book.valid_address(clean_email):
+        raise HTTPException(status_code=422, detail="Give one plain ASCII email address.")
+    if clean_email.lower().rstrip(".").endswith((".invalid", "@allied.invalid")):
+        raise HTTPException(status_code=422, detail="That address is reserved for the app itself. Use a real address.")
+    if " ".join(str(request.full_name or "").split()).casefold() == "allied system":
+        raise HTTPException(status_code=422, detail="That name is reserved for the app itself. Use the person's own name.")
+
+    existing = DatabaseService.get_user_by_email(db, clean_email)
     if existing:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -364,6 +384,10 @@ def create_user(
         actor_role=admin["role"],
         detail=f"Created user: {user.full_name} ({user.role} @ {user.facility})",
     )
+    if settings.FORCE_PASSWORD_CHANGE_ON_FIRST_SIGN_IN:
+        from app.services import account_safety
+
+        account_safety.require_change(user.email, temporary=False, by=admin["email"])
 
     return UserProfile(
         user_id=user.user_id,
@@ -375,6 +399,12 @@ def create_user(
     )
 
 
+def _flag(email: str):
+    from app.services import account_safety
+
+    return account_safety.flag(email)
+
+
 def _profile(user: UserDB) -> UserProfile:
     return UserProfile(
         user_id=user.user_id,
@@ -384,6 +414,7 @@ def _profile(user: UserDB) -> UserProfile:
         facility=user.facility,
         is_active=bool(user.is_active),
         last_login=user.last_login.isoformat() if user.last_login else None,
+        must_change_password=bool(_flag(user.email)),
     )
 
 
@@ -510,10 +541,13 @@ def change_password(
     if not user or not verify_password(request.current_password, user.hashed_password):
         login_guard.record_failure(email, address)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Current password is incorrect.")
-    _refuse_weak(request.new_password, request.current_password)
+    _refuse_weak(request.new_password, request.current_password, email)
     user.hashed_password = hash_password(request.new_password)
     db.commit()
     forget_account(user.email)
+    from app.services import account_safety
+
+    account_safety.clear(user.email)
     audit_event(
         db=db,
         action="PASSWORD_CHANGED",

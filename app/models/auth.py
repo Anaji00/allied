@@ -33,6 +33,7 @@ class UserProfile(BaseModel):
     facility: str  # HQ, EDMONTON, ZIBO
     is_active: bool = True
     last_login: Optional[str] = None
+    must_change_password: bool = False   # true until this person has chosen their own password: the screen sends them to change it first
 
 
 class CreateUserRequest(BaseModel):

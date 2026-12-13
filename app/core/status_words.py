@@ -34,7 +34,7 @@ _WORDS: Dict[str, Dict[str, str]] = {
     "vendor_job": {"CANCELLED": "Cancelled", "DONE": "Done", "SHIPPED": "Shipped", "IN_PRODUCTION": "Being made", "WORKING_ON_IT": "Being made", "STUCK": "Stuck"},
     "job_stage": {
         "RFQ": "Request received", "RESEARCH": "Researching", "ENGINEERING": "In engineering", "DESIGN_APPROVED": "Design approved", "VENDOR_QUOTE": "Vendor price in",
-        "CUSTOMER_QUOTED": "Quoted to the customer", "CUSTOMER_ORDERED": "Customer ordered", "PO_ISSUED": "Purchase order out", "SO_CREATED": "Sales order made",
+        "CUSTOMER_QUOTED": "Quoted to the customer", "CUSTOMER_ORDERED": "Customer ordered", "PO_ISSUED": "Purchase order issued", "SO_CREATED": "Sales order made",
         "SHIPPED": "Shipped", "CLOSED": "Closed",
     },
     "exception_type": {

@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/input';
 import { useAuth } from '@/context/AuthContext';
 import { authFetch } from '@/lib/api';
 import { day } from '@/lib/format';
+import { T } from '@/components/t';
 
 type Item = {
   shipment_id: number;
@@ -26,6 +27,7 @@ type Item = {
   has_freight_invoice?: boolean;
   next_step: 'chase_pod' | 'chase_freight_invoice' | 'add_inland_freight' | string;
   next_step_text?: string;
+  invoice?: { customer?: string | null; invoice_sentence?: string | null } | null;
 };
 type Out = { total: number; items: Item[]; note?: string };
 
@@ -108,6 +110,9 @@ export function AfterDelivery({ hideEmpty = false }: { hideEmpty?: boolean } = {
                     ) : (
                       <span className="text-xs text-muted-foreground">
                         {i.next_step_text ?? 'Add it on the sales order, then invoice.'}
+                        {i.invoice?.invoice_sentence
+                          ? ` How ${i.invoice.customer ?? 'this customer'} wants it: ${i.invoice.invoice_sentence}`
+                          : ''}
                       </span>
                     )}
                   </li>
@@ -133,7 +138,7 @@ export function AfterDelivery({ hideEmpty = false }: { hideEmpty?: boolean } = {
             {!to.trim() && asking.forwarder_email_note && <p className="text-xs text-warn">{asking.forwarder_email_note}</p>}
             <DialogFooter>
               <Button variant="ghost" onClick={() => setAsking(null)}>
-                Cancel
+                <T>Cancel</T>
               </Button>
               <Button disabled={(!to.trim() && !asking.forwarder_email) || make.isPending} onClick={() => make.mutate(asking)}>
                 {make.isPending && <Loader2 className="animate-spin" />} Make the draft

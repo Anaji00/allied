@@ -159,7 +159,7 @@ _COMMON = {
 }
 
 
-def password_problem(new_password: str, current_password: Optional[str] = None) -> Optional[str]:
+def password_problem(new_password: str, current_password: Optional[str] = None, email: Optional[str] = None) -> Optional[str]:
     """A plain sentence saying why this password is refused, or None when it is fine."""
     pw = new_password or ""
     if not pw.strip():
@@ -168,8 +168,14 @@ def password_problem(new_password: str, current_password: Optional[str] = None) 
         return "That password is too common. Choose something less guessable."
     if len(set(pw)) < 3:
         return "The password needs more variety than that."
-    if current_password is not None and pw == current_password:
+    if current_password is not None and pw.strip() == current_password.strip():
         return "The new password must be different from the current one."
+    if email:
+        who = str(email).strip().lower()
+        local = who.split("@", 1)[0]
+        low = pw.strip().lower()
+        if low == who or (len(local) >= 4 and local in low):
+            return "The password cannot be your email address or contain the first part of it."
     return None
 
 

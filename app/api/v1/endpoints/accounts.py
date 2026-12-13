@@ -1,7 +1,10 @@
-"""Company pages: a list of customers, vendors and carriers, one company with its people, open work and plants, and a merged timeline. Read only. Prices and margins are for managers and administrators."""
+"""Company pages: a list of customers, vendors and carriers, one company with its people, open work and plants, and a merged timeline; staff can log a call, note or meeting on a company. Prices and margins are for managers and administrators."""
 from typing import Any, Dict
 
+from typing import Literal, Optional
+
 from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
 
 from app.core.security import require_operator
 from app.services import accounts as svc
@@ -16,7 +19,36 @@ def _fail(exc: svc.AccountError):
 @router.get("", summary="Companies: customers, vendors and carriers with their open orders, jobs and quotes")
 def list_accounts(kind: str = Query("", max_length=10), q: str = Query("", max_length=100), limit: int = Query(200, ge=1, le=1000), user: dict = Depends(require_operator)) -> Dict[str, Any]:
     try:
-        return svc.listing(user, kind, q, limit)
+        from app.services import row_rules
+
+        out = svc.listing(user, kind, q, limit)
+        row_rules.decorate("record", out.get("items"), user)
+        return out
+    except svc.AccountError as exc:
+        _fail(exc)
+
+
+class NoteIn(BaseModel):
+    kind: Literal["call", "note", "meeting"] = Field("note", description="call, note or meeting")
+    text: str = Field(..., min_length=1, max_length=4000)
+    when: Optional[str] = Field(None, description="When it happened, like 2026-12-05 or 2026-12-05T14:30; blank means now")
+
+
+class NoteOut(BaseModel):
+    id: int
+    account_id: str
+    name: str
+    kind: str
+    text: str
+    when: str
+    by: str
+    message: str
+
+
+@router.post("/{account_id}/notes", summary="Log a call, note or meeting on a company (staff). Typed text only; shown in the company timeline; nothing is sent", response_model=NoteOut)
+def add_account_note(account_id: str, body: NoteIn, user: dict = Depends(require_operator)) -> Dict[str, Any]:
+    try:
+        return svc.add_note(account_id, body.kind, body.text, body.when, user)
     except svc.AccountError as exc:
         _fail(exc)
 

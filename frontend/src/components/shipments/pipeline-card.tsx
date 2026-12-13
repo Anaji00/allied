@@ -12,6 +12,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { useAuth } from '@/context/AuthContext';
 import { authFetch } from '@/lib/api';
 import { money } from '@/lib/format';
+import { Hint } from '@/components/data/hint';
 
 type Pipe = {
   pipeline?: string | null;
@@ -166,7 +167,11 @@ export function PipelineCard({ shipmentId }: { shipmentId: number }) {
                   {o.note ?? ''}
                 </p>
               ))}
-              {(parsed.bol_numbers ?? []).length > 0 && <p>Bill of lading: {parsed.bol_numbers!.join(', ')}</p>}
+              {(parsed.bol_numbers ?? []).length > 0 && (
+                <p>
+                  Bill of lading: {parsed.bol_numbers!.join(', ')} <Hint term="bol" label="a bill of lading" />
+                </p>
+              )}
               {(parsed.ambiguous_dates ?? []).length > 0 && (
                 <p className="text-warn">These dates could be read two ways: {parsed.ambiguous_dates!.join(', ')}. Check them.</p>
               )}

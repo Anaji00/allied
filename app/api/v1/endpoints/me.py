@@ -14,8 +14,10 @@ router = APIRouter()
 
 
 @router.get("/needs", summary="Drafts waiting for my OK, my open alerts and where I hold the ball: one count and one list")
-def my_needs(user: dict = Depends(require_viewer)) -> Dict[str, Any]:
-    return needs.for_person(user)
+def my_needs(refresh: bool = False, user: dict = Depends(require_viewer)) -> Dict[str, Any]:
+    from app.services import today_cache
+
+    return today_cache.serve("needs", user, lambda: needs.for_person(user), {"total": 0, "all_open": 0, "counts": {}, "drafts": [], "alerts": [], "ball": [], "items": []}, refresh=refresh)
 
 
 @router.get("/counts", summary="Unread alerts, mail needing action and drafts waiting for my OK in one call (the same numbers as Today)", response_model=MyCounts, response_model_exclude_unset=True)

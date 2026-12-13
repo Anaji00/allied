@@ -64,7 +64,7 @@ export function PasteToFill({
         ...(form ? { body: data } : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) }),
       });
       const body = (await res.json().catch(() => null)) as (Extraction & { detail?: string }) | null;
-      if (res.status === 404) throw new Error('This isn’t switched on yet. Tell your administrator.');
+      if (res.status === 404) throw new Error('This isn’t turned on yet. Ask whoever looks after the app.');
       if (res.status === 429) throw new Error('The AI is busy. Try again in a minute.');
       if (!res.ok || !body) throw new Error(typeof body?.detail === 'string' ? body.detail : `That didn’t work (${res.status}).`);
       return body;

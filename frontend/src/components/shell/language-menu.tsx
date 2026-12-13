@@ -1,10 +1,10 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect } from 'react';
 import { Languages } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { T } from '@/components/t';
 import { DropdownMenuGroup, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem } from '@/components/ui/dropdown-menu';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { useAuth } from '@/context/AuthContext';
 import { useLanguage, type LangCode } from '@/lib/language';
 
 /** The language choice inside the account menu. Hidden until the server supports languages. */
@@ -14,12 +14,13 @@ export function LanguageMenuGroup() {
   return (
     <DropdownMenuGroup>
       <DropdownMenuLabel className="flex items-center gap-1.5">
-        <Languages className="size-3.5" /> Language
+        <Languages className="size-3.5" /> <T>Language</T>
       </DropdownMenuLabel>
       <DropdownMenuRadioGroup value={language} onValueChange={(v) => set(v as LangCode)}>
         {options.map((o) => (
           <DropdownMenuRadioItem key={o.code} value={o.code}>
             {o.label}
+            {o.code !== 'en' && <span className="ml-1.5 rounded bg-warn-soft px-1 text-[10px] text-warn">draft translation</span>}
           </DropdownMenuRadioItem>
         ))}
       </DropdownMenuRadioGroup>
@@ -27,54 +28,38 @@ export function LanguageMenuGroup() {
   );
 }
 
+/** For Admin: says plainly that the Vietnamese and Mandarin words are a draft until a native reader approves them. */
+export function TranslationNote() {
+  const { hasRole } = useAuth();
+  if (!hasRole('ADMIN')) return null;
+  return (
+    <p role="note" className="rounded-md bg-warn-soft px-3 py-2 text-[13px] text-warn">
+      Vietnamese and Mandarin on the daily screens are a draft translation, not yet checked by a native reader. Ask someone who reads each
+      language to go through them before staff rely on them. The developer can change the words when a reader sends corrections.
+    </p>
+  );
+}
+
 const ASKED = 'allied.language.asked';
 
-/** Asked once, on first use: which language comments and forms should be shown in. */
+/**
+ * First use: no dialog on top of Today. The language is taken from the browser (Chinese, Vietnamese, else English) once,
+ * and the person can change it any time in the account menu, under Language.
+ */
 export function LanguagePrompt() {
-  const { available, options, set } = useLanguage();
-  // Private windows refuse storage: then the question is skipped rather than asked every time.
-  const [asked, setAsked] = useState(() => {
+  const { available, language, set } = useLanguage();
+  useEffect(() => {
+    if (!available) return;
     try {
-      return typeof window === 'undefined' || Boolean(localStorage.getItem(ASKED));
-    } catch {
-      return true;
-    }
-  });
-  const open = available && !asked;
-  const close = () => {
-    try {
+      if (localStorage.getItem(ASKED)) return;
       localStorage.setItem(ASKED, '1');
     } catch {
-      // nothing to remember it with
+      // Private windows refuse storage: then it is skipped rather than tried every time.
+      return;
     }
-    setAsked(true);
-  };
-  return (
-    <Dialog open={open} onOpenChange={(o) => !o && close()}>
-      <DialogContent className="sm:max-w-sm">
-        <DialogHeader>
-          <DialogTitle>Which language do you read?</DialogTitle>
-          <DialogDescription>
-            Comments, forms, and navigation will be shown in your language. You can change this any time from the menu at the top right.
-            <span className="mt-1.5 block text-xs">Tiếng Việt: Chọn ngôn ngữ của bạn bên dưới. · 中文：请在下方选择您的语言。</span>
-          </DialogDescription>
-        </DialogHeader>
-        <div className="grid gap-2">
-          {options.map((o) => (
-            <Button
-              key={o.code}
-              variant="outline"
-              size="lg"
-              onClick={() => {
-                set(o.code);
-                close();
-              }}
-            >
-              {o.label}
-            </Button>
-          ))}
-        </div>
-      </DialogContent>
-    </Dialog>
-  );
+    const tag = (navigator.language || 'en').toLowerCase();
+    const pick: LangCode = tag.startsWith('zh') ? 'zh' : tag.startsWith('vi') ? 'vi' : 'en';
+    if (pick !== language) set(pick);
+  }, [available, language, set]);
+  return null;
 }

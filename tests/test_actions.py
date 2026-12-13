@@ -37,7 +37,7 @@ def api(auth_enforced, monkeypatch):
 @pytest.fixture()
 def world(api):
     rfq = api("POST", "/rfqs", json={"customer": CUSTOMER, "subject": f"Hose {TAG}{uuid.uuid4().hex[:3]}", "contact_email": f"buyer{TAG}@customer-example.test"}).json()
-    ref = api("POST", f"/jobs/from-rfq/{rfq['id']}").json()["ref"]
+    ref = api("POST", f"/jobs/from-rfq/{rfq['id']}", role="MANAGER").json()["ref"]
     api("POST", f"/jobs/{ref}/design/approve", role="MANAGER")
     po = api("POST", f"/jobs/{ref}/purchase-orders", json={"vendor": VENDOR, "lines": [{"description": "5in flex hose", "quantity": 2, "unit_cost": 2500, "revision": "B"}]}).json()
     api("PATCH", f"/purchase-orders/{po['id']}", json={"vendor_email": f"helen{TAG}@vendor-example.test", "terms": "Net 45"}, role="MANAGER")

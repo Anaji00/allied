@@ -183,3 +183,18 @@ def test_the_full_read_skips_boards_while_monday_is_limiting_and_pauses_between_
     monday_throttle.note_limit(300)
     out = boards.read_all_reference(object())
     assert read == [] and all("skipped" in v for v in out.values())
+
+
+def test_the_virtual_jobs_board_answers_since_and_health_with_empty_valid_200s_and_no_monday_call(client, auth_enforced, monkeypatch):
+    def boom(*a, **k):
+        raise AssertionError("monday was called")
+    monkeypatch.setattr("app.services.monday_client.MondayClient.execute_query", boom, raising=False)
+    op = {"Authorization": f"Bearer {staff_token('op-j@alliedweldingsystems.com', 'OPERATOR')}"}
+    s = client.get("/api/v1/boards/jobs/since", headers=op)
+    assert s.status_code == 200 and s.json()["count"] == 0 and s.json()["changes"] == [] and s.json()["ref"] == "jobs"
+    h = client.get("/api/v1/boards/jobs/health", headers=op)
+    assert h.status_code == 200 and h.json()["issues"] == [] and h.json()["open_items"] == 0
+    assert client.get("/api/v1/boards/no-such-board/health", headers=op).status_code == 404
+    assert client.get("/api/v1/boards/no-such-board/since", headers=op).status_code in (404, 200)
+    viewer = {"Authorization": f"Bearer {staff_token('vw-j@alliedweldingsystems.com', 'VIEWER')}"}
+    assert client.get("/api/v1/boards/jobs/since", headers=viewer).status_code == 403

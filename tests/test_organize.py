@@ -144,7 +144,7 @@ def test_jobs_board_rows_carry_family_and_the_jobs_own_tags(api):
     fam = api("POST", "/aliases", "MANAGER", 201, json={"company": f"JobsCo {TAG}", "family": f"JobsFam {TAG}"})
     api("POST", f"/aliases/{fam['id']}/spellings", "MANAGER", 201, json={"spelling": f"JC {TAG}"})
     rfq = api("POST", "/create/rfq", "OPERATOR", 200, json={"customer": f"JC {TAG}", "subject": f"Jobs board {TAG}"})
-    ref = api("POST", f"/jobs/from-rfq/{rfq['id']}", "OPERATOR", 200)["ref"]
+    ref = api("POST", f"/jobs/from-rfq/{rfq['id']}", "MANAGER", 200)["ref"]
     api("POST", f"/tags/job/{ref}", json={"tag": "air freight"}, expect=201)
     rows = {r["id"]: r for r in api("GET", "/board-edit/boards/jobs/items")["items"]}
     assert rows[ref]["family"] == f"JobsFam {TAG}" and rows[ref]["tags"] == ["air freight"]

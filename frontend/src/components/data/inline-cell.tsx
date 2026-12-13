@@ -1,8 +1,11 @@
 'use client';
 
-import { useRef, useState, type ReactNode } from 'react';
+import { useId, useRef, useState, type ReactNode } from 'react';
+import { toast } from 'sonner';
 import { Check, Loader2, Lock, Pencil } from 'lucide-react';
 import { authFetch } from '@/lib/api';
+import { translate, useLanguage } from '@/lib/language';
+import { markStep } from '@/lib/firstday';
 import { cn } from '@/lib/utils';
 
 /** Save one field of a record by typed text. The server reads dates ("fri", "+3d"), people and choices as typed, and answers with a plain sentence when it refuses. */
@@ -15,6 +18,15 @@ export async function saveRecordField(kind: string, ref: string, field: string, 
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as { detail?: unknown } | null;
     throw new Error(typeof body?.detail === 'string' ? body.detail : `That didn’t save (${res.status}).`);
+  }
+}
+
+/** Puts back the person's own last edit made through saveRecordField. The server refuses, with a sentence, if someone changed it since. */
+export async function undoLastRecordEdit(): Promise<void> {
+  const res = await authFetch('/api/v1/records/undo', { method: 'POST' });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as { detail?: unknown } | null;
+    throw new Error(typeof body?.detail === 'string' ? body.detail : `It could not be undone (${res.status}).`);
   }
 }
 
@@ -31,6 +43,9 @@ export function InlineCell({
   type = 'text',
   label,
   empty = '–',
+  onUndone,
+  placeholder,
+  options,
 }: {
   /** The raw value to edit. */
   value: string;
@@ -43,12 +58,20 @@ export function InlineCell({
   type?: 'text' | 'date' | 'email';
   label: string;
   empty?: ReactNode;
+  /** When given, saving offers an Undo, and this runs after an undo so the list can reload. Only for saves made with saveRecordField. */
+  onUndone?: () => void;
+  /** A hint inside the box while it is empty. */
+  placeholder?: string;
+  /** Suggestions to pick from (still free to type something else). */
+  options?: string[];
 }) {
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(value);
   const [state, setState] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [error, setError] = useState<string | null>(null);
   const cell = useRef<HTMLSpanElement>(null);
+  const listId = useId();
+  const { language: lang } = useLanguage();
   const display = shown ?? (value ? value : empty);
 
   if (lockedReason)
@@ -76,7 +99,19 @@ export function InlineCell({
     try {
       await save(text.trim());
       setState('saved');
+      markStep('edit');
       setEditing(false);
+      // The server cannot put back a blank, so an edit that filled an empty cell has no Undo.
+      if (onUndone && value.trim())
+        toast.success(translate('Saved', lang), {
+          action: {
+            label: translate('Undo', lang),
+            onClick: () =>
+              void undoLastRecordEdit()
+                .then(onUndone)
+                .catch((e: Error) => toast.error('Not undone', { description: e.message })),
+          },
+        });
       setTimeout(() => setState('idle'), 1600);
       below();
     } catch (e) {
@@ -91,6 +126,8 @@ export function InlineCell({
         <input
           autoFocus
           type={type}
+          placeholder={placeholder}
+          list={options?.length ? listId : undefined}
           aria-label={label}
           value={text}
           disabled={state === 'saving'}
@@ -112,6 +149,13 @@ export function InlineCell({
           }}
           className="h-7 w-full min-w-24 rounded-md border bg-background px-2 text-[13px] outline-none focus:ring-2 focus:ring-ring/40"
         />
+        {options?.length ? (
+          <datalist id={listId}>
+            {options.map((o) => (
+              <option key={o} value={o} />
+            ))}
+          </datalist>
+        ) : null}
         {state === 'saving' && (
           <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
             <Loader2 className="size-3 animate-spin" /> Saving
@@ -147,7 +191,7 @@ export function InlineCell({
         {state === 'saved' ? (
           <Check className="size-3 text-ok" aria-label="Saved" />
         ) : (
-          <Pencil className="size-3 opacity-0 group-hover:opacity-60 group-focus-visible:opacity-60" aria-hidden />
+          <Pencil className="size-3 opacity-40 group-hover:opacity-80 group-focus-visible:opacity-80" aria-hidden />
         )}
       </button>
     </span>

@@ -109,8 +109,17 @@ def _real_part(text: str) -> str:
 
 
 def _order(fields: Dict[str, Any], user: Dict[str, Any]) -> Dict[str, Any]:
+    from app.core.container import get_entity_matcher
+    from app.core.exceptions import EntityNotFoundError
     from app.models.orders import InboundOrderRequest
     from app.services.order_orchestrator import OrderOrchestrator
+
+    who = _text(fields, "customer")
+    if who:                                                    # the customer is checked first, so a missing customer is never reported as a part problem
+        try:
+            get_entity_matcher().match_customer(who)
+        except EntityNotFoundError:
+            raise CreateError(f"{who[:120]} isn't on the customer list; add them first.")
 
     lines = []
     for x in _items(fields):
@@ -128,7 +137,7 @@ def _order(fields: Dict[str, Any], user: Dict[str, Any]) -> Dict[str, Any]:
     if not lines:
         raise CreateError("Give at least one line (what and how many).")
     req = InboundOrderRequest(customer_name=_text(fields, "customer"), customer_po_number=_text(fields, "customer_po_number", 64), shipping_address=_text(fields, "shipping_address", 600),
-                              line_items=lines, payment_terms=_text(fields, "payment_terms") or None, job=_text(fields, "job") or None)
+                              line_items=lines, payment_terms=_text(fields, "payment_terms") or None, job=_text(fields, "job") or None, currency=_text(fields, "currency") or None)
     out = OrderOrchestrator().process_inbound_order(req, actor_email=user.get("email", "system"))
     so = str(out.sales_order_number)
     return {"kind": "order", "ref": so, "title": f"Order {so} · {req.customer_name}", "link": f"/orders?kind=so&ref={so}", "message": f"Order {so} made for PO {req.customer_po_number}."}
@@ -144,7 +153,7 @@ def _po(fields: Dict[str, Any], user: Dict[str, Any]) -> Dict[str, Any]:
                                                           **({"revision": x["revision"]} if x.get("revision") else {})} for x in _items(fields)] or None,
                                 terms=_text(fields, "terms"), ship_via=_text(fields, "ship_via"))
     ref = po["po_number"] or str(po["id"])
-    return {"kind": "po", "ref": str(po["id"]), "id": po["id"], "title": f"PO {ref} · {po['vendor']}", "link": f"/orders?kind=po&ref={po['id']}", "message": f"Purchase order for {po['vendor']} drafted (approve it before it can be sent)."}
+    return {"kind": "po", "ref": str(po["id"]), "id": po["id"], "title": f"PO {ref} · {po['vendor']}", "link": purchase_orders.po_link(po["id"], po.get("po_number"), known=True), "message": f"Purchase order for {po['vendor']} drafted (approve it before it can be sent)."}
 
 
 def _shipment(fields: Dict[str, Any], user: Dict[str, Any]) -> Dict[str, Any]:

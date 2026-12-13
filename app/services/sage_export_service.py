@@ -38,6 +38,8 @@ class SageExportSummary(BaseModel):
     sales_label: str = ""                                                   # the sales total in words, per currency, with the converted figure marked "about"
     purchase_label: str = ""
     by_currency: Dict[str, Decimal] = Field(default_factory=dict)      # the sales total in each order's own currency: never one "$" sum of mixed currencies
+    purchase_order_detail: List[Dict[str, Any]] = Field(default_factory=list)   # one row per purchase order number in the file: vendor, what the file carries, what the approved PO says, and whether they differ
+    purchase_order_differences: List[str] = Field(default_factory=list)         # plain sentences, one per purchase order whose file amount is not the approved PO's amount
 
 
 def split_shipping_address(address: Optional[str]) -> Tuple[str, str, str, str]:
@@ -230,12 +232,13 @@ class SageExportService:
         return self.gl_cogs_steel
 
     @staticmethod
-    def claim_for_export(sales_order_numbers: List[str], kind: str = "so") -> List[str]:
+    def claim_for_export(sales_order_numbers: List[str], kind: str = "so", db=None) -> List[str]:
         """Atomically stamps unexported orders and returns exactly those stamped.
 
         Each row is claimed with a conditional UPDATE ... WHERE <mark> IS NULL,
         so two overlapping exports can never both include an order: whichever
         claims it first exports it, the other leaves it out.
+        With `db` the claim joins the caller's transaction and is NOT committed here (the export commits it together with its batch row).
         """
         from app.models.db_models import OrderDB
 
@@ -244,17 +247,58 @@ class SageExportService:
         column = _mark_column(kind)
         now = datetime.now(timezone.utc)
         claimed: List[str] = []
-        with SessionLocal() as db:
+
+        def _claim(session) -> None:
             for so_num in dict.fromkeys(sales_order_numbers):
                 n = (
-                    db.query(OrderDB)
+                    session.query(OrderDB)
                     .filter(OrderDB.sales_order_number == so_num, column.is_(None))
                     .update({column: now}, synchronize_session=False)
                 )
                 if n:
                     claimed.append(so_num)
-            db.commit()
+
+        if db is not None:
+            _claim(db)
+            return claimed
+        with SessionLocal() as own:
+            _claim(own)
+            own.commit()
         return claimed
+
+    @property
+    def last_batch_id(self) -> Optional[int]:
+        """The batch row the last marking export on THIS thread wrote (None when nothing was marked)."""
+        return self._tls.__dict__.get("batch_id")
+
+    @last_batch_id.setter
+    def last_batch_id(self, value: Optional[int]) -> None:
+        self._tls.batch_id = value
+
+    def _undo_batch(self) -> None:
+        """A marking export failed after its batch was saved (the audit line could not be written): the batch is put back so nothing stays marked that nobody received."""
+        bid = self.last_batch_id
+        if not bid:
+            return
+        try:
+            from app.services import sage_batches
+
+            sage_batches.put_back(bid, "system", "the download failed after the file was made")
+        except Exception as exc:  # noqa: BLE001
+            logger.error(f"Sage export: could not put batch {bid} back: {exc}")
+        self.last_batch_id = None
+
+    @staticmethod
+    def _record_batch(db, kind: str, file_name: str, content: str, order_ids: List[str], actor: str) -> int:
+        """Adds the batch row inside the caller's transaction; the file bytes exist (content), so the row and the order marks commit together."""
+        import hashlib
+        from app.models.db_models import SageExportBatchDB
+
+        row = SageExportBatchDB(kind=kind, created_by=(actor or "system")[:320], file_name=file_name, file_sha256=hashlib.sha256(content.encode("utf-8")).hexdigest(),
+                                order_ids=list(order_ids), status="downloaded")
+        db.add(row)
+        db.flush()
+        return int(row.id)
 
     @staticmethod
     def unmark_exported(sales_order_numbers: List[str], kind: str = "so", actor: str = "") -> List[str]:
@@ -299,6 +343,7 @@ class SageExportService:
         only_new: bool = False,
         mark_exported: bool = False,
         audit: bool = True,
+        actor: str = "",
     ) -> Tuple[str, List[str]]:
         """
         Generates official Sage 50 Sales Order import CSV format:
@@ -431,13 +476,13 @@ class SageExportService:
                 self._skip(f"sales order {so_num} has no usable line, so it was not exported")
 
         marked: List[str] = []
+        self.last_batch_id = None
+        db = SessionLocal() if mark_exported else None
         try:
             if mark_exported:
-                # Marking happens here, when the file is generated, not when it is
-                # delivered. Claiming first and exporting only what was claimed
-                # makes the mark atomic: an overlapping run cannot also export an
-                # order, and nothing is marked that is not in this file.
-                claimed = set(self.claim_for_export([so for so, _ in order_rows], kind="so"))
+                # The orders are claimed inside ONE transaction, the file is written from exactly the claimed orders, and only then the batch row
+                # is added and the whole thing committed: a download that fails marks nothing, and an overlapping run cannot also export an order.
+                claimed = set(self.claim_for_export([so for so, _ in order_rows], kind="so", db=db))
                 marked = [so for so, _ in order_rows if so in claimed]
                 order_rows = [(so, rows) for so, rows in order_rows if so in claimed]
 
@@ -447,20 +492,36 @@ class SageExportService:
             csv_content = output.getvalue()
             output.close()
 
+            if mark_exported and marked:
+                batch_id = self._record_batch(db, "sales_orders", "SO_IMPORT.CSV", csv_content, marked, actor)
+                db.commit()
+                self.last_batch_id = batch_id
+            elif db is not None:
+                db.rollback()
+        except Exception:
+            if db is not None:
+                db.rollback()
+            marked = []
+            raise
+        finally:
+            if db is not None:
+                db.close()
+
+        try:
             # Audit log entry: only when the file is taken for use (downloaded or marked exported), never for a look
             audit and audit_log(
                 action="SAGE_50_EXPORT",
                 resource_type="SAGE_SO_CSV",
+                actor_email=actor or "system",
                 detail=(
                     f"Generated Sage 50 SO Import CSV ({len(order_rows)} orders, facility={facility or 'ALL'}"
-                    + (", marked exported" if mark_exported else "")
+                    + (f", marked exported, batch {self.last_batch_id}" if mark_exported else "")
                     + (f"; {len(self.last_skipped)} left out of the file: " + " | ".join(str(w)[:140] for w in self.last_skipped[:3]) + (" | ..." if len(self.last_skipped) > 3 else "") if self.last_skipped else "")
                     + ")"
                 ),
             )
         except Exception:
-            if marked:                                  # nothing reached the caller: the orders go back in the next "only new" file
-                self.unmark_exported(marked, kind="so", actor="system")
+            self._undo_batch()                          # nothing reached the caller: the orders go back in the next "only new" file
             raise
 
         return csv_content, marked
@@ -481,6 +542,7 @@ class SageExportService:
         only_new: bool = False,
         mark_exported: bool = False,
         audit: bool = True,
+        actor: str = "",
     ) -> Tuple[str, List[str]]:
         """
         Generates official Sage 50 Purchase Order import CSV format:
@@ -606,9 +668,11 @@ class SageExportService:
                 order_rows.append((o.get("sales_order_number"), rows))
 
         marked: List[str] = []
+        self.last_batch_id = None
+        db = SessionLocal() if mark_exported else None
         try:
             if mark_exported:
-                claimed = set(self.claim_for_export([so for so, _ in order_rows], kind="po"))
+                claimed = set(self.claim_for_export([so for so, _ in order_rows], kind="po", db=db))
                 marked = [so for so, _ in order_rows if so in claimed]
                 order_rows = [(so, rows) for so, rows in order_rows if so in claimed]
             po_lines_written = 0
@@ -619,19 +683,35 @@ class SageExportService:
             csv_content = output.getvalue()
             output.close()
 
+            if mark_exported and marked:
+                batch_id = self._record_batch(db, "purchase_orders", "PO_IMPORT.CSV", csv_content, marked, actor)
+                db.commit()
+                self.last_batch_id = batch_id
+            elif db is not None:
+                db.rollback()
+        except Exception:
+            if db is not None:
+                db.rollback()
+            marked = []
+            raise
+        finally:
+            if db is not None:
+                db.close()
+
+        try:
             # Audit log entry: only when the file is taken for use (downloaded or marked exported), never for a look
             audit and audit_log(
                 action="SAGE_50_EXPORT",
                 resource_type="SAGE_PO_CSV",
+                actor_email=actor or "system",
                 detail=(
                     f"Generated Sage 50 PO Import CSV ({po_lines_written} lines, vendor={vendor_filter or 'ALL'}"
-                    + (", marked exported" if mark_exported else "")
+                    + (f", marked exported, batch {self.last_batch_id}" if mark_exported else "")
                     + ")"
                 ),
             )
         except Exception:
-            if marked:
-                self.unmark_exported(marked, kind="po", actor="system")
+            self._undo_batch()
             raise
 
         return csv_content, marked
@@ -655,6 +735,33 @@ class SageExportService:
             raise ValueError(f"No exchange rate is configured for '{code}' (set FX_RATES); the amount is not treated as dollars.")
         # FX_RATES holds units-per-USD, so dividing converts back to USD.
         return (amount / Decimal(str(rate))).quantize(Decimal("0.01"))
+
+    @staticmethod
+    def _compare_with_approved(per_po: Dict[str, Dict[str, Any]]):
+        """Each PO number's file amount beside the amount on the approved purchase order in the app (when there is one). A difference is said, never hidden."""
+        from app.models.db_models import PurchaseOrderDB
+
+        detail: List[Dict[str, Any]] = []
+        differences: List[str] = []
+        with SessionLocal() as db:
+            approved = {r.po_number: r for r in db.query(PurchaseOrderDB).filter(PurchaseOrderDB.po_number.in_(list(per_po) or [""]), PurchaseOrderDB.status != "CANCELLED")}
+        for num, row in sorted(per_po.items()):
+            po = approved.get(num)
+            theirs = None
+            if po is not None:
+                total = Decimal("0.00")
+                for ln in (po.lines or []):
+                    amt = _dec(ln.get("amount"))
+                    if amt is None:
+                        q, c = _dec(ln.get("qty") if ln.get("qty") is not None else ln.get("quantity")), _dec(ln.get("unit_cost"))
+                        amt = money_line(q, c)[1] if q is not None and c is not None else Decimal("0.00")
+                    total += amt
+                theirs = total
+            differs = theirs is not None and theirs != row["amount"]
+            detail.append({"po_number": num, "vendor": row["vendor"], "currency": row["currency"], "lines": row["lines"], "file_amount": row["amount"], "approved_amount": theirs, "differs": differs})
+            if differs:
+                differences.append(f"PO {num} ({row['vendor']}): the Sage file carries {row['currency']} {row['amount']:,.2f} but the approved purchase order says {theirs:,.2f}. Check the order's lines before sending.")
+        return detail, differences
 
     def get_batch_summary(self, facility: Optional[str] = None, only_new: bool = False) -> SageExportSummary:
         """Computes summary stats for the current export batch.
@@ -684,23 +791,33 @@ class SageExportService:
                     total_sales += self.to_usd(revenue, order_currency)
             except ValueError:
                 unconverted += 1                          # no exchange rate: left out of the totals, and said so below
+        per_po: Dict[str, Dict[str, Any]] = {}
         for o in po_orders:
             order_currency = str(o.get("currency") or settings.DEFAULT_CURRENCY).upper()
             currencies.add(order_currency)
+            issued = o.get("purchase_orders") or {}
             for line in o.get("line_items", []):
-                vend_id = str(line.get("preferred_vendor") or "").upper()
+                vend_raw = str(line.get("preferred_vendor") or "").strip()
+                vend_id = vend_raw.upper()
                 if not vend_id or vend_id == "STOCK":
                     continue
+                po_num = issued.get(vend_raw) or issued.get(vend_id)
+                if not po_num or not line.get("item_id"):                                   # the file leaves these lines out, so the totals do too
+                    continue
                 cost, qty = _dec(line.get("unit_cost")), _dec(line.get("quantity") if line.get("quantity") is not None else 1)
-                if cost is None or qty is None:
+                if cost is None or qty is None or qty == 0:
                     continue
                 purchase_by_currency[order_currency] = purchase_by_currency.get(order_currency, Decimal("0.00")) + qty * cost
+                row = per_po.setdefault(str(po_num), {"po_number": str(po_num), "vendor": vend_raw, "currency": order_currency, "lines": 0, "amount": Decimal("0.00")})
+                row["lines"] += 1
+                row["amount"] += money_line(qty, cost)[1]
                 try:
                     total_purchases += self.to_usd(qty * cost, order_currency)
                 except ValueError:
                     unconverted += 1
                     continue
-                po_count += 1
+        po_count = len(per_po)                                                              # purchase orders, not lines: two lines of one PO are one purchase order
+        detail, differences = self._compare_with_approved(per_po)
 
         def words(by: Dict[str, Decimal], usd: Decimal) -> str:
             if not by:
@@ -728,6 +845,8 @@ class SageExportService:
             export_files=["SO_IMPORT.CSV", "PO_IMPORT.CSV"],
             by_currency=by_currency,
             purchase_by_currency=purchase_by_currency,
+            purchase_order_detail=detail,
+            purchase_order_differences=differences,
             sales_label=words(by_currency, total_sales),
             purchase_label=words(purchase_by_currency, total_purchases),
         )
@@ -736,6 +855,69 @@ class SageExportService:
 # Global instance
 sage_export_service = SageExportService()
 
+
+
+def not_ready_orders(db) -> list:
+    """The orders the next Sage file would leave out or cut short, each with its reason in plain words, from the same checks the export makes (nothing is exported or changed here):
+    [{kind: "sales order"|"purchase order", sales_order_number, customer, reason, text}], e.g. text "PO 9260: no prices"."""
+    from app.models.db_models import OrderDB
+
+    out: list = []
+
+    def add(kind: str, o, reason: str, text: str) -> None:
+        out.append({"kind": kind, "sales_order_number": o.sales_order_number, "customer": o.customer_name, "reason": reason, "text": text})
+
+    skip = ("VALIDATION_ERROR", "SAGE_ERROR", "CANCELLED")
+    for o in db.query(OrderDB).filter(OrderDB.sage_exported_at.is_(None), OrderDB.status.notin_(skip)).order_by(OrderDB.id):
+        so = str(o.sales_order_number or "").strip()
+        tag = f"SO {so}" if so else f"Order for {o.customer_name or 'a customer'}"
+        lines = [ln for ln in (o.line_items or []) if isinstance(ln, dict)]
+        if not str(o.customer_name or "").strip():
+            add("sales order", o, "no customer", f"{tag}: no customer")
+        elif not so:
+            add("sales order", o, "no sales order number", f"{tag}: no sales order number")
+        elif not (str(o.po_date or "").strip() not in ("", "None") or o.created_at):
+            add("sales order", o, "no order date", f"{tag}: no order date")
+        elif not any(ln.get("item_id") and ln.get("unit_price") is not None for ln in lines):
+            why = "no prices" if any(ln.get("item_id") for ln in lines) else "no usable lines"
+            add("sales order", o, why, f"{tag}: {why}")
+    for o in db.query(OrderDB).filter(OrderDB.sage_po_exported_at.is_(None), OrderDB.status.notin_(skip)).order_by(OrderDB.id):
+        issued = o.purchase_orders if isinstance(o.purchase_orders, dict) else {}
+        by_vendor: dict = {}
+        for ln in (o.line_items or []):
+            v = str((ln or {}).get("preferred_vendor") or "").strip()
+            if v and v.upper() != "STOCK":
+                by_vendor.setdefault(v, []).append(ln)
+        for v, lns in by_vendor.items():
+            num = issued.get(v) or issued.get(v.upper())
+            label = f"PO {num}" if num else f"{v} on SO {o.sales_order_number}"
+            if not num:
+                add("purchase order", o, "not sent", f"{label}: PO not sent yet")
+            elif any(ln.get("unit_cost") is None for ln in lns):
+                add("purchase order", o, "no prices", f"{label}: no prices")
+    out += _jobs_without_sales_order(db)
+    return out
+
+
+def _jobs_without_sales_order(db) -> list:
+    """Jobs past the quote stage that have no sales order yet, each with the plain blocker: a job whose vendor purchase order is approved (or sent) but has no sales order, or whose customer has ordered but no
+    sales order was made. A job still at the quote stage is not listed (nothing is waiting on us for Sage). Each is {kind:"job", job_ref, sales_order_number:null, customer, reason, text}."""
+    from app.models.db_models import JobDB, PurchaseOrderDB
+
+    out: list = []
+    po_by_job: dict = {}
+    for po in db.query(PurchaseOrderDB).filter(PurchaseOrderDB.status.in_(("APPROVED", "SENDING", "SENT", "ACKNOWLEDGED"))):
+        po_by_job.setdefault(po.job_id, po)
+    for j in db.query(JobDB).filter(JobDB.retired_at.is_(None), JobDB.closed_at.is_(None), JobDB.sales_order_number.is_(None)).order_by(JobDB.id):
+        po = po_by_job.get(j.id)
+        if po is not None:
+            why = "PO approved, no sales order yet"
+            state = "sent" if po.status in ("SENT", "ACKNOWLEDGED") else "approved"
+            text = f"{j.ref}: " + (f"PO {po.po_number} {state}" if po.po_number else f"purchase order {state}") + ", no sales order yet: make the sales order."
+        else:
+            continue
+        out.append({"kind": "job", "job_ref": j.ref, "sales_order_number": None, "customer": j.customer, "reason": why, "text": text})
+    return out
 
 
 def overview(limit: int = 10) -> dict:
@@ -753,11 +935,13 @@ def overview(limit: int = 10) -> dict:
             ready_totals[cur] = round(ready_totals.get(cur, 0.0) + float(o.total_revenue or 0), 2)
         po_ready = sum(1 for o in db.query(OrderDB).filter(OrderDB.sage_po_exported_at.is_(None), OrderDB.status.notin_(("VALIDATION_ERROR", "SAGE_ERROR", "CANCELLED"))) if o.purchase_orders)
         po_rows = [o for o in db.query(OrderDB).filter(OrderDB.sage_po_exported_at.is_(None), OrderDB.status.notin_(("VALIDATION_ERROR", "SAGE_ERROR", "CANCELLED"))) if o.purchase_orders]
-        po_lines = sum(len([ln for ln in (o.line_items or []) if str(ln.get("preferred_vendor") or "").upper() not in ("", "STOCK")]) for o in po_rows)
+        po_lines = sum(len([ln for ln in (o.line_items or []) if str(ln.get("preferred_vendor") or "").upper() not in ("", "STOCK")
+                            and ((o.purchase_orders or {}).get(str(ln.get("preferred_vendor")).strip()) or (o.purchase_orders or {}).get(str(ln.get("preferred_vendor")).strip().upper()))]) for o in po_rows)   # only the lines the file will carry
         rows = db.query(AuditLogDB).filter(AuditLogDB.action.in_(("SAGE_50_EXPORT", "SAGE_50_EXPORT_UNDONE"))).order_by(AuditLogDB.id.desc()).limit(max(1, min(int(limit), 50))).all()
         history = [{"at": a.timestamp.isoformat() if a.timestamp else None, "by": a.actor_email,
                     "what": ("A Sage file for sales orders was made" if a.resource_type == "SAGE_SO_CSV" else "A Sage file for vendor purchase orders was made") if a.action == "SAGE_50_EXPORT"
                     else "Orders were put back for the next file", "detail": a.detail or "", "marked_sent": "marked exported" in (a.detail or "")} for a in rows]
+        not_ready = not_ready_orders(db)
         sent_so = [o for o in db.query(OrderDB).filter(OrderDB.sage_exported_at.isnot(None)).order_by(OrderDB.sage_exported_at.desc()).limit(20)]
         sent_po = [o for o in db.query(OrderDB).filter(OrderDB.sage_po_exported_at.isnot(None)).order_by(OrderDB.sage_po_exported_at.desc()).limit(20)]
         unmark = ([{"kind": "sales-orders", "sales_order_number": o.sales_order_number, "customer": o.customer_name, "sent_at": o.sage_exported_at.isoformat()} for o in sent_so]
@@ -766,5 +950,6 @@ def overview(limit: int = 10) -> dict:
     text = (f"{so_ready} sales order{'s' if so_ready != 1 else ''} ({', '.join(f'{c} {v:,.2f}' for c, v in sorted(ready_totals.items())) or 'no total'}) and {po_ready} order{'s' if po_ready != 1 else ''} with vendor purchase orders ({po_lines} supplier line{'s' if po_lines != 1 else ''}) are ready for the next Sage file. "
             + (f"The last file was made {str(last['at'])[:16].replace('T', ' ')} by {last['by']}." if last else "No file has been made yet."))
     return {"ready_to_send": {"sales_orders": so_ready, "purchase_orders": po_ready, "purchase_lines": po_lines, "sales_totals": ready_totals}, "last_export": last, "history": history, "unmark": unmark, "text": text,
+            "not_ready": not_ready, "not_ready_text": ("Not ready yet: " + "; ".join(n["text"] for n in not_ready[:8]) + (f"; and {len(not_ready) - 8} more." if len(not_ready) > 8 else ".")) if not_ready else "",
             "how": {"download_sales_orders": "/api/v1/sage/export/sales-orders?only_new=true&mark_exported=true", "download_purchase_orders": "/api/v1/sage/export/purchase-orders?only_new=true&mark_exported=true",
                     "unmark": {"method": "POST", "path": "/api/v1/sage/export/unmark", "body": {"kind": "sales-orders|purchase-orders", "sales_order_numbers": ["..."]}}}}

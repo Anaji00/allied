@@ -1,6 +1,8 @@
 'use client';
 
 import { ask } from '@/lib/ask';
+import { sourceWords } from '@/lib/source-words';
+import { PoEmailDialog } from '@/components/today/po-email-dialog';
 import { CompareJobFiles } from './compare-job-files';
 import { ActionBar } from '@/components/data/action-bar';
 import { CustomsPapers } from './customs-papers';
@@ -19,7 +21,10 @@ import { useAuth } from '@/context/AuthContext';
 import { authFetch } from '@/lib/api';
 import { dateTime, moneyNamed, words } from '@/lib/format';
 import { BillMatch, FreightRfqButton } from './po-extras';
-import { downloadBlob, jobsCall, type Job } from './job-types';
+import { downloadBlob, isStale, jobsCall, type Job } from './job-types';
+import { T } from '@/components/t';
+import { MarkSentButton, SendPoButton } from './po-send';
+import { VendorPoPacketButton } from './vendor-po-packet';
 
 type Line = {
   quantity: number | string;
@@ -55,6 +60,11 @@ export type PO = {
   /** The address on the master vendor list, and whether it differs from the one on this order. */
   master_vendor_email?: string | null;
   vendor_email_mismatch?: boolean;
+  /** Managers only: how this order's total compares with the vendor's newest quotation on the job. */
+  quote_matches?: boolean | null;
+  quote_note?: string | null;
+  /** A send was confirmed while email is off: it waits as a draft, so no second Send. */
+  send_queued?: boolean | { at?: string };
   lines?: Line[];
   /** Line numbers with no drawing revision. A soft warning only; it blocks nothing. */
   missing_revision?: number[];
@@ -84,13 +94,50 @@ export type PO = {
 
 const STATUS: Record<string, { label: string; tone: Tone }> = {
   DRAFT: { label: 'Draft', tone: 'neutral' },
-  APPROVED: { label: 'Approved, not sent', tone: 'info' },
+  APPROVED: { label: 'Approved, not sent yet', tone: 'info' },
   SENDING: { label: 'Sending…', tone: 'info' },
   CANCELLED: { label: 'Cancelled', tone: 'neutral' },
   SENT: { label: 'Sent to the vendor', tone: 'ok' },
   ACKNOWLEDGED: { label: 'Vendor confirmed', tone: 'ok' },
 };
 const total = (lines?: Line[]) => (lines ?? []).reduce((n, l) => n + Number(l.quantity || 0) * Number(l.unit_cost || 0), 0);
+
+type Prefill = {
+  lines?: {
+    line?: number;
+    item?: string;
+    last_po?: string | null;
+    last_date?: string | null;
+    last_unit_cost?: number | null;
+    last_qty?: number | null;
+  }[];
+};
+
+/** Small grey hints for a manager: what each item cost on the last order. */
+function LastOrderHints({ poId }: { poId: string | number }) {
+  const q = useQuery({
+    queryKey: ['po-prefill', poId],
+    queryFn: async (): Promise<Prefill | null> => {
+      const res = await authFetch(`/api/v1/purchase-orders/${poId}/prefill`, { cache: 'no-store' }).catch(() => null);
+      return res?.ok ? ((await res.json()) as Prefill) : null;
+    },
+    retry: false,
+    staleTime: 60_000,
+  });
+  const rows = (q.data?.lines ?? []).filter((l) => l.last_unit_cost != null);
+  if (rows.length === 0) return null;
+  return (
+    <p className="text-xs text-muted-foreground">
+      From the last order:{' '}
+      {rows
+        .map(
+          (l) =>
+            `${l.item ?? `line ${l.line}`} ${moneyNamed(l.last_unit_cost)}${l.last_qty != null ? ` × ${l.last_qty}` : ''}${l.last_po ? ` (PO ${l.last_po})` : ''}`,
+        )
+        .join('; ')}
+    </p>
+  );
+}
 
 async function poCall<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
   const res = await authFetch(`/api/v1/purchase-orders${path}`, {
@@ -118,6 +165,8 @@ export function PurchaseOrders({ job }: { job: Job }) {
   const [comparing, setComparing] = useState(false);
   const [editing, setEditing] = useState<PO | null>(null);
   const [cancelling, setCancelling] = useState<PO | null>(null);
+  const [emailFor, setEmailFor] = useState<PO | null>(null);
+  const [gate, setGate] = useState<{ po: PO; text: string; to?: string } | null>(null);
   const [acking, setAcking] = useState<{ po: PO; line: number; sent: string } | null>(null);
   const designApproved = Boolean(job.design?.approved_at);
   const list = useQuery({
@@ -135,7 +184,10 @@ export function PurchaseOrders({ job }: { job: Job }) {
   const act = useMutation({
     mutationFn: async ({ po, what }: { po: PO; what: 'approve' | 'email-draft' | 'acknowledge' }) => ({
       what,
-      r: await poCall<{ action_id?: string }>(`/${po.id}/${what}`, 'POST'),
+      r: await poCall<{ action_id?: string }>(
+        `/${po.id}/${what}${what === 'approve' && job.version != null ? `?version=${encodeURIComponent(String(job.version))}` : ''}`,
+        'POST',
+      ),
     }),
     onSuccess: ({ what }) => {
       if (what === 'approve') toast.success('Approved. It has its number now.');
@@ -144,8 +196,58 @@ export function PurchaseOrders({ job }: { job: Job }) {
       else toast.success('Marked as confirmed by the vendor');
       refresh();
     },
-    onError: (e) => toast.error('That didn’t go through', { description: e.message }),
+    onError: (e) => {
+      if (isStale(e)) refresh();
+      toast.error(isStale(e) ? 'Someone changed this job' : 'That didn’t go through', {
+        description: isStale(e) ? 'It has been reloaded. Look it over and try again.' : e.message,
+      });
+    },
   });
+  // One step for a manager: look up where it goes, confirm once with the facts, then approve and send it.
+  async function approveAndSend(p: PO, reason?: string, sendTo?: string) {
+    const pre = await poCall<{ vendor_email?: string | null; email_source?: string | null }>(`/${p.id}/prefill`).catch(() => null);
+    const to = sendTo || pre?.vendor_email;
+    // No address on file: one box for it (the shared dialog), then the same call saves it and sends.
+    if (!to && !reason) {
+      setEmailFor(p);
+      return;
+    }
+    const sum = total(p.lines);
+    const yes =
+      reason || sendTo
+        ? true
+        : await ask(
+            `Approve and send PO to ${p.vendor}${sum ? `, ${moneyNamed(sum)}` : ''}${to ? `, to ${to}${pre?.email_source ? ` (${sourceWords(pre.email_source)})` : ''}` : ''}?${
+              sum === 0 ? ' It has no prices yet.' : ''
+            }${to ? '' : ' No email address is on file for them: it will wait for you.'}`,
+            { yes: 'Approve and send', no: 'Not yet' },
+          );
+    if (!yes) return;
+    try {
+      const r = await poCall<{ outcome?: string; message?: string; already_sent?: boolean; facts?: { to?: string } }>(
+        `/${p.id}/send`,
+        'POST',
+        {
+          approve_and_send: true,
+          ...(to ? { to } : {}),
+          ...(reason ? { override_reason: reason } : {}),
+        },
+      );
+      const sent = r.outcome === 'sent' || r.outcome === 'sending';
+      if (r.already_sent) toast('Already sent', { description: r.message });
+      else if (r.outcome === 'not_sent') toast.warning('Approved, but not sent', { description: r.message });
+      else
+        toast.success(sent ? 'Approved and sent' : 'Approved', {
+          description: r.message ?? (r.outcome === 'queued_email_off' ? 'Email is off, so it is queued, nothing went out.' : undefined),
+        });
+    } catch (e) {
+      const msg = (e as Error).message;
+      // The customer-PO gate: the manager can go ahead right here, with a reason on record.
+      if (!reason && /customer.{0,4}s? PO/i.test(msg)) setGate({ po: p, text: '', to: sendTo });
+      else toast.error('That didn’t go through', { description: msg });
+    }
+    refresh();
+  }
   const create = useMutation({
     mutationFn: () => jobsCall<PO>(`/${encodeURIComponent(ref)}/purchase-orders`, 'POST', { vendor: adding.trim() }),
     onSuccess: () => {
@@ -169,7 +271,10 @@ export function PurchaseOrders({ job }: { job: Job }) {
         </p>
       )}
       {pos.map((p) => {
-        const st = STATUS[p.status] ?? { label: words(p.status), tone: 'neutral' as Tone };
+        const st =
+          p.status === 'APPROVED' && p.send_queued
+            ? { label: 'Waiting to send', tone: 'warn' as Tone }
+            : (STATUS[p.status] ?? { label: words(p.status), tone: 'neutral' as Tone });
         return (
           <article key={p.id} className="grid gap-2 rounded-md border p-3 text-[13px]">
             <div className="flex flex-wrap items-center gap-2">
@@ -231,12 +336,24 @@ export function PurchaseOrders({ job }: { job: Job }) {
                 </tbody>
               </table>
             )}
+            {full && hasRole('MANAGER') && p.status === 'DRAFT' && <LastOrderHints poId={p.id} />}
             {full && hasRole('OPERATOR') && ['APPROVED', 'SENT', 'ACKNOWLEDGED'].includes(p.status) && <CustomsPapers poId={p.id} />}
             {p.status === 'CANCELLED' && p.cancel_reason && <p className="text-xs text-muted-foreground">Cancelled: {p.cancel_reason}</p>}
+            {p.quote_matches === false && p.quote_note && hasRole('MANAGER') && (
+              <p className="rounded-md bg-warn-soft px-3 py-2 text-xs text-warn">
+                <span className="font-medium">Check against the quote: </span>
+                {p.quote_note}
+              </p>
+            )}
             {(p.missing_revision?.length ?? 0) > 0 && (
               <p className="text-xs text-warn">
                 No drawing revision on line{p.missing_revision!.length === 1 ? '' : 's'} {p.missing_revision!.join(', ')}. It can still go
                 out; the vendor just won’t see which revision to make.
+              </p>
+            )}
+            {p.status === 'DRAFT' && hasRole('MANAGER') && (p.lines ?? []).length > 0 && total(p.lines) === 0 && (
+              <p className="rounded-md bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                This purchase order has no prices yet. Press Edit and type the vendor’s prices; the quote sheet on this tab has the costs.
               </p>
             )}
             {p.vendor_email_mismatch && (
@@ -290,6 +407,7 @@ export function PurchaseOrders({ job }: { job: Job }) {
             )}
             {full && (
               <div className="flex flex-wrap gap-1.5">
+                {p.status !== 'CANCELLED' && hasRole('OPERATOR') && <VendorPoPacketButton job={job} po={p} />}
                 {p.status !== 'SENDING' && p.status !== 'CANCELLED' && hasRole('OPERATOR') && (
                   <Button size="xs" variant="outline" onClick={() => setEditing(p)}>
                     {p.status === 'SENT' || p.status === 'ACKNOWLEDGED' ? 'Customs details' : 'Edit'}
@@ -332,7 +450,7 @@ export function PurchaseOrders({ job }: { job: Job }) {
                 {p.status === 'DRAFT' && hasRole('MANAGER') && p.needs_admin && !hasRole('ADMIN') && (
                   <>
                     <Button size="xs" disabled title="An administrator approves this one">
-                      Approve
+                      <T>Approve</T>
                     </Button>
                     <span className="text-xs text-warn">
                       An administrator has to approve this one: it is above the approval limit, or it is not in dollars. Ask one to do it.
@@ -340,45 +458,44 @@ export function PurchaseOrders({ job }: { job: Job }) {
                   </>
                 )}
                 {p.status === 'DRAFT' && hasRole('MANAGER') && !(p.needs_admin && !hasRole('ADMIN')) && (
+                  <Button size="xs" disabled={act.isPending || !designApproved} onClick={() => void approveAndSend(p)}>
+                    <T>Approve and send</T>
+                  </Button>
+                )}
+                {p.status === 'DRAFT' && hasRole('MANAGER') && !(p.needs_admin && !hasRole('ADMIN')) && (
                   <Button
                     size="xs"
+                    variant="ghost"
                     disabled={act.isPending || !designApproved}
                     onClick={async () => {
-                      if (await ask(`Approve this purchase order to ${p.vendor}? It gets its number now.`))
+                      if (
+                        await ask(
+                          `${total(p.lines) === 0 ? 'This purchase order has no prices yet. ' : ''}Approve this purchase order to ${p.vendor}? It gets its number now.`,
+                          { yes: total(p.lines) === 0 ? 'Yes, approve it anyway' : 'Yes, approve it' },
+                        )
+                      )
                         act.mutate({ po: p, what: 'approve' });
                     }}
                   >
-                    Approve
+                    <T>Approve only (don’t send yet)</T>
                   </Button>
                 )}
-                {p.status === 'APPROVED' && !p.action_id && hasRole('OPERATOR') && (
-                  <Button
-                    size="xs"
-                    disabled={act.isPending || Boolean(p.vendor_email_mismatch)}
+                {p.status === 'APPROVED' && !p.action_id && !p.send_queued && hasRole('OPERATOR') && (
+                  <SendPoButton
+                    poId={p.id}
+                    vendor={p.vendor}
+                    disabled={Boolean(p.vendor_email_mismatch)}
                     title={p.vendor_email_mismatch ? 'The addresses do not match: fix one first' : undefined}
-                    onClick={() => act.mutate({ po: p, what: 'email-draft' })}
-                  >
-                    Write the email to the vendor
-                  </Button>
+                    onDone={refresh}
+                  />
                 )}
+                {p.status === 'APPROVED' && hasRole('OPERATOR') && <MarkSentButton poId={p.id} onDone={refresh} />}
                 {p.status === 'SENT' && hasRole('OPERATOR') && (
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    disabled={act.isPending}
-                    onClick={async () => {
-                      if (await ask(`Record that ${p.vendor} confirmed this purchase order?`)) act.mutate({ po: p, what: 'acknowledge' });
-                    }}
-                  >
+                  <Button size="xs" variant="outline" disabled={act.isPending} onClick={() => act.mutate({ po: p, what: 'acknowledge' })}>
                     Vendor confirmed
                   </Button>
                 )}
                 {hasRole('OPERATOR') && p.status !== 'DRAFT' && <FreightRfqButton poId={Number(p.id)} />}
-                {hasRole('MANAGER') && (
-                  <Button size="xs" variant="ghost" disabled={pdf.isPending} onClick={() => pdf.mutate(p)}>
-                    {pdf.isPending ? <Loader2 className="animate-spin" /> : <Download />} PDF
-                  </Button>
-                )}
               </div>
             )}
             {hasRole('MANAGER') && p.status !== 'DRAFT' && <BillMatch poId={Number(p.id)} />}
@@ -401,6 +518,66 @@ export function PurchaseOrders({ job }: { job: Job }) {
             {create.isPending ? <Loader2 className="animate-spin" /> : <Plus />} Draft it
           </Button>
         </form>
+      )}
+      {emailFor && (
+        <PoEmailDialog
+          vendor={emailFor.vendor}
+          onClose={() => setEmailFor(null)}
+          onSend={async (to) => {
+            const p = emailFor;
+            try {
+              const r = await poCall<{ outcome?: string; message?: string; already_sent?: boolean }>(`/${p.id}/send`, 'POST', {
+                approve_and_send: true,
+                to,
+              });
+              setEmailFor(null);
+              if (r.outcome === 'not_sent') toast.warning('Approved, but not sent', { description: r.message });
+              else
+                toast.success(r.outcome === 'sent' || r.outcome === 'sending' ? 'Approved and sent' : 'Approved', {
+                  description: r.message,
+                });
+              refresh();
+              return null;
+            } catch (e) {
+              const msg = (e as Error).message;
+              // The customer-PO rule: ask for the reason right here, keeping the address.
+              if (/customer.{0,4}s? PO/i.test(msg)) {
+                setEmailFor(null);
+                setGate({ po: p, text: '', to });
+                return null;
+              }
+              return msg;
+            }
+          }}
+        />
+      )}
+      {gate && (
+        <Dialog open onOpenChange={(o) => !o && setGate(null)}>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>Go ahead without the customer’s PO?</DialogTitle>
+              <DialogDescription>Say why in a sentence. It is written to the audit log with your name.</DialogDescription>
+            </DialogHeader>
+            <Field label="Why are you going ahead?">
+              <Textarea rows={3} autoFocus value={gate.text} onChange={(e) => setGate({ ...gate, text: e.target.value })} />
+            </Field>
+            <DialogFooter>
+              <Button variant="ghost" onClick={() => setGate(null)}>
+                Not now
+              </Button>
+              <Button
+                disabled={gate.text.trim().length < 5}
+                onClick={() => {
+                  const g = gate;
+                  setGate(null);
+                  void approveAndSend(g.po, g.text.trim(), g.to);
+                }}
+              >
+                Go ahead
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       )}
       {editing && <EditPO po={editing} onClose={() => setEditing(null)} onSaved={refresh} />}
       {acking && <AckRevision {...acking} onClose={() => setAcking(null)} onDone={refresh} />}
@@ -621,11 +798,11 @@ function EditPO({ po, onClose, onSaved }: { po: PO; onClose: () => void; onSaved
         </form>
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>
-            Cancel
+            <T>Cancel</T>
           </Button>
           <Button type="submit" form="po-edit" disabled={save.isPending}>
             {save.isPending && <Loader2 className="animate-spin" />}
-            Save
+            <T>Save</T>
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -700,11 +877,11 @@ function AckRevision({ po, line, sent, onClose, onDone }: { po: PO; line: number
         <Input value={rev} onChange={(e) => setRev(e.target.value)} maxLength={20} autoFocus aria-label="Revision" />
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>
-            Cancel
+            <T>Cancel</T>
           </Button>
           <Button disabled={!rev.trim() || save.isPending} onClick={() => save.mutate()}>
             {save.isPending && <Loader2 className="animate-spin" />}
-            Save
+            <T>Save</T>
           </Button>
         </DialogFooter>
       </DialogContent>

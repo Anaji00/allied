@@ -265,3 +265,47 @@ def test_an_approver_can_set_a_final_price_by_hand_with_a_note_and_the_quote_and
     assert float(rows[1][rows[0].index("Amount")]) == pytest.approx(-(option + 100))
     cleared = client.post(f"/api/v1/quote-sheets/{sid}/reopen", json={"reason": "the customer asked for another change"}, headers=H("MANAGER")).json()
     assert cleared["items"][0]["price_overridden"] is False
+
+
+def test_the_sage_paste_block_is_offered_only_when_every_item_id_is_mapped_and_lists_the_rest(client):
+    sid, r = _approved(client)
+    ok = client.get(f"/api/v1/quote-sheets/{sid}/sage-quote", headers=H("OPERATOR")).json()
+    assert ok["paste_ready"] is True and ok["unmapped_items"] == [] and client.get(f"/api/v1/quote-sheets/{sid}/sage-quote.xlsx", headers=H("OPERATOR")).status_code == 200
+    from app.config import settings
+
+    old = settings.SAGE_ITEM_MAP
+    settings.SAGE_ITEM_MAP = '{"PIPE": ["30000", "1"]}'
+    try:
+        bad = client.get(f"/api/v1/quote-sheets/{sid}/sage-quote", headers=H("OPERATOR")).json()
+        assert bad["paste_ready"] is False and [u["item_id"] for u in bad["unmapped_items"]] == ["FAB-WORK"] and "not a Sage item ID" in bad["unmapped_items"][0]["reason"]
+        x = client.get(f"/api/v1/quote-sheets/{sid}/sage-quote.xlsx", headers=H("OPERATOR"))
+        assert x.status_code == 409 and "item 2" in x.text
+    finally:
+        settings.SAGE_ITEM_MAP = old
+    assert settings.SAGE_QUOTE_CSV_ENABLED is False
+
+
+def test_a_sheet_saved_from_the_request_panel_has_only_an_rfq_id_and_follows_the_job_made_from_it(client):
+    from app.services import job_checklist
+    from app.services.coordination import jobs
+
+    r = rfqs.create({"customer": "Panel Co", "subject": "panel", "items": [{"description": "Flex hose", "quantity": 3}]}, {"email": "x@alliedweldingsystems.com", "role": "OPERATOR"}, announce=False)
+    items = [{"description": "Flex hose 5in", "quantity": 3, "unit_cost": "500", "vendor": VENDOR, "weight": "30", "item_id": "PIPE"}]
+    op = H("OPERATOR")
+    res = client.post("/api/v1/quote-sheets", json={"items": items, "freight": "400", "rfq_id": r["id"]}, headers=op)
+    assert res.status_code == 201, res.text
+    sheet = res.json()
+    assert sheet["viewer"]["can_see_cost"] is False
+    assert sheet["rfq_id"] == r["id"] and not sheet.get("job_id")
+    assert all(i.get("unit_cost") is None and i.get("tariff") is None and i.get("total_cost") is None and i.get("options") is None for i in sheet["items"])
+    assert not sheet.get("totals") and not sheet.get("freight")
+    assert client.post("/api/v1/quote-sheets", json={"items": items, "rfq_id": 999999}, headers=op).status_code == 404
+    assert client.post("/api/v1/quote-sheets", json={"items": items, "rfq_id": r["id"]}, headers=H("VIEWER")).status_code == 403
+    j = jobs.from_rfq(r["id"], {"email": "x@alliedweldingsystems.com", "role": "OPERATOR"})
+    from app.core.database import SessionLocal
+    from app.models.db_models import JobDB
+
+    with SessionLocal() as db:
+        row = db.get(JobDB, j["id"])
+        assert [sid for sid, _ in job_checklist._sheets(row)] == [sheet["id"]]
+    assert next(s for s in jobs.get(j["ref"])["checklist"] if s["key"] == "quote_sheet")["action"]["label"] == "Open the quote sheet"

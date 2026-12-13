@@ -11,6 +11,8 @@ import { Textarea } from '@/components/ui/textarea';
 import { useAuth } from '@/context/AuthContext';
 import { authFetch } from '@/lib/api';
 import { downloadBlob, type Job } from './job-types';
+import { Hint } from '@/components/data/hint';
+import { T } from '@/components/t';
 
 type Artifact = {
   id: number;
@@ -99,7 +101,8 @@ export function RedactionPanel({ job }: { job: Job }) {
     <Fold id="job-redaction" title="Drawings for the vendor" summary={`${verified} of ${files.length} verified`} defaultOpen={false}>
       <div className="grid gap-3 text-[13px]">
         <p className="text-muted-foreground">
-          A vendor only ever gets a verified copy with the customer’s name taken out. Nothing is sent from here.
+          A vendor only ever gets a verified copy with the customer’s name taken out <Hint term="redaction" label="taking the name out" />.
+          Nothing is sent from here.
         </p>
         {q.data.ocr_available === false && (
           <p role="note" className="rounded-md bg-warn-soft px-3 py-2 text-warn">
@@ -208,7 +211,7 @@ export function RedactionPanel({ job }: { job: Job }) {
             />
             <DialogFooter>
               <Button variant="ghost" onClick={() => setAttesting(null)}>
-                Cancel
+                <T>Cancel</T>
               </Button>
               <Button
                 disabled={statement.trim().length < 8 || act.isPending}

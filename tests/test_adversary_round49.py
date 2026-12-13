@@ -629,7 +629,7 @@ def test_the_rehearsal_never_opens_the_real_database_and_keeps_every_existing_ma
     assert c.execute("select message_id, sender, subject, direction, category, outcome from mail_log order by id").fetchall() == keep
     assert c.execute("select count(*) from mail_log where account_id is not null or account_match is not null or matched_by is not null").fetchone()[0] == 0
     c.close()
-    _alembic(tmp, "downgrade", "-1")
+    _alembic(tmp, "downgrade", "u4e5a7c9d1f5")
     c = sqlite3.connect(tmp)
     assert c.execute("select message_id, sender, subject, direction, category, outcome from mail_log order by id").fetchall() == keep
     assert "mail_account_rejections" not in [r[0] for r in c.execute("select name from sqlite_master where type='table'")]

@@ -302,7 +302,7 @@ def edit_cell(item_id: str, column: str, text: str, user: Dict[str, Any], today:
             "type": col["type"], "understood": out["understood"], "was": out["was"], "becomes": out["becomes"], "message": f"{out['understood']} (saved on the job)"}
 
 
-def create_jobs_from_monday(ids: Any, user: Dict[str, Any]) -> Dict[str, Any]:
+def create_jobs_from_monday(ids: Any, user: Dict[str, Any], confirm: bool = False) -> Dict[str, Any]:
     """Make jobs from several monday items at once ("make jobs from the selected rows"). Each item is once-only on its own, so a repeat or an item that already has a job comes back as already.
     One item failing never stops the others; each answer is its own."""
     if isinstance(ids, str):
@@ -310,6 +310,23 @@ def create_jobs_from_monday(ids: Any, user: Dict[str, Any]) -> Dict[str, Any]:
     if not isinstance(ids, list) or not ids or len(ids) > 100 or not all(isinstance(i, (str, int)) and not isinstance(i, bool) for i in ids):
         raise ValueError("Give the monday items to make jobs from as a list of their ids (at most 100).")
     results: List[Dict[str, Any]] = []
+    if not confirm:                                                                   # a preview: what would be made, what already has a job, what cannot be made and why; nothing is written
+        from app.services.coordination import jobs
+
+        items = _projects_items()
+        listed = jobs.list_jobs("", "", "", 500, 0)["items"]
+        linked = {l["item_id"]: ref for ref, l in link_for(listed, items).items() if (l["board_id"] or projects_board_id()) == projects_board_id()}
+        by_id = {i["id"]: i for i in items}
+        for raw in dict.fromkeys(str(i).removeprefix("monday:") for i in ids):
+            if raw not in by_id:
+                results.append({"id": raw, "would": "skip", "reason": "That monday item is not on the projects board as the app last read it."})
+            elif raw in linked:
+                results.append({"id": raw, "would": "skip", "reason": f"'{by_id[raw]['name']}' is already job {linked[raw]}.", "ref": linked[raw]})
+            else:
+                results.append({"id": raw, "would": "make", "name": by_id[raw]["name"], "reason": None})
+        n = sum(1 for r in results if r["would"] == "make")
+        return {"preview": True, "would_make": n, "would_skip": len(results) - n, "results": results, "message": f"{n} job(s) would be made, {len(results) - n} skipped. Nothing was written. Send confirm: true with the same ids to make them.",
+                "confirm": {"label": f"Make {n} job(s)", "method": "POST", "path": "/api/v1/board-edit/jobs/from-monday/bulk", "body": {"ids": [r["id"] for r in results if r["would"] == "make"], "confirm": True}}}
     for raw in dict.fromkeys(str(i).removeprefix("monday:") for i in ids):
         try:
             made = create_job_from_monday(raw, user)
@@ -346,6 +363,180 @@ def create_job_from_monday(item_id: str, user: Dict[str, Any]) -> Dict[str, Any]
         except (ValueError, LookupError):
             pass
         return {**made, "monday_item_id": it["id"], "linked": linked, "already": False, "message": f"Job {made['ref']} made from the monday item '{it['name']}'."}
+
+
+_FORMULA_CHARS = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _mirror_text(v: Any, n: int) -> str:
+    """Plain text from a monday value: only text and numbers count, control characters go, the length is capped."""
+    if isinstance(v, bool) or not isinstance(v, (str, int, float)):
+        return ""
+    return "".join(ch for ch in str(v) if ch.isprintable()).strip()[:n]
+
+
+def sync_monday_board_to_jobs(board_id: str, board: Dict[str, Any], dry_run: bool = False) -> Dict[str, Any]:
+    """Mirrors every item on a monday board into stored JobDB rows as-is (idempotent, read-only on monday).
+
+    Keyed uniquely by (monday_board_id, monday_item_id). Existing linked jobs keep their ref and user edits;
+    new monday items become real JobDB rows immediately so every monday job/order is stored, searchable, and
+    supports voice memos, SO Info Sheets, and full tracking.
+    """
+    from datetime import datetime, timezone
+    from app.core.database import SessionLocal
+    from app.models.db_models import JobDB
+    from app.services.coordination import jobs as job_svc
+
+    board_id = str(board_id or "").strip()
+    items = [it for it in (board.get("items") or []) if isinstance(it, dict) and it.get("id")]
+    if not board_id or not items:
+        return {"board_id": board_id, "created": 0, "updated": 0, "skipped": 0}
+
+    cols = board.get("columns") or []
+    cust_col = next((c["id"] for c in cols if str(c.get("title") or "").strip().casefold() in ("customer", "client", "company")), None)
+    so_col = next((c["id"] for c in cols if str(c.get("title") or "").strip().casefold() in ("so", "so #", "sales order", "sales order #")), None)
+    status_col = next((c["id"] for c in cols if c.get("type") in ("status", "color")), None)
+    done_words = {"done", "complete", "completed", "closed", "shipped", "delivered", "cancelled", "canceled"}
+
+    created = updated = skipped = 0
+    would_make: List[Dict[str, str]] = []
+    why_skipped: List[Dict[str, str]] = []
+    with _make_lock, SessionLocal() as db:
+        existing_by_mid = {
+            str(r.monday_item_id): r
+            for r in db.query(JobDB).filter(JobDB.monday_item_id.isnot(None)).all()  # any job already linked to the item, whichever way it was linked
+        }
+        year = datetime.now(timezone.utc).year
+        prefix = f"JOB-{year}-"
+        max_seq = 0
+        for (ref_str,) in db.query(JobDB.ref).filter(JobDB.ref.like(f"{prefix}%")).all():
+            tail = str(ref_str or "")[len(prefix):]
+            if tail.isdigit():
+                max_seq = max(max_seq, int(tail))
+
+        for it in items:
+            mid = _mirror_text(it["id"], 32)
+            name = _mirror_text(it.get("name"), 256)
+            if not mid or not name or name.startswith(_FORMULA_CHARS):          # a name a sheet or CSV export would run as a formula is not mirrored
+                skipped += 1
+                why_skipped.append({"id": mid or "?", "name": (name or _mirror_text(it.get("name"), 60) or "(no name)")[:80], "reason": "no usable id or name" if not (mid and name) else "name starts with = + - or @ (a sheet would run it as a formula)"})
+                continue
+            vals = it.get("values") if isinstance(it.get("values"), dict) else {}
+            customer = _mirror_text(vals.get(cust_col), 256) if cust_col else ""
+            customer = None if (not customer or customer.startswith(_FORMULA_CHARS)) else customer
+            so_num = (_mirror_text(vals.get(so_col), 64) or None) if so_col else None
+            so_num = None if (so_num and so_num.startswith(_FORMULA_CHARS)) else so_num
+            st_text = _mirror_text(vals.get(status_col), 64).casefold() if status_col else ""
+            is_done = st_text in done_words
+
+            row = existing_by_mid.get(mid)
+            if row is not None:
+                changed = False
+                if row.created_by != "monday-sync":                                   # a job a person made or linked is never rewritten by the mirror
+                    skipped += 1
+                    why_skipped.append({"id": mid, "name": name[:80], "reason": f"already job {row.ref}"})
+                    continue
+                if dry_run:
+                    skipped += 1
+                    why_skipped.append({"id": mid, "name": name[:80], "reason": f"already job {row.ref} (made by an earlier mirror)"})
+                    continue
+                if row.title != name and row.created_by == "monday-sync":
+                    row.title = name
+                    changed = True
+                if customer and not row.customer:
+                    row.customer = customer
+                    changed = True
+                if so_num and not row.sales_order_number:
+                    row.sales_order_number = so_num
+                    changed = True
+                if is_done and row.closed_at is None and row.created_by == "monday-sync":
+                    row.closed_at = datetime.now(timezone.utc)
+                    changed = True
+                if changed:
+                    updated += 1
+                else:
+                    skipped += 1
+                continue
+
+            max_seq += 1
+            ref = f"{prefix}{max_seq:04d}"
+            created_at = datetime.now(timezone.utc)
+            raw_created = it.get("created_at")
+            if raw_created:
+                try:
+                    dt = datetime.fromisoformat(str(raw_created).replace("Z", "+00:00"))
+                    created_at = dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+                except ValueError:
+                    pass
+            if dry_run:
+                created += 1
+                would_make.append({"id": mid, "name": name[:80], "customer": customer or ""})
+                continue
+            row = JobDB(
+                ref=ref,
+                title=name,
+                customer=customer,
+                sales_order_number=so_num,
+                created_by="monday-sync",
+                created_at=created_at,
+                closed_at=created_at if is_done else None,
+                monday_board_id=board_id,
+                monday_item_id=mid,
+            )
+            db.add(row)
+            existing_by_mid[mid] = row
+            created += 1
+
+        if (created or updated) and not dry_run:
+            db.commit()
+    return {"board_id": board_id, "created": created, "updated": updated, "skipped": skipped, "would_make": would_make, "skipped_reasons": why_skipped}
+
+
+def sync_all_monday_boards_to_jobs(confirm: bool = False, user: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Mirrors the cached monday projects/vendors boards into stored jobs, once per monday item. Without `confirm` it only counts what it WOULD create (a preview, nothing written);
+    with it, it writes, logs how many rows it made and audits who asked. Never writes to monday."""
+    import logging
+
+    from app.core.audit import audit_log
+    from app.services.coordination import boards
+
+    with boards._lock:
+        targets = [(bid, dict(b)) for bid, b in boards._mirror.items() if b.get("role") in ("projects", "vendors")]
+    results = [sync_monday_board_to_jobs(bid, b, dry_run=not confirm) for bid, b in targets]
+    out = {"preview": not confirm, "boards": len(results), "created": sum(r["created"] for r in results), "updated": sum(r["updated"] for r in results),
+           "skipped": sum(r["skipped"] for r in results), "detail": [{k: v for k, v in r.items() if k not in ("would_make", "skipped_reasons")} for r in results]}
+    all_make = [m for r in results for m in r.get("would_make", [])]
+    all_skip = [m for r in results for m in r.get("skipped_reasons", [])]
+    out["would_make"], out["would_make_total"] = all_make[:200], len(all_make)
+    out["skipped_reasons"], out["skipped_reasons_total"] = all_skip[:200], len(all_skip)
+    if not confirm:
+        out["message"] = f"{out['created']} job(s) would be made from monday items that have none. Nothing was written. Send confirm: true to make them."
+        out["confirm"] = {"label": f"Make {out['created']} job(s)", "method": "POST", "path": "/api/v1/board-edit/boards/sync-to-jobs", "body": {"confirm": True}}
+    else:
+        who = str((user or {}).get("email") or "auto-sync")
+        note_mirror(out["created"], out["updated"], "manual" if user else "auto")
+        logging.getLogger(__name__).info("monday mirror made %s job(s), updated %s, by %s", out["created"], out["updated"], who)
+        audit_log("MONDAY_JOBS_MIRRORED", "jobs", "monday", actor_email=who, actor_role=str((user or {}).get("role") or ""), detail=f"created {out['created']}, updated {out['updated']}")
+        out["message"] = f"{out['created']} job(s) made."
+    return out
+
+
+LAST_MIRROR: Dict[str, Any] = {}
+
+
+def note_mirror(created: int, updated: int, how: str) -> None:
+    """Remember the last mirror run (shown in Admin health) and keep a running total of the jobs the automatic mirror made."""
+    from datetime import datetime, timezone
+
+    total = int(LAST_MIRROR.get("auto_total", 0)) + (created if how == "auto" else 0)
+    LAST_MIRROR.update(at=datetime.now(timezone.utc).isoformat(), how=how, created=created, updated=updated, auto_total=total)
+
+
+def auto_sync_allowed() -> bool:
+    """The automatic mirror runs only when MONDAY_AUTO_SYNC_JOBS is explicitly on, and never inside a test run."""
+    import sys
+
+    return bool(getattr(settings, "MONDAY_AUTO_SYNC_JOBS", False)) and "pytest" not in sys.modules
 
 
 def link_of(job: Dict[str, Any]) -> Dict[str, Any]:

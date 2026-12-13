@@ -91,7 +91,7 @@ export function MineView() {
 
   if (q.isPending) return <RowsSkeleton rows={5} />;
   if (q.isError) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
-  if (!q.data) return <EmptyState title="Not available yet">Your own list shows up here once it is switched on.</EmptyState>;
+  if (!q.data) return <EmptyState title="Not ready yet">Your own list shows up here once it is turned on. Ask whoever looks after the app.</EmptyState>;
   const m = q.data;
   const total = m.ball.length + m.mentions.length + m.notes.length + m.rfqs.length + m.vendor_jobs.length + (m.drafts_waiting || 0);
 

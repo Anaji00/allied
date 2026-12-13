@@ -27,7 +27,7 @@ def test_only_a_manager_approves_the_design(client, auth_enforced):
     r = _rfq()
     boss = {"Authorization": f"Bearer {staff_token('boss2@alliedweldingsystems.com', 'MANAGER')}"}
     op = {"Authorization": f"Bearer {staff_token('op2@alliedweldingsystems.com', 'OPERATOR')}"}
-    job = client.post(f"/api/v1/jobs/from-rfq/{r['id']}", headers=op).json()
+    job = client.post(f"/api/v1/jobs/from-rfq/{r['id']}", headers=boss).json()
     assert client.post(f"/api/v1/jobs/{job['id']}/design/approve", headers=op).status_code in (401, 403)
     ok = client.post(f"/api/v1/jobs/{job['id']}/design/approve", headers=boss).json()
     assert ok["design"]["approved_by"] == "boss2@alliedweldingsystems.com" and "DESIGN_APPROVED" in ok["done"]

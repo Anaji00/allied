@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input';
 import { authFetch } from '@/lib/api';
 import { jobsCall, type Job } from './job-types';
+import { T } from '@/components/t';
 
 type Duplicate = { vendor: string; order_po: string; job_po: string };
 type Linked = Job & { duplicates?: Duplicate[] };
@@ -87,7 +88,7 @@ export function LinkOrder({ job }: { job: Job }) {
           </form>
           <DialogFooter>
             <Button variant="ghost" onClick={() => setOpen(false)}>
-              Cancel
+              <T>Cancel</T>
             </Button>
             <Button type="submit" form="link-order" disabled={!so.trim() || link.isPending}>
               {link.isPending && <Loader2 className="animate-spin" />}

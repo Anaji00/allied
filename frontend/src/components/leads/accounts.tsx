@@ -12,7 +12,7 @@ type Group = { company: string; industry?: string | null; location?: string | nu
 export function Accounts() {
   const list = useLeadList('', false);
   if (list.isPending) return <RowsSkeleton rows={5} />;
-  if (!list.data) return <EmptyState title="Accounts aren’t ready yet">The app’s server needs an update to keep leads.</EmptyState>;
+  if (!list.data) return <EmptyState title="Accounts aren’t ready yet">Leads aren’t turned on yet. Ask whoever looks after the app.</EmptyState>;
   if (list.data.items.length === 0) return <EmptyState title="No accounts yet">Companies appear here once you add leads.</EmptyState>;
 
   const groups = new Map<string, Group>();

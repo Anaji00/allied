@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Lock, Pencil } from 'lucide-react';
 import { authFetch } from '@/lib/api';
+import { markStep } from '@/lib/firstday';
 import { cn } from '@/lib/utils';
 import { day, words } from '@/lib/format';
 
@@ -61,6 +62,7 @@ export function RecordFields({ kind, refId, title = 'Details' }: { kind: string;
     },
     onSuccess: (r) => {
       toast.success('Saved', { description: r.understood });
+      markStep('edit');
       setEditing(null);
       void client.invalidateQueries({ queryKey: ['record-fields', kind, refId] });
       void client.invalidateQueries({ queryKey: ['jobs'] });

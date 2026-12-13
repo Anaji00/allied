@@ -31,7 +31,7 @@ def api(auth_enforced):
 
 def _job(api):
     rfq = api("POST", "/create/rfq", json={"customer": CUSTOMER, "subject": f"Follow {TAG}{uuid.uuid4().hex[:3]}"})
-    return api("POST", f"/jobs/from-rfq/{rfq['id']}")["ref"]
+    return api("POST", f"/jobs/from-rfq/{rfq['id']}", role="MANAGER")["ref"]
 
 
 def test_follow_changed_since_seen_and_one_persons_marks_never_touch_another(api):

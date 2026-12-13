@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input';
 import { authFetch } from '@/lib/api';
 import type { Job } from './job-types';
+import { T } from '@/components/t';
 
 /**
  * Adds a shipment that belongs to this job. The shipment is tied to the job by its reference, "PO 9262",
@@ -111,7 +112,7 @@ export function AddJobShipment({ job }: { job: Job }) {
           </form>
           <DialogFooter>
             <Button variant="ghost" onClick={() => setOpen(false)}>
-              Cancel
+              <T>Cancel</T>
             </Button>
             <Button type="submit" form="job-shipment" disabled={add.isPending || !chosen}>
               {add.isPending && <Loader2 className="animate-spin" />}

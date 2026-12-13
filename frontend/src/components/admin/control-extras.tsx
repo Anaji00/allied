@@ -8,6 +8,7 @@ import { Field } from '@/components/data/filters';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
+import { InlineAiBar } from '@/components/ai/inline-ai-bar';
 import { useAuth } from '@/context/AuthContext';
 import { authFetch } from '@/lib/api';
 import { dateTime } from '@/lib/format';
@@ -161,6 +162,12 @@ export function MailTemplates() {
                 </Field>
                 <Field label="Message">
                   <Textarea rows={6} value={edit.body} onChange={(e) => setEdit({ ...edit, body: e.target.value })} />
+                  <InlineAiBar
+                    text={edit.body}
+                    onChange={(body) => setEdit({ ...edit, body })}
+                    onSubject={(subject) => setEdit({ ...edit, subject })}
+                    mode="email"
+                  />
                 </Field>
                 {(t.fields ?? []).length > 0 && (
                   <p className="text-xs text-muted-foreground">Fields you can use: {(t.fields ?? []).map((f) => `{${f}}`).join(', ')}</p>

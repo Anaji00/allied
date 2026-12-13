@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { authFetch } from '@/lib/api';
+import { T } from '@/components/t';
 
 import { useAiHealth, useMailSettings, type MailSettings as Settings } from './use-mail-ai';
 
@@ -114,7 +115,7 @@ function SettingsForm({ initial }: { initial: Settings }) {
       </Field>
       <div>
         <Button size="sm" disabled={save.isPending} onClick={() => save.mutate()}>
-          {save.isPending && <Loader2 className="animate-spin" />} Save
+          {save.isPending && <Loader2 className="animate-spin" />} <T>Save</T>
         </Button>
       </div>
     </section>

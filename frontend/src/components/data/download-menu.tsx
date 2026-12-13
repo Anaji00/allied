@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { authFetch } from '@/lib/api';
+import { useT } from '@/lib/language';
 import { cn } from '@/lib/utils';
 
 const FORMATS = [
@@ -41,13 +42,14 @@ async function save(path: string, format: string) {
  * Read-only: it only saves a copy of what the screen shows.
  */
 export function DownloadMenu({ list, className }: { list: string; className?: string }) {
+  const t = useT();
   const [busy, setBusy] = useState(false);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
           <Button variant="ghost" size="sm" className={cn(className)} disabled={busy} aria-label="Download">
-            {busy ? <Loader2 className="animate-spin" /> : <Download />} <span className="max-xl:sr-only">Download</span>
+            {busy ? <Loader2 className="animate-spin" /> : <Download />} <span className="max-xl:sr-only">{t('Download')}</span>
           </Button>
         }
       />

@@ -2,6 +2,7 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { Fold } from '@/components/data/fold';
+import { useAuth } from '@/context/AuthContext';
 import { authFetch } from '@/lib/api';
 import { dateTime } from '@/lib/format';
 
@@ -9,7 +10,9 @@ type Log = { count: number; items: { at: string; sentence: string; source?: stri
 
 /** What the app did on this job by itself: drafts written, alerts raised, automatic steps. Hidden until the server has the log. */
 export function AutomationLog({ jobRef }: { jobRef: string }) {
+  const { hasRole } = useAuth();
   const log = useQuery({
+    enabled: hasRole('OPERATOR'),
     queryKey: ['jobs', jobRef, 'automation'],
     queryFn: async (): Promise<Log | null> => {
       const res = await authFetch(`/api/v1/jobs/${encodeURIComponent(jobRef)}/automation?limit=20`, { cache: 'no-store' }).catch(

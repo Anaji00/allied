@@ -10,6 +10,7 @@ is unsure of goes to a person instead of changing the shipment.
 import re
 from datetime import date, datetime, timezone
 from typing import Any, Dict, List, Literal, Optional
+from sqlalchemy import func
 
 from pydantic import BaseModel, Field
 
@@ -382,3 +383,40 @@ def resolve_cleared(s: Dict[str, Any]) -> None:
 def is_forwarder(sender: str) -> bool:
     domains = {d.strip().lower().lstrip("@") for d in (settings.FORWARDER_DOMAINS or "").split(",") if d.strip()}
     return bool(domains) and (sender or "").lower().rsplit("@", 1)[-1] in domains
+
+
+def pickable_orders(q: str = "", limit: int = 20) -> List[Dict[str, Any]]:
+    """Orders a shipment can be tied to, for the "which order" picker: each with its vendor purchase orders. A shipment is tied to an order through its vendor PO: its reference is "PO <number>".
+    No money here. `q` matches the sales order number, the customer PO or the customer's name."""
+    from app.models.db_models import OrderDB
+
+    like = f"%{str(q or '').strip().casefold()}%"
+    with SessionLocal() as db:
+        query = db.query(OrderDB).filter(OrderDB.status.notin_(("CANCELLED", "VALIDATION_ERROR")))
+        if str(q or "").strip():
+            query = query.filter(func.lower(func.coalesce(OrderDB.sales_order_number, "") + " " + func.coalesce(OrderDB.customer_po_number, "") + " " + func.coalesce(OrderDB.customer_name, "")).like(like))
+        rows = list(query.order_by(OrderDB.id.desc()).limit(max(1, min(int(limit or 20), 50))))
+        return [{"sales_order_number": o.sales_order_number, "customer_po_number": o.customer_po_number, "customer": o.customer_name, "status": o.status,
+                 "vendor_pos": [{"vendor": v, "po_number": str(n), "reference": f"PO {n}"} for v, n in sorted((o.purchase_orders or {}).items())]} for o in rows]
+
+
+def reference_for_order(order: str, vendor: Optional[str] = None) -> str:
+    """The shipment reference ("PO 1234") for an order's vendor PO. An order with several vendors needs `vendor`; the error lists the choices."""
+    from app.models.db_models import OrderDB
+
+    so = str(order or "").strip().removeprefix("SO-")
+    with SessionLocal() as db:
+        o = db.query(OrderDB).filter(OrderDB.sales_order_number.in_([so, f"SO-{so}"])).first()
+        pos = dict(o.purchase_orders or {}) if o else {}
+    if o is None:
+        raise ValueError(f"There is no order {so[:40]}.")
+    if not pos:
+        raise ValueError(f"Order {so} has no vendor purchase order yet, so there is nothing to ship against.")
+    if vendor:
+        hit = next((n for v, n in pos.items() if str(v).strip().casefold() == str(vendor).strip().casefold()), None)
+        if hit is None:
+            raise ValueError(f"Order {so} has no purchase order for {str(vendor)[:60]}. It has: {', '.join(sorted(pos))}.")
+        return f"PO {hit}"
+    if len(pos) > 1:
+        raise ValueError(f"Order {so} has purchase orders to several vendors ({', '.join(sorted(pos))}). Say which vendor this shipment is from.")
+    return f"PO {next(iter(pos.values()))}"

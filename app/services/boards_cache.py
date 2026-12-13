@@ -61,7 +61,14 @@ def load() -> Dict[str, Dict[str, Any]]:
         boards = data.get("boards") if isinstance(data, dict) else None
         if not isinstance(boards, dict):
             return {}
-        return {str(k): v for k, v in boards.items() if isinstance(v, dict) and isinstance(v.get("items"), list) and isinstance(v.get("columns"), list)}
+        out = {}
+        for k, v in boards.items():
+            if isinstance(v, dict) and isinstance(v.get("items"), list) and isinstance(v.get("columns"), list):
+                v = dict(v)
+                v["items"] = [i for i in v["items"] if isinstance(i, dict)]               # a row that is not an object is dropped; the board still loads
+                v["columns"] = [c for c in v["columns"] if isinstance(c, dict)]
+                out[str(k)] = v
+        return out
     except Exception as exc:  # noqa: BLE001
         logger.warning(f"Could not read the saved boards copy: {exc}")
         return {}

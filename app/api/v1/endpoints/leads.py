@@ -139,7 +139,11 @@ def _call(fn, *a, **k):
 
 @router.get("", summary="My leads: {items, total, due_today}, best score first, account and contact names inline", response_model=LeadPage)
 def list_leads(status: str = "", owner: str = "", due: bool = False, q: str = "", limit: int = 200, offset: int = 0, _user: dict = Depends(require_operator)) -> Dict[str, Any]:
-    return _call(svc.list_leads, status, owner, due, q, limit, offset)
+    from app.services import row_rules
+
+    out = _call(svc.list_leads, status, owner, due, q, limit, offset)
+    row_rules.decorate("lead", out.get("items") if isinstance(out, dict) else None, _user)
+    return out
 
 
 @router.post("", summary="Add a lead, or many ({leads:[...]}). A duplicate (same email, or same company and name) is not added again", status_code=201)

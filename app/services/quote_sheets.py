@@ -3,6 +3,7 @@
 Stored in the existing landed_cost_sheets table (no migration): a quote sheet keeps its inputs, picks and approval in the `lines` JSON as {"kind": "quote_sheet", ...}. The prices are worked out from the inputs
 each time the sheet is read, until it is APPROVED; an approved sheet is frozen (what it showed when it was approved is stored), and only a manager or administrator can reopen it, with a written reason.
 Money is for people who may see it (approvers, managers, administrators); everyone else gets the item names and quantities with null where a figure would be (null, not removed, so the shapes hold)."""
+import threading
 import io
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -180,7 +181,8 @@ def view(sheet_id: int, user: Dict[str, Any]) -> Dict[str, Any]:
                "id": row.id, "job_id": row.job_id, "rfq_id": row.rfq_id, "vendor_quote_ref": row.vendor_quote_ref, "currency": "USD", "status": "APPROVED" if approved else "DRAFT", "note": body.get("note"),
                "created_by": row.created_by, "created_at": row.created_at.isoformat() if row.created_at else None, "items": items, "all_firm": calc["all_firm"], "ready_to_approve": bool(prices_ready and not approved),
                "approved_by": approved["by"] if approved else None, "approved_at": approved["at"] if approved else None, "notes": calc["notes"], "reminder": calc["reminder"],
-               "can_pick": qs.may_pick(user), "can_see_costs": see, "history": body.get("history", [])[-30:]}
+               "can_pick": qs.may_pick(user), "can_see_costs": see, "history": body.get("history", [])[-30:],
+               "version": version_of(body)}                                       # send it back with a single-item edit (PATCH /quote-sheets/{id}/items/{n}); it moves with every change
         if see:
             out.update(freight=calc["freight"], freight_basis=calc["freight_basis"], tax_percent=calc["tax_percent"], tariff_percent=calc["tariff_percent"], totals=calc["totals"],
                        rules={"tax_percent": calc["tax_percent"], "tariff_percent": calc["tariff_percent"], "multipliers": [o["multiplier"] for o in calc["totals"]["options"]]})
@@ -218,6 +220,67 @@ def update(sheet_id: int, data: Dict[str, Any], user: Dict[str, Any]) -> Dict[st
         _save(row, body, calc)
         db.commit()
     audit_log(action="QUOTE_SHEET_EDITED", resource_type="QUOTE_SHEET", resource_id=str(sheet_id), actor_email=user.get("email", ""), actor_role=user.get("role", ""), detail="cleared picks" if changed_prices else "")
+    return view(sheet_id, user)
+
+
+def version_of(body: Dict[str, Any]) -> str:
+    """The sheet's version: the number of entries in its history plus the time of the last one. Every change adds an entry, so a stale copy never matches."""
+    h = body.get("history") or []
+    return f"{len(h)}:{(h[-1] or {}).get('at', '') if h else ''}"
+
+
+_PATCH_FIELDS = ("weight", "freight_override", "freight_note", "quantity", "unit_cost", "description", "origin", "origin_note")
+_PATCH_MONEY = ("weight", "freight_override", "freight_note", "unit_cost", "origin", "origin_note")
+
+
+_item_lock = threading.RLock()
+
+
+def patch_item(sheet_id: int, item: Any, data: Dict[str, Any], user: Dict[str, Any]) -> Dict[str, Any]:
+    with _item_lock:                                       # the version check and the write are one step: two edits made from the same version cannot both win
+        return _patch_item(sheet_id, item, data, user)
+
+
+def _patch_item(sheet_id: int, item: Any, data: Dict[str, Any], user: Dict[str, Any]) -> Dict[str, Any]:
+    """Change ONE item of a draft sheet (weight, freight override and its note, quantity, unit cost, description, origin) and/or choose its markup (`markup`: {multiplier, price?, note?}).
+    A `version` (from the last view of the sheet) is required: missing is a 428, stale a 409, so nobody overwrites someone else's edit. The same rules as editing the whole sheet apply
+    (descriptions are scrubbed, an origin override needs a manager, an approved sheet is frozen); a person who may not see costs cannot change a cost figure; a markup is chosen only by an approver, and the
+    price floors (not below cost unless an administrator writes a reason, never above three times the option) are enforced in pick()."""
+    try:
+        n = int(item)
+    except (TypeError, ValueError):
+        raise QuoteError(422, "Say which item (its number).")
+    unknown = sorted(set(data) - set(_PATCH_FIELDS) - {"version", "markup"})
+    if unknown:
+        raise QuoteError(422, "These cannot be changed here: " + ", ".join(unknown[:6]) + ".")
+    with SessionLocal() as db:
+        row = _row(db, sheet_id)
+        body = _editable(row)
+        if not 1 <= n <= len(body["items"]):
+            raise QuoteError(404, "There is no such item on this sheet.")
+        if str(data.get("version") or "").strip() == "":
+            raise QuoteError(428, "Send the `version` of the sheet as you last saw it with your edit, so you never overwrite someone else's change.")
+        if str(data["version"]) != version_of(body):
+            raise QuoteError(409, "This sheet changed after you opened it. Refresh it and make your change again.")
+    fields = {k: data[k] for k in _PATCH_FIELDS if k in data}
+    long = [k for k, v in fields.items() if isinstance(v, str) and len(v) > 500]
+    if long:
+        raise QuoteError(422, f"The {long[0].replace('_', ' ')} is longer than 500 characters. Shorten it; nothing was saved.")
+    if not fields and not data.get("markup"):
+        raise QuoteError(422, "Send at least one thing to change.")
+    if fields:
+        if not qs.may_see(user) and any(k in _PATCH_MONEY for k in fields):
+            raise QuoteError(403, "Only people who may see costs can change a cost, weight, freight or origin.")
+        with SessionLocal() as db:
+            items = [dict(x) for x in _body(_row(db, sheet_id))["items"]]
+        for k, v in fields.items():
+            items[n - 1][k] = None if v in (None, "") else v
+        update(sheet_id, {"items": items}, user)
+    if data.get("markup"):
+        m = data["markup"]
+        if not isinstance(m, dict):
+            raise QuoteError(422, "markup is {multiplier, price?, note?}.")
+        return pick(sheet_id, n, m.get("multiplier"), user, m.get("price"), m.get("note"))
     return view(sheet_id, user)
 
 

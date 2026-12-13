@@ -66,7 +66,7 @@ export function ForwarderDigest() {
   if (!open)
     return (
       <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
-        Read the forwarder’s weekly update
+        Read the forwarder’s weekly list (a pasted table of many shipments)
       </Button>
     );
   return (

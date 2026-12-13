@@ -23,20 +23,28 @@ export function pct(value: unknown, digits = 1) {
   return value === null || value === undefined || Number.isNaN(n) ? '–' : `${n.toFixed(digits)}%`;
 }
 
-/** "29 Oct, 14:05" in the viewer's time zone. */
+/** "Oct 29, 2:05 PM" in the viewer's time zone. */
 export function dateTime(iso?: string | null) {
   if (!iso) return '–';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '–';
-  return d.toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: BUSINESS_TZ });
+  return d.toLocaleString('en-US', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: BUSINESS_TZ });
 }
 
+/** One date style everywhere: "Dec 8", with the year only when it is not this year. A plain calendar date ("2026-12-08") is read as that day. */
 export function date(iso?: string | null) {
   if (!iso) return '–';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) return day(iso);
   const d = new Date(iso);
-  return Number.isNaN(d.getTime())
-    ? '–'
-    : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric', timeZone: BUSINESS_TZ });
+  if (Number.isNaN(d.getTime())) return '–';
+  const thisYear = new Date().toLocaleDateString('en-US', { year: 'numeric', timeZone: BUSINESS_TZ });
+  const year = d.toLocaleDateString('en-US', { year: 'numeric', timeZone: BUSINESS_TZ });
+  return d.toLocaleDateString('en-US', {
+    day: 'numeric',
+    month: 'short',
+    year: year === thisYear ? undefined : 'numeric',
+    timeZone: BUSINESS_TZ,
+  });
 }
 
 /** "8m", "3h", "Yesterday", or a date: how long ago, for list rows. */
@@ -50,7 +58,7 @@ export function ago(iso?: string | null, now = Date.now()) {
   const hours = Math.round(mins / 60);
   if (hours < 24) return `${hours}h`;
   if (hours < 48) return 'Yesterday';
-  return new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', timeZone: BUSINESS_TZ });
+  return new Date(t).toLocaleDateString('en-US', { day: 'numeric', month: 'short', timeZone: BUSINESS_TZ });
 }
 
 /** SNAKE_CASE codes from the API, as words: "SAGE_ERROR" → "Sage error". */
@@ -73,7 +81,7 @@ export function day(value?: string | null, { weekday = false } = {}) {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
   const d = m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : new Date(value);
   if (Number.isNaN(d.getTime())) return value;
-  return d.toLocaleDateString(undefined, {
+  return d.toLocaleDateString('en-US', {
     weekday: weekday ? 'short' : undefined,
     month: 'short',
     day: 'numeric',
@@ -104,6 +112,13 @@ export function person(email?: string | null, me?: string | null) {
     .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
     .join(' ');
   return name || email;
+}
+
+/** Formats a PO reference cleanly without doubling "PO " (e.g. "PO-9921" -> "PO-9921", "OC-9925" -> "PO OC-9925"). */
+export function poLabel(num?: string | null) {
+  const s = (num ?? '').trim();
+  if (!s) return '';
+  return /^po[\s\-:#]/i.test(s) ? s : `PO ${s}`;
 }
 
 /** "3 milestones", "1 milestone". */
@@ -150,10 +165,14 @@ export function kindWord(code?: string | null) {
 
 export function plain(text?: string | null) {
   if (!text) return '';
+  // "soonest in -39 days" reads "39 days overdue"; "1 part(s)" reads "1 part".
+  text = text
+    .replace(/soonest in -(\d+) days?/gi, (_m, n) => `${n} ${Number(n) === 1 ? 'day' : 'days'} overdue`)
+    .replace(/(\d+) part\(s\)/g, (_m, n) => `${n} ${Number(n) === 1 ? 'part' : 'parts'}`);
   // A full date such as 2026-11-08 reads "Nov 8".
   text = text.replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g, (m, y, mo, d) => {
     const dt = new Date(Number(y), Number(mo) - 1, Number(d));
-    return Number.isNaN(dt.getTime()) ? m : dt.toLocaleDateString('en-CA', { month: 'short', day: 'numeric' });
+    return Number.isNaN(dt.getTime()) ? m : dt.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
   });
   if (/^[A-Z][A-Z0-9]*$/.test(text)) return KNOWN_CODES[text] ?? words(text);
   // A code standing alone between dots ("NEW · E2E test", "SYNCED_TO_SAGE · CAD 1640.00").

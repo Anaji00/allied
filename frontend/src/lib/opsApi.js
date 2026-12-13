@@ -32,14 +32,9 @@ export const addVendorJob = (data) => call('/vendors', { method: 'POST', json: d
 export const updateVendorJob = (id, data) => call(`/vendors/${id}`, { method: 'PATCH', json: data });
 
 export const fetchRfqs = (openOnly = true, mine = false) => call(`/rfqs?open_only=${openOnly}&mine=${mine}`);
-export const fetchRfq = (id) => call(`/rfqs/${encodeURIComponent(id)}`);
 export const addRfq = (data) => call('/rfqs', { method: 'POST', json: data });
 export const updateRfq = (id, data) => call(`/rfqs/${encodeURIComponent(id)}`, { method: 'PATCH', json: data });
 
-export const askAssistant = (messages) => call('/assistant/chat', { method: 'POST', json: { messages } });
-export const assistantLookup = (tool, args = {}) =>
-  call(`/assistant/lookup/${encodeURIComponent(tool)}`, { method: 'POST', json: { args } });
-// Every confirm carries the version of the draft as it is on the server now; a stale or missing one is refused.
 export const decideAssistantAction = async (id, confirm) => {
   let version;
   try {
@@ -50,4 +45,3 @@ export const decideAssistantAction = async (id, confirm) => {
   }
   return call(`/assistant/actions/${encodeURIComponent(id)}`, { method: 'POST', json: { confirm, ...(version ? { version } : {}) } });
 };
-export const fetchAssistantConnectors = () => call('/assistant/connectors');

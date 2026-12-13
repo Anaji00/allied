@@ -17,19 +17,15 @@ class PrefsError(Exception):
     pass
 
 
+@__import__("app.core.memo", fromlist=["scoped"]).scoped
 def counts(user: Dict[str, Any]) -> Dict[str, Any]:
-    """Unread alerts, mail needing action and drafts waiting for my OK: the same numbers as /my-day and /me/needs (one source), plus the badge number."""
-    from app.services import mail_log, my_day
-    from app.services.coordination import needs
+    """The numbers for the header and badges: the SAME set as GET /my-day `totals` and GET /chase `totals` (my_day.totals is the only place they are worked out)."""
+    from app.services import my_day
 
-    email = (user.get("email") or "").strip().lower()
-    n = needs.for_person(user)["counts"]
-    mail = len(mail_log.list_mail(needs_action=True, days=60, limit=200, mine=email)["mail"]) if email else 0
-    alerts, drafts = int(n.get("alerts", 0)), int(n.get("drafts", 0))
-    from app.services.assistant import agent
-
-    email_drafts = sum(1 for d in agent.pending(user) if d.get("tool") == "send_email")
-    return {"alerts_unread": alerts, "mail_needing_action": mail, "drafts_waiting": drafts, "email_drafts_waiting": email_drafts, "total": alerts + mail + drafts, "need_action": my_day.items(user)["need_action"]}
+    t = my_day.totals(user)
+    return {"alerts_unread": t["alerts_unread"], "mail_needing_action": t["mail_needing_action"], "drafts_waiting": t["drafts_waiting"], "email_drafts_waiting": t["email_drafts_waiting"], "total": t["total"],
+            "need_action": t["need_you"], "need_you": t["need_you"], "waiting_others": t["waiting_others"], "totals": t,
+            "ready": t.get("ready", True), "loading": t.get("loading", False), "scanning": t.get("scanning", False)}
 
 
 def get_prefs(email: str) -> Dict[str, Any]:

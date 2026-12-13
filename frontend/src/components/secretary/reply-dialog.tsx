@@ -10,7 +10,9 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { ToneBadge } from '@/components/data/tone-badge';
 import { Field } from '@/components/data/filters';
+import { InlineAiBar } from '@/components/ai/inline-ai-bar';
 import { editDraft } from '@/lib/assistant-api';
+import { T } from '@/components/t';
 
 export type Draft = {
   source: 'rule' | 'ai' | 'template';
@@ -20,6 +22,13 @@ export type Draft = {
   body: string;
   action_id?: string | number | null;
   note?: string | null;
+  /** What the mail is about, when a person confirmed it or the mail names it. Lets the writing tools add the order status or ask for what is missing. */
+  related?: {
+    job_id?: number | string | null;
+    job_ref?: string | null;
+    rfq_id?: number | string | null;
+    rfq_number?: string | null;
+  } | null;
 };
 
 const SOURCE: Record<Draft['source'], string> = {
@@ -86,6 +95,14 @@ export function ReplyDialog({ draft, onClose }: { draft: Draft | null; onClose: 
                   </Field>
                   <Field label="Message">
                     <Textarea rows={7} value={body} onChange={(e) => setBody(e.target.value)} />
+                    <InlineAiBar
+                      text={body}
+                      onChange={setBody}
+                      onSubject={setSubject}
+                      mode="email"
+                      recipient={draft.to}
+                      audience="customer"
+                    />
                   </Field>
                 </>
               ) : (
@@ -99,11 +116,11 @@ export function ReplyDialog({ draft, onClose }: { draft: Draft | null; onClose: 
             </div>
             <DialogFooter>
               <Button variant="ghost" onClick={onClose}>
-                Close
+                <T>Close</T>
               </Button>
               {canEdit && dirty && (
                 <Button variant="outline" disabled={saving} onClick={() => void save()}>
-                  {saving && <Loader2 className="animate-spin" />} Save changes
+                  {saving && <Loader2 className="animate-spin" />} <T>Save changes</T>
                 </Button>
               )}
               <Link href="/secretary/mail?filter=drafts" className={buttonVariants()}>

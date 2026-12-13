@@ -29,7 +29,7 @@ def note_limit(retry_after: float = 0.0, reason: str = "") -> float:
     global _until, _until_wall, _strikes, _reason
     with _lock:
         _strikes += 1
-        wait = min(MAX_WAIT, max(float(retry_after or 0.0), MIN_WAIT * (2 ** (_strikes - 1))))
+        wait = min(MAX_WAIT, max(float(retry_after or 0.0), MIN_WAIT * (2 ** min(_strikes - 1, 30))))
         now = time.monotonic()
         if now + wait > _until:
             _until = now + wait

@@ -19,8 +19,17 @@ class Message(BaseModel):
     content: str = Field(..., max_length=8000)
 
 
+class ScreenContext(BaseModel):
+    """What the Ask box is looking at: the page, the record on it, and the list filters. A hint to the assistant, never a permission."""
+    page: str = Field("", max_length=40, description="job, rfq, po, vendor_job, shipment, order, lead, company, inbox, today (other words are accepted as 'other')")
+    ref: str = Field("", max_length=60, description="The record's reference, e.g. J-12, RFQ-0042, PO-9248")
+    id: Optional[int] = Field(None, ge=0, description="The record's numeric id, when the screen has no reference")
+    filters: Dict[str, Any] = Field(default_factory=dict, description="Up to 8 list filters, e.g. {status: late, vendor: HELEN}")
+
+
 class ChatIn(BaseModel):
     messages: List[Message] = Field(..., min_length=1, max_length=40)
+    context: Optional[ScreenContext] = None
 
 
 def _fail(exc: Exception):
@@ -43,9 +52,16 @@ def _fail(exc: Exception):
 @router.post("/chat", summary="Ask the assistant; changes come back as proposals to confirm")
 def chat(body: ChatIn, user: dict = Depends(require_viewer)) -> Dict[str, Any]:
     try:
-        return agent.chat([m.model_dump() for m in body.messages], user)
+        return agent.chat([m.model_dump() for m in body.messages], user, context=body.context.model_dump() if body.context else None)
     except Exception as exc:  # noqa: BLE001
         _fail(exc)
+
+
+@router.get("/suggestions", summary="Three prompts to offer on this screen, for this person's role (no money prompts for operators, no drafts for viewers)")
+def suggestions(page: str = "", ref: str = "", user: dict = Depends(require_viewer)) -> Dict[str, Any]:
+    from app.services.assistant import screen
+
+    return screen.suggestions(user, page, ref)
 
 
 def _plain_error(exc: Exception) -> str:
@@ -72,10 +88,11 @@ def chat_stream(body: ChatIn, user: dict = Depends(require_viewer)):
 
     events: "queue.Queue" = queue.Queue()
     messages = [m.model_dump() for m in body.messages]
+    context = body.context.model_dump() if body.context else None
 
     def work() -> None:
         try:
-            events.put({"type": "done", **agent.chat(messages, user, progress=lambda t: events.put({"type": "step", "text": t}))})
+            events.put({"type": "done", **agent.chat(messages, user, progress=lambda t: events.put({"type": "step", "text": t}), context=context)})
         except Exception as exc:  # noqa: BLE001 - told to the person in plain words
             if not isinstance(exc, (AIUnavailableError, LookupError, ValueError, PermissionError)):
                 logger.warning(f"Assistant stream failed: {type(exc).__name__}: {exc}")

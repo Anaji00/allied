@@ -173,8 +173,8 @@ def transcribe(
 
 
 async def _caller(request: Request) -> Dict[str, Any]:
-    """Staff (bearer token) or the phone system (?token= matching PHONE_WEBHOOK_TOKEN)."""
-    token = request.query_params.get("token", "")
+    """Staff (bearer token) or the phone system (X-Phone-Token header, or ?token=, matching PHONE_WEBHOOK_TOKEN). The header keeps the token out of access logs."""
+    token = request.headers.get("x-phone-token", "") or request.query_params.get("token", "")
     expected = settings.PHONE_WEBHOOK_TOKEN
     if expected and token and hmac.compare_digest(token.encode(), expected.encode()):
         return {"email": "phone-system", "role": "SYSTEM"}

@@ -14,9 +14,12 @@ import { Input } from '@/components/ui/input';
 import { Kbd } from '@/components/ui/kbd';
 import { SavedViews } from '@/components/data/saved-views';
 import { DownloadMenu } from '@/components/data/download-menu';
+import { useQueryClient } from '@tanstack/react-query';
+import { RowActions, useServerRowActions, withNext } from '@/components/data/row-actions';
 import { useAuth } from '@/context/AuthContext';
 import { useMediaQuery } from '@/hooks/use-media-query';
 import { useListNav } from '@/hooks/use-list-nav';
+import { useLetterKeys } from '@/hooks/use-letter-keys';
 import { day, isoDay, person } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { AddShipmentDialog, ForwarderEmailDialog } from './shipment-forms';
@@ -96,9 +99,12 @@ export function ShipmentsView() {
 
   const open = (s?: Shipment) => void setId(s ? s.id : null);
   useListNav(rows, index, open);
-  useHotkeys('slash', () => searchRef.current?.focus(), { preventDefault: true });
-  useHotkeys('n', () => canEdit && setAdding(true), [canEdit]);
+  const [keysOn] = useLetterKeys();
+  useHotkeys('slash', () => searchRef.current?.focus(), { preventDefault: true, enabled: keysOn }, [keysOn]);
+  useHotkeys('n', () => canEdit && setAdding(true), { enabled: keysOn }, [canEdit, keysOn]);
 
+  const client = useQueryClient();
+  const serverActions = useServerRowActions(() => void client.invalidateQueries({ queryKey: ['shipments'] }));
   const columns = col.columns([
     col.display({
       id: 'shipment',
@@ -162,6 +168,22 @@ export function ShipmentsView() {
       cell: (c) =>
         c.row.original.owner_name || person(c.getValue(), employeeEmail) || <span className="text-muted-foreground">Not assigned</span>,
     }),
+    col.display({
+      id: 'next',
+      header: () => <span className="sr-only">Next step</span>,
+      meta: { align: 'right' },
+      cell: (c) => {
+        const s = c.row.original;
+        const list = serverActions(withNext(s), String(s.id), () => open(s));
+        return (
+          <RowActions
+            rowLabel={identifier(s)}
+            main={list[0] ?? null}
+            more={[...list.slice(1), { label: 'Open details', onClick: () => open(s) }]}
+          />
+        );
+      },
+    }),
   ]);
 
   return (
@@ -205,7 +227,7 @@ export function ShipmentsView() {
           {canEdit && (
             <div className="ml-1 flex gap-2">
               <Button variant="outline" size="sm" onClick={() => setReading(true)}>
-                <Mail /> Read one forwarder email
+                <Mail /> Read one forwarder message
               </Button>
               <Button size="sm" onClick={() => setAdding(true)}>
                 <Plus /> Add shipment <Kbd className="bg-transparent text-current opacity-60">N</Kbd>

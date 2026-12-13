@@ -70,15 +70,33 @@ def test_a_manager_adds_viewers_and_operators_only_and_an_admin_row_needs_an_adm
     assert [p["role"] for p in adm["new"]] == ["VIEWER", "OPERATOR", "MANAGER", "ADMIN"]
 
 
-def test_more_than_two_administrators_is_warned_about(client):
+def test_more_administrators_than_the_expected_count_is_warned_about(client, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "EXPECTED_ADMIN_COUNT", 2)
+    monkeypatch.setattr(settings, "EXPECTED_ADMIN_NAMES", "Athish and Doug")
     t = uuid.uuid4().hex[:6]
     with SessionLocal() as db:
         n_admins = db.query(UserDB).filter(UserDB.role == "ADMIN", UserDB.is_active.is_(True)).count()
     text = "\n".join(f"Admin {i},ad{i}-{t}@alliedweldingsystems.com,admin" for i in range(3))
     pre = _post(client, text).json()
-    assert pre["admins_after"] == n_admins + 3 and pre["warnings"] and "expects 2" in pre["warnings"][0]
+    assert pre["admins_after"] == n_admins + 3 and pre["warnings"] and "expects 2 (Athish and Doug)" in pre["warnings"][0]
     one = _post(client, f"Solo,solo-{t}@alliedweldingsystems.com,viewer").json()
     assert one["warnings"] == [] or one["admins_after"] > 2
+
+
+def test_the_default_expected_admin_count_is_three_with_karissa_and_the_names_are_a_setting(client, monkeypatch):
+    from app.config import settings
+
+    assert settings.EXPECTED_ADMIN_COUNT == 3 and "Karissa" in settings.EXPECTED_ADMIN_NAMES
+    monkeypatch.setattr(settings, "EXPECTED_ADMIN_COUNT", 1000)
+    t = uuid.uuid4().hex[:6]
+    pre = _post(client, f"Admin X,adx-{t}@alliedweldingsystems.com,admin").json()
+    assert pre["warnings"] == []
+    monkeypatch.setattr(settings, "EXPECTED_ADMIN_COUNT", 1)
+    monkeypatch.setattr(settings, "EXPECTED_ADMIN_NAMES", "")
+    pre = _post(client, f"Admin Y,ady-{t}@alliedweldingsystems.com,admin").json()
+    assert pre["warnings"] and "expects 1." in pre["warnings"][0]
 
 
 def test_loose_lines_and_empty_input(client):

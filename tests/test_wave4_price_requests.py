@@ -60,7 +60,7 @@ def test_one_draft_per_vendor_with_the_items_and_no_customer_name_and_nothing_se
         row = db.get(AssistantActionDB, out["drafted"][0]["action_id"])
         assert row.status == "PENDING" and row.args["_audience"] == "vendor"
         body = row.args["body"]
-        assert "Liner plate 10mm" in body and "20 x" in body and CUSTOMER not in body and "Please price both lots." in body and "SHIPPING INSTRUCTIONS" not in body
+        assert "Liner plate 10mm" in body and "20 x" in body and CUSTOMER not in body and "Please price both lots." in body and "SHIPPING INSTRUCTIONS" in body and "Mark every package with our PO number" in body
 
 
 def test_a_note_that_names_the_customer_is_refused_per_vendor_and_the_rest_continue(master):
@@ -70,10 +70,23 @@ def test_a_note_that_names_the_customer_is_refused_per_vendor_and_the_rest_conti
     assert out["drafted"] == [] and out["skipped"] and "customer" in out["skipped"][0]["reason"].lower()
 
 
-def test_no_items_or_no_vendors_is_a_plain_refusal():
+def test_no_item_lines_builds_one_line_from_the_request_text_or_says_needs_items(master):
     j, r, tag = _job(items=[])
-    with pytest.raises(ValueError):
-        vpr.drafts(j["ref"], [{"vendor": "A", "email": "a@b.test"}], "", BOSS)
+    master["alpha"] = f"q@alpha-{tag}.test"
+    out = vpr.drafts(j["ref"], [{"vendor": "Alpha", "email": ""}], "", BOSS)                      # the request has a subject ("liner plates"): used as one line the person can read
+    assert out["items_from"] == "request_text" and len(out["drafted"]) == 1
+    from app.core.database import SessionLocal
+    from app.models.db_models import RfqDB
+
+    with SessionLocal() as db:
+        row = db.get(RfqDB, r["id"])
+        row.subject, row.summary = "", None
+        from app.models.db_models import JobDB
+
+        db.query(JobDB).filter(JobDB.ref == j["ref"]).update({JobDB.title: ""})
+        db.commit()
+    bare = vpr.drafts(j["ref"], [{"vendor": "Alpha", "email": ""}], "", BOSS)
+    assert bare["needs_items"] is True and bare["drafted"] == [] and bare["add_items"]["method"] == "PATCH" and bare["add_items"]["path"].endswith(r["number"])
     with pytest.raises(ValueError):
         vpr.drafts(j["ref"], [], "", BOSS)
 
@@ -92,10 +105,12 @@ def test_the_address_must_be_the_one_on_file_and_a_note_with_figures_is_refused(
 
 def test_the_shipping_template_is_added_only_when_the_owners_file_exists(tmp_path, monkeypatch, master):
     monkeypatch.setattr(settings, "DB_DIR", tmp_path)
-    assert vpr.shipping_template()["present"] is False and "No shipping-instructions template" in vpr.shipping_template()["note"]
+    d = vpr.shipping_template()
+    assert d["present"] is True and d["is_default"] is True and d["source"] == "default" and "Generic default" in d["note"] and "PO number" in d["text"]
     (tmp_path / "templates").mkdir()
     (tmp_path / "templates" / vpr.TEMPLATE_NAME).write_text("Ship FOB the port. Mark nothing.", encoding="utf-8")
-    assert vpr.shipping_template()["present"] is True
+    owner = vpr.shipping_template()
+    assert owner["present"] is True and owner["is_default"] is False and owner["source"] == "owner_file" and owner["text"].startswith("Ship FOB")
     j, r, tag = _make()
     master["alpha"] = f"q@alpha-{tag}.test"
     out = vpr.drafts(j["ref"], [{"vendor": "Alpha", "email": f"q@alpha-{tag}.test"}], "", BOSS)

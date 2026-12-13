@@ -99,7 +99,8 @@ export function useBoard(boardId: string | null, hideDone: boolean) {
 }
 
 /** Black or white text, whichever reads better on a monday label colour. */
-export function inkOn(hex: string) {
+export function inkOn(hex: unknown) {
+  if (typeof hex !== 'string') return undefined;
   const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
   if (!m) return undefined;
   const n = parseInt(m[1], 16);

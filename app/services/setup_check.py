@@ -1,11 +1,29 @@
 """The "set these first" list: the few settings that must be right, what stops working while each is blank, and how to fix it.
 Reports only whether something is set, never its value, so no secret ever leaves this module."""
 
+import re as _re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List
 
 from app.config import settings
 from app.services.coordination import notify
+
+
+_APPROVER = _re.compile(r"[^@\s<>;]+@[^@\s<>;]*\.[^@\s<>;.]+")
+
+
+def _this_computer_only(url: object) -> bool:
+    """True for a blank address or one only this computer can open (localhost, 127.x, [::1], 0.0.0.0, in any case, with or without a port, path or trailing blanks)."""
+    from urllib.parse import urlsplit
+
+    u = str(url or "").strip().lower()
+    if not u:
+        return True
+    try:
+        host = (urlsplit(u if "//" in u else "//" + u).hostname or "")
+    except ValueError:
+        return True
+    return host in ("localhost", "0.0.0.0", "::1", "") or host.endswith(".localhost") or host.startswith("127.")
 
 
 def _has(name: str) -> bool:
@@ -15,6 +33,11 @@ def _has(name: str) -> bool:
 
 def _item(key: str, level: str, label: str, ok: bool, stops: str, fix: str) -> Dict[str, Any]:
     return {"key": key, "level": level, "label": label, "ok": bool(ok), "if_blank": stops, "how_to_fix": fix}
+
+
+def _monday_webhooks_on() -> bool:
+    """monday webhooks count as on when the Orders or RFQ board is connected for live reads and the app is not just simulating."""
+    return bool(_has("MONDAY_API_KEY") and not settings.MONDAY_SIMULATION_MODE)
 
 
 def _backups_ok() -> bool:
@@ -81,6 +104,14 @@ def checklist() -> Dict[str, Any]:
         _item("live_mode", "recommended", "Running as Test, not Live (APP_ENV is not production)", settings.is_production,
               "The System page says \"Test\" and the app does not insist on real secrets: the shipped default passwords and signing key are accepted, so anyone who knows them could sign in.",
               "When the real secrets are set (JWT_SECRET_KEY, SECRET_KEY and ADMIN_PASSWORD), set APP_ENV=production: the System page then says \"Live\" and the app refuses to start with default secrets."),
+        _item("admin_password", "needed", "Administrator password is not the shipped one", "ADMIN_PASSWORD" not in settings.insecure_secrets() and len(settings.ADMIN_PASSWORD or "") >= 12,
+              "The administrator sign-in uses a password that is in the code and in the example settings: anyone who has read them can sign in as administrator.", "Set ADMIN_PASSWORD to a long private password (12 characters or more) and restart."),
+        _item("quick_link_key", "needed", "Phone approval links have their own signing key", _has("QUICK_LINK_KEY"),
+              "Approve-from-phone links are signed with the general sign-in key, so one leaked key forges both.", "Set QUICK_LINK_KEY to a separate long random value (links already sent keep working until they lapse)."),
+        _item("webhook_secret", "needed", "monday webhooks are signed", bool(settings.MONDAY_WEBHOOK_SECRET or settings.MONDAY_WEBHOOK_TOKEN) or not _monday_webhooks_on(),
+              "monday events are refused (production) or accepted from anyone who knows the address (test).", "Set MONDAY_WEBHOOK_TOKEN (a long random value in the webhook URL) or MONDAY_WEBHOOK_SECRET (the monday app's signing secret)."),
+        _item("public_not_test", "needed", "The app is not public while still in Test mode", not (settings.PUBLIC_FUNNEL and not settings.is_production),
+              "RED: the app is reachable from the internet (PUBLIC_FUNNEL) but APP_ENV is not production, so shipped default secrets are accepted and anyone could sign in.", "Set APP_ENV=production with real secrets, or stop the public Funnel and use the private tailnet address only."),
         _item("lead_search", "recommended", "People search on LinkedIn is switched off", not settings.LEAD_WEB_SEARCH,
               "The optional lead search scrapes personal profiles through a search engine; that may not fit LinkedIn's terms and exposes personal data.", "Leave LEAD_WEB_SEARCH off; add leads by hand or import a CSV. Only the owner should turn it on, after checking the terms."),
         _item("ai_local_only", "recommended", "AI is off (AI_LOCAL_ONLY): templates and rules only", not settings.AI_LOCAL_ONLY,
@@ -89,7 +120,7 @@ def checklist() -> Dict[str, Any]:
               "A tab that still holds the previous sign-in token after the window ends all of that person's sessions.", "Leave REFRESH_GRACE_SECONDS at 600 (the default) or more."),
         _item("ai_zdr", "recommended", "AI reads mail text: zero data retention not confirmed", bool(settings.ALLIED_GROQ_ZDR_CONFIRMED),
               "Mail text sent to the AI may be kept by the provider under its default terms.", "The owner turns on Zero Data Retention in the Groq console (Data Controls), then sets ALLIED_GROQ_ZDR_CONFIRMED=true. The app cannot check this itself."),
-        _item("app_address", "recommended", "App address people can open", settings.APP_BASE_URL not in ("", "http://localhost:3000"),
+        _item("app_address", "recommended", "App address people can open", not _this_computer_only(settings.APP_BASE_URL),
               "Links in alerts and approve-from-phone buttons point at this computer only.", "Set APP_BASE_URL to the address phones can reach."),
         _item("backups", "needed", "Database backups are running", _backups_ok(),
               "A broken disk or a bad update could lose everything, with no copy to go back to.", "Leave BACKUP_ENABLED on; check System > Backups, or run one now."),
@@ -98,7 +129,7 @@ def checklist() -> Dict[str, Any]:
         _replica_item(),
         _item("vendor_default_owner", "recommended", "Default owner for vendor jobs (Athish or Doug)", _has("VENDOR_DEFAULT_OWNER_EMAILS"),
               "A late vendor order with no owner on the board names nobody: its drafts go to the reviewers with no person named.", "Set VENDOR_DEFAULT_OWNER_EMAILS to the email of the person who should own vendor jobs nobody has claimed (more than one may be listed; the first is named)."),
-        _item("engineer_approvers", "needed", "Engineers who can approve Gate 1 & Gate 2", any("@" in e and "." in e.rsplit("@", 1)[-1] for e in str(settings.ENGINEER_APPROVERS or "").split(",")),
+        _item("engineer_approvers", "needed", "Engineers who can approve Gate 1 & Gate 2", any(_APPROVER.fullmatch(e.strip()) for e in str(settings.ENGINEER_APPROVERS or "").split(",")),
               "Nobody can approve vendor shop drawings (Gate 1) or finished-goods photos (Gate 2).", "Set ENGINEER_APPROVERS to the comma-separated work emails of the engineers who may approve gates."),
         _item("nudge_senders", "recommended", "Who may send nudges and milestone blasts", _has("NUDGE_SENDERS"),
               "Only administrators can send nudges and milestone blasts.", "Set NUDGE_SENDERS to the comma-separated emails of staff allowed to send nudges."),

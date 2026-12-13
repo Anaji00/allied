@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ChevronRight } from 'lucide-react';
+import { useAuth } from '@/context/AuthContext';
 import { authFetch } from '@/lib/api';
 import { dateTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -20,7 +21,9 @@ const RANGES: [string, string][] = [
 export function SinceStrip({ kind, refId }: { kind: 'job' | 'board'; refId: string }) {
   const [open, setOpen] = useState(false);
   const [range, setRange] = useState('yesterday');
+  const { hasRole } = useAuth();
   const q = useQuery({
+    enabled: hasRole('OPERATOR'),
     queryKey: ['since', kind, refId, range],
     queryFn: async (): Promise<Since | null> => {
       const res = await authFetch(`/api/v1/since?kind=${kind}&ref=${encodeURIComponent(refId)}&since=${encodeURIComponent(range)}`, {

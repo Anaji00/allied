@@ -357,7 +357,8 @@ def test_make_a_job_twice_by_one_person_and_a_concurrent_pair_make_one(monkeypat
 def test_make_a_job_from_an_item_that_is_not_on_the_board_is_a_404_and_the_board_listing_includes_jobs(api, monkeypatch, drop_projects):
     pid = _projects(monkeypatch, ["Some item"])
     drop_projects.append(pid)
-    assert api("POST", "/board-edit/jobs/from-monday/424242", "OPERATOR").status_code == 404
+    assert api("POST", "/board-edit/jobs/from-monday/424242", "MANAGER").status_code == 404
+    assert api("POST", "/board-edit/jobs/from-monday/424242", "OPERATOR").status_code == 403
     assert api("POST", "/board-edit/jobs/from-monday/9000", "VIEWER").status_code == 403
     assert api("GET", "/board-edit/boards", "VIEWER").status_code == 200
     r = api("GET", "/board-edit/boards/jobs/items", "VIEWER")

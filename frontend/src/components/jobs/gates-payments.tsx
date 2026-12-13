@@ -15,6 +15,7 @@ import { authFetch } from '@/lib/api';
 import { dateTime, localIso, moneyOrig } from '@/lib/format';
 import { PaymentCopyButton } from './po-extras';
 import type { Job } from './job-types';
+import { T } from '@/components/t';
 
 async function call<T>(path: string, method = 'GET', body?: unknown): Promise<T | null> {
   const res = await authFetch(`/api/v1${path}`, {
@@ -55,8 +56,8 @@ type Gates = {
   history?: { at?: string; gate?: number; status?: string; by?: string; note?: string; reason?: string }[];
 };
 const GATE = [
-  ['1', 'Gate 1: the vendor’s shop drawing'],
-  ['2', 'Gate 2: measurement photos'],
+  ['1', 'Check 1: the vendor’s shop drawing'],
+  ['2', 'Check 2: the measurement photos'],
 ] as const;
 
 /** The two checks before production: an engineer approves the vendor’s drawing, then the measurement photos. The server says who may do what. */
@@ -99,12 +100,16 @@ export function GatesCard({ job }: { job: Job }) {
   const g = q.data;
   const word = (s?: GateState) => s?.status_word ?? 'Not asked yet';
   return (
-    <Fold id="job-gates" title="Production gates" summary={GATE.map(([n]) => `${n}: ${word(g.status[n])}`).join(' · ')} defaultOpen>
+    <Fold id="job-gates" title="Engineer checks" summary={GATE.map(([n]) => `${n}: ${word(g.status[n])}`).join(' · ')} defaultOpen>
       <div className="grid gap-3 text-[13px]">
+        <p className="text-xs text-muted-foreground">
+          Two sign-offs by a named engineer. Check 1 is the vendor’s shop drawing. Check 2 is the photos of the finished part. The job
+          cannot move on until each is approved.
+        </p>
         {(g.needs_approver_set ?? g.approvers_set === false) && (
           <p role="alert" className="rounded-md border border-warn bg-warn-soft px-3 py-2 text-warn">
-            No approving engineers are set up yet, so nobody can approve a gate. Ask an administrator to add the approving engineers in
-            System setup.
+            No approving engineers are set up yet, so nobody can approve an engineer check. Ask an administrator to add the approving
+            engineers in System setup.
           </p>
         )}
         {GATE.map(([n, title]) => {
@@ -125,7 +130,7 @@ export function GatesCard({ job }: { job: Job }) {
                 <div className="flex flex-wrap items-center gap-2">
                   <Input value={note} onChange={(e) => setNote(e.target.value)} placeholder="A note (optional)" className="h-8 w-64" />
                   <Button size="sm" disabled={act.isPending} onClick={() => act.mutate({ kind: 'approve', gate: n, id: s.id })}>
-                    Approve
+                    <T>Approve</T>
                   </Button>
                   <Button
                     size="sm"
@@ -172,7 +177,7 @@ export function GatesCard({ job }: { job: Job }) {
                     setOverride(n);
                   }}
                 >
-                  Pass this gate without an engineer (manager)
+                  Skip this engineer check (manager)
                 </button>
               )}
             </div>
@@ -202,7 +207,7 @@ export function GatesCard({ job }: { job: Job }) {
             <Textarea rows={3} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="The reason" />
             <DialogFooter>
               <Button variant="ghost" onClick={() => setRevoking(null)}>
-                Cancel
+                <T>Cancel</T>
               </Button>
               <Button
                 disabled={reason.trim().length < 8 || act.isPending}
@@ -224,7 +229,7 @@ export function GatesCard({ job }: { job: Job }) {
             <Textarea rows={3} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="The reason" />
             <DialogFooter>
               <Button variant="ghost" onClick={() => setOverride(null)}>
-                Cancel
+                <T>Cancel</T>
               </Button>
               <Button disabled={reason.trim().length < 8 || act.isPending} onClick={() => act.mutate({ kind: 'override', gate: override })}>
                 Pass the gate
@@ -263,12 +268,12 @@ type Schedule = {
 const TRIGGER: Record<string, string> = {
   PO_ISSUED: 'when the PO is issued',
   PROFORMA: 'on the proforma invoice',
-  GATE2_APPROVED: 'when Gate 2 is approved',
+  GATE2_APPROVED: 'when the engineer approves check 2',
   DELIVERY_CONFIRMED: 'when delivery is confirmed',
   CUSTOM: 'on a date you set',
 };
 
-function RecordPayment({ tranche, currency, onClose }: { tranche: Tranche; currency?: string; onClose: () => void }) {
+export function RecordPayment({ tranche, currency, onClose }: { tranche: Tranche; currency?: string; onClose: () => void }) {
   const client = useQueryClient();
   const [form, setForm] = useState({
     paid_on: localIso(new Date()),
@@ -358,7 +363,7 @@ function RecordPayment({ tranche, currency, onClose }: { tranche: Tranche; curre
         </div>
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>
-            Cancel
+            <T>Cancel</T>
           </Button>
           <Button disabled={!form.paid_on || !form.reference.trim() || save.isPending} onClick={() => save.mutate()}>
             {save.isPending && <Loader2 className="animate-spin" />}

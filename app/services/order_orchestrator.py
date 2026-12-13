@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from app.core.clock import business_today
 from app.config import settings
-from app.core.exceptions import DualSidedTransactionError
+from app.core.exceptions import DualSidedTransactionError, EntityNotFoundError
 from app.core.logging import logger
 from app.models.orders import (
     CustomerDetails,
@@ -234,7 +234,11 @@ class OrderOrchestrator:
         # here for the first; it then finds the order already committed and returns that.
         # Keyed by the matched customer, as the duplicate check is, so two spellings of one
         # customer ("Owens Corning", "Owens Corning Insulation") share the lock.
-        matched, _ = self.entity_matcher.match_customer(request.customer_name)
+        try:
+            matched, _ = self.entity_matcher.match_customer(request.customer_name)
+        except EntityNotFoundError:
+            # The customer is checked first and named in plain words, so the message never reads like a part-catalog problem.
+            raise EntityNotFoundError(f"{str(request.customer_name).strip()[:120]} isn't on the customer list; add them first.", details={"query": request.customer_name, "kind": "customer"})
         with keyed_lock("customer-po", f"{matched.get('customer_id') or request.customer_name}|{request.customer_po_number}"):
             return self._process(request, pulse_id, actor_email, board_id)
 
@@ -353,6 +357,11 @@ class OrderOrchestrator:
         facility, currency = self.resolve_facility_and_currency(
             shipping_details.shipping_address, list(vendor_partition.keys())
         )
+        said = str(getattr(request, "currency", None) or "").strip().upper()
+        if said:
+            if said not in settings.SUPPORTED_CURRENCIES:
+                raise DualSidedTransactionError(f"Currency {said[:8]} is not supported here. Use one of: {', '.join(settings.SUPPORTED_CURRENCIES)}.")
+            currency = said
 
         master_order = MasterOrder(
             order_id=order_id,

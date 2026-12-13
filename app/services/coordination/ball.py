@@ -57,6 +57,12 @@ def _name(email_or_text: Optional[str]) -> str:
     return email_or_text or ""
 
 
+def _who(v: Dict[str, Any]) -> str:
+    """"Helen, a vendor", or just "us" when nobody is named: never ", us"."""
+    name, label = str(v.get("ball_name") or "").strip(), str(v.get("ball_label") or "").strip()
+    return f"{name}, {label}" if name and label else (name or label or "someone")
+
+
 def _local_date(at: Optional[datetime]) -> Optional[str]:
     """The calendar day in the business's own time zone (YYYY-MM-DD), so a screen shows the same day everywhere: the UTC date can be a day ahead of the shop's evening."""
     at = _aware(at)
@@ -174,13 +180,13 @@ def set_ball(item_type: str, item_ref: str, user: Dict[str, Any], ball_with: Opt
     if moved:
         _announce(item_type, ref, user, out)
         audit_log("BALL_MOVED", "item_ball", f"{item_type}:{ref}", actor_email=me, actor_role=user.get("role", ""),
-                  detail=f"to {out['ball_label']}: {out['ball_name']}")
+                  detail=f"to {out['ball_label']}" + (f": {out['ball_name']}" if out["ball_name"] else ""))
     return out
 
 
 def _announce(item_type: str, ref: str, user: Dict[str, Any], v: Dict[str, Any]) -> None:
     """A line in the item's thread; naming the person who now has the ball alerts them."""
-    text = f"Ball is now with {v['ball_name']}, {v['ball_label']}" + (f": {v['note']}" if v["note"] else "") + \
+    text = f"Ball is now with {_who(v)}" + (f": {v['note']}" if v["note"] else "") + \
            (f". Due {v['due_at']}." if v["due_at"] else ".")
     named = v["ball_person"] if v["ball_person"] and "@" in v["ball_person"] else None
     try:
@@ -205,7 +211,7 @@ def resolve(item_type: str, item_ref: str, user: Dict[str, Any]) -> Dict[str, An
         db.refresh(row)
         out = _view(row, label)
     try:
-        updates.post(item_type, ref, "Done: nobody is waiting on this any more.", user)
+        updates.system_note(item_type, ref, "Done: nobody is waiting on this any more.")
     except Exception as exc:  # noqa: BLE001
         logger.warning(f"Could not note the ball being cleared: {exc}")
     return out
@@ -386,7 +392,7 @@ def _climb(row_id: int, level: int, days: float) -> bool:
             holder = r.ball_person.lower() if r.ball_with in INTERNAL and r.ball_person else None
             owner = (r.owner_email or "").lower() or None
             link = updates.link_for(r.item_type, r.item_ref)
-            who = f"{v['ball_name']}, {v['ball_label']}"
+            who = _who(v)
             n = round(days)
             what = f"{v['label']}: {v['note']}" if v["note"] else v["label"]
             if level == 1:

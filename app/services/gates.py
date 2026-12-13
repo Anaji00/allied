@@ -11,7 +11,7 @@ from app.core.audit import audit_log
 from app.core.database import SessionLocal
 from app.models.db_models import EngineerGateDB, JobDB, PurchaseOrderDB
 
-GATE_NAMES = {1: "Gate 1 (vendor shop drawing)", 2: "Gate 2 (measurement photos)"}
+GATE_NAMES = {1: "Gate 1 (vendor shop drawing)", 2: "Gate 2 (finished product photos — Engineering approval)"}
 PASSED = ("APPROVED", "OVERRIDDEN")
 
 

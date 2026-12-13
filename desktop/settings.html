@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Server &amp; Startup Settings — Allied Operations</title>
+  <style>
+    body { font-family: "Segoe UI", Arial, sans-serif; background: #f8fafc; color: #0f2942; margin: 0; padding: 20px 24px; }
+    h1 { font-size: 17px; margin: 0 0 6px; }
+    h2 { font-size: 13px; margin: 16px 0 6px; color: #0f2942; border-top: 1px solid #e2e8f0; padding-top: 14px; }
+    p { font-size: 12.5px; color: #475569; margin: 0 0 12px; line-height: 1.45; }
+    label { display: block; font-size: 12px; font-weight: 600; margin-bottom: 5px; }
+    input[type="url"], input[type="text"], input[type="number"] {
+      width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid #cbd5e1;
+      border-radius: 6px; font-size: 13px; margin-bottom: 10px; background: #fff;
+    }
+    .dir-row { display: flex; gap: 8px; align-items: stretch; margin-bottom: 10px; }
+    .dir-row input { margin-bottom: 0; flex: 1; }
+    .chk { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 400; color: #334155; margin-bottom: 12px; cursor: pointer; }
+    .hint { font-size: 11.5px; color: #64748b; margin: -6px 0 12px; line-height: 1.4; }
+    .err { color: #b91c1c; font-size: 12px; margin-bottom: 10px; min-height: 16px; }
+    .row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+    button { border: 1px solid #0f2942; border-radius: 6px; padding: 7px 14px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+    .primary { background: #0f2942; color: #fff; }
+    .ghost { background: #fff; color: #0f2942; border-color: #cbd5e1; }
+    .backend-fields { padding-left: 4px; }
+    .backend-fields.disabled { opacity: 0.5; pointer-events: none; }
+  </style>
+</head>
+<body>
+  <h1>Allied Operations Server Address</h1>
+  <p>Enter the address of Allied's operations server (for example, <code>https://allied-frontend-six.vercel.app</code> or <code>https://ops.alliedweldingsystems.com</code>).</p>
+  <label for="url">Server URL</label>
+  <input id="url" type="url" placeholder="https://allied-frontend-six.vercel.app" />
+  <label class="chk">
+    <input id="cert" type="checkbox" />
+    Trust local office HTTPS certificate (only for internal office LAN installs)
+  </label>
+
+  <h2>Local Backend Auto-Start (Single-PC / Demo Only)</h2>
+  <label class="chk">
+    <input id="autoStart" type="checkbox" />
+    Auto-start local backend on this PC when Allied Operations opens
+  </label>
+  <p class="hint">Leave unchecked on Allied staff PCs that connect to a shared office or cloud server.</p>
+
+  <div class="backend-fields" id="backendFields">
+    <label for="backendDir">Local Backend Folder</label>
+    <div class="dir-row">
+      <input id="backendDir" type="text" placeholder="C:\Users\najia\allied3" />
+      <button type="button" class="ghost" id="browse">Browse…</button>
+    </div>
+    <label for="backendPort">Local Backend Port</label>
+    <input id="backendPort" type="number" min="1" max="65535" value="8000" />
+  </div>
+
+  <div class="err" id="err"></div>
+  <div class="row">
+    <button class="ghost" onclick="window.close()">Cancel</button>
+    <button class="primary" id="save">Save &amp; Connect</button>
+  </div>
+  <script>
+    const urlEl = document.getElementById('url');
+    const certEl = document.getElementById('cert');
+    const autoStartEl = document.getElementById('autoStart');
+    const backendDirEl = document.getElementById('backendDir');
+    const backendPortEl = document.getElementById('backendPort');
+    const backendFields = document.getElementById('backendFields');
+    const errEl = document.getElementById('err');
+
+    function syncFields() {
+      backendFields.classList.toggle('disabled', !autoStartEl.checked);
+    }
+
+    autoStartEl.addEventListener('change', syncFields);
+
+    window.alliedDesktop.getConfig().then((c) => {
+      urlEl.value = c.serverUrl || '';
+      certEl.checked = Boolean(c.allowLocalOfficeCert);
+      autoStartEl.checked = Boolean(c.autoStartLocalBackend);
+      backendDirEl.value = c.backendDir || '';
+      backendPortEl.value = c.backendPort || 8000;
+      syncFields();
+    });
+
+    document.getElementById('browse').addEventListener('click', async () => {
+      const picked = await window.alliedDesktop.pickFolder(backendDirEl.value);
+      if (picked) backendDirEl.value = picked;
+    });
+
+    document.getElementById('save').addEventListener('click', async () => {
+      errEl.textContent = '';
+      try {
+        await window.alliedDesktop.saveConfig({
+          serverUrl: urlEl.value,
+          allowLocalOfficeCert: certEl.checked,
+          autoStartLocalBackend: autoStartEl.checked,
+          backendDir: backendDirEl.value,
+          backendPort: Number(backendPortEl.value || 8000),
+        });
+      } catch (e) {
+        errEl.textContent = e.message || 'Could not save settings.';
+      }
+    });
+  </script>
+</body>
+</html>

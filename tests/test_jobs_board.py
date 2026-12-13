@@ -45,7 +45,7 @@ def projects(monkeypatch):
 
 def _job(api, title):
     rfq = api("POST", "/create/rfq", json={"customer": CUSTOMER, "subject": title}).json()
-    job = api("POST", f"/jobs/from-rfq/{rfq['id']}").json()
+    job = api("POST", f"/jobs/from-rfq/{rfq['id']}", role="MANAGER").json()
     api("PATCH", f"/records/job/{job['ref']}", json={"field": "title", "text": title})
     return job["ref"]
 
@@ -116,13 +116,13 @@ def test_a_job_that_matches_a_projects_item_is_on_monday_and_an_item_without_a_j
     orphan = next(r for r in items if r["id"] == "monday:502")
     assert orphan["not_a_job_yet"] and orphan["group"] == "not_a_job" and orphan["actions"][0]["path"].endswith("/jobs/from-monday/502") and not orphan["cells"]["title"]["editable"]
     api("POST", "/board-edit/boards/jobs/items/monday:502/cell", json={"column": "Title", "text": "x"}, expect=400)
-    made = api("POST", "/board-edit/jobs/from-monday/502").json()
+    made = api("POST", "/board-edit/jobs/from-monday/502", role="MANAGER").json()
     assert made["ref"].startswith("JOB-") and made["monday_item_id"] == "502"
-    again = api("POST", "/board-edit/jobs/from-monday/502").json()
+    again = api("POST", "/board-edit/jobs/from-monday/502", role="MANAGER").json()
     assert again["ref"] == made["ref"]                                                                     # a second click is the same job
     after = _rows(api)
     assert not any(r["id"] == "monday:502" for r in after) and next(r for r in after if r["id"] == made["ref"])["on_monday"] is True
-    api("POST", "/board-edit/jobs/from-monday/999", expect=404)
+    api("POST", "/board-edit/jobs/from-monday/999", expect=404, role="MANAGER")
     api("POST", "/board-edit/jobs/from-monday/502", role="VIEWER", expect=403)
 
 

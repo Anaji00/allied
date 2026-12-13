@@ -156,3 +156,34 @@ def test_days_are_written_in_the_singular_for_one():
     from app.core.words import days_text
 
     assert [days_text(n) for n in (0, 1, 1.0, 1.4, 2, 2.6, "x")] == ["0 days", "1 day", "1 day", "1 day", "2 days", "3 days", "x days"]
+
+
+def test_where_is_my_order_gives_one_headline_and_date_and_a_customer_blind_draft(client):
+    from app.models.db_models import JobDB, VendorJobDB
+    from app.services import master_vendors  # noqa: F401
+
+    po = f"ONE-{uuid.uuid4().hex[:5]}"
+    with SessionLocal() as db:
+        db.add(VendorJobDB(vendor="Secret Vendor A", description="a", po_number="PO-ONE-A", promised_on="2026-12-10", status="X"))
+        db.add(VendorJobDB(vendor="Secret Vendor B", description="b", po_number="PO-ONE-B", promised_on="2026-12-24", status="X"))
+        db.commit()
+    tag = _order("One Number Co", po=po, vendors={"Secret Vendor A": "PO-ONE-A", "Secret Vendor B": "PO-ONE-B"})
+    m = client.get("/api/v1/status/customer", params={"q": po}, headers=H("OPERATOR")).json()["matches"][0]
+    assert m["expected_on"] == "2026-12-24" and m["headline"] == "Expected 2026-12-24." and m["tell_customer"]["path"].endswith("/tell-customer")
+    so = m["sales_order_number"]
+    r = client.post(f"/api/v1/status/customer/{so}/tell-customer", headers=H("OPERATOR"))
+    assert r.status_code == 200
+    j = r.json()
+    assert j["drafted"] is False and j["needs_address"] is True                       # no job behind this order: nothing is guessed
+    with SessionLocal() as db:
+        db.add(JobDB(ref="JOB-2026-9991", title="t", customer="One Number Co", sales_order_number=so))
+        db.commit()
+    from app.services.coordination import rfqs
+
+    r2 = client.post(f"/api/v1/status/customer/{so}/tell-customer", headers=H("OPERATOR"))
+    assert r2.status_code in (200, 422)
+    if r2.status_code == 200 and r2.json().get("drafted"):
+        s = str(r2.json())
+        assert "Secret Vendor" not in s and so not in r2.json()["subject"]
+    assert client.post(f"/api/v1/status/customer/{so}/tell-customer", headers=H("VIEWER")).status_code == 403
+    assert client.post("/api/v1/status/customer/0000000/tell-customer", headers=H("OPERATOR")).status_code == 404

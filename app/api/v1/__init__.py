@@ -12,6 +12,9 @@ from app.api.v1.endpoints import (
     compliance,
     coordination,
     csv_import,
+    admin as admin_ep,
+    desk as desk_ep,
+    money as money_ep,
     payments as payments_ep,
     landed_cost as landed_cost_ep,
     nudges as nudges_ep,
@@ -103,6 +106,18 @@ api_v1_router.include_router(extract_ep.router, tags=["Less typing"])
 api_v1_router.include_router(guide_ep.router, tags=["Guide"])
 api_v1_router.include_router(nudges_ep.router, prefix="/nudges", tags=["Nudges"])
 api_v1_router.include_router(landed_cost_ep.router, prefix="/landed-cost", tags=["Landed Cost"])
+api_v1_router.include_router(money_ep.router, prefix="/money", tags=["Money"])
+api_v1_router.include_router(admin_ep.router, prefix="/admin", tags=["Admin"])
+api_v1_router.include_router(admin_ep.money_router, prefix="", tags=["Money"])
+api_v1_router.include_router(admin_ep.notifications_router, prefix="/notifications", tags=["Notifications"])
+api_v1_router.include_router(desk_ep.today_router, prefix="/today", tags=["Desk"])
+api_v1_router.include_router(desk_ep.snippets_router, prefix="/snippets", tags=["Desk"])
+api_v1_router.include_router(desk_ep.bulk_router, prefix="/bulk", tags=["Desk"])
+api_v1_router.include_router(desk_ep.quiet_router, prefix="/quiet-customers", tags=["Desk"])
+api_v1_router.include_router(desk_ep.handoff_router, prefix="/hand-offs", tags=["Desk"])
+api_v1_router.include_router(desk_ep.duplicates_router, prefix="/duplicates", tags=["Desk"])
+api_v1_router.include_router(desk_ep.vendor_list_router, prefix="/vendor-list", tags=["Desk"])
+api_v1_router.include_router(desk_ep.customers_router, prefix="/customers", tags=["Desk"])
 api_v1_router.include_router(payments_ep.router, prefix="/payments", tags=["Vendor Payments"])
 api_v1_router.include_router(payments_ep.gates_router, prefix="/gates", tags=["Engineer Gates"])
 api_v1_router.include_router(payments_ep.redaction_router, prefix="/redaction", tags=["Customer Redaction"])

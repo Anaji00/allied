@@ -35,8 +35,8 @@ export function datesOf(value: string): [string, string] | null {
   return r ? [r[1], r[2]] : null;
 }
 
-export const peopleOf = (value: string) =>
-  value
+export const peopleOf = (value: unknown) =>
+  String(value ?? '')
     .split(',')
     .map((p) => p.trim())
     .filter(Boolean);

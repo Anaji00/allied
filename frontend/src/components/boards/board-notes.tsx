@@ -8,6 +8,7 @@ import { ToneBadge } from '@/components/data/tone-badge';
 import { DictateButton, MicButton, addDictation } from '@/components/data/voice';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
+import { InlineAiBar } from '@/components/ai/inline-ai-bar';
 import { useAuth } from '@/context/AuthContext';
 import { clock, useRecorder } from '@/hooks/use-recorder';
 import { dateTime, person, since } from '@/lib/format';
@@ -162,6 +163,7 @@ function NoteComposer({ boardId, role, itemId, owners = [] }: { boardId: string;
         }
         aria-label="Note"
       />
+      {text.trim().length >= 4 && <InlineAiBar text={text} onChange={setText} mode="note" />}
       <div className="flex flex-wrap items-center gap-2">
         <DictateButton onText={(t) => setText((cur) => addDictation(cur, t))} />
         {recorded ? (

@@ -13,7 +13,7 @@ with RFQ/quote in the subject when the AI is off) or are entered here.
 import re
 import statistics
 import threading
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, List, Optional
 
@@ -316,6 +316,15 @@ def _update(rfq: Any, changes: Dict[str, Any], user: Dict[str, Any]) -> Dict[str
             if changes.get(field) is not None and str(changes[field]).strip() != (getattr(row, field) or ""):
                 setattr(row, field, str(changes[field]).strip() or None if field != "customer" else str(changes[field]).strip())
                 notes.append(f"{field.replace('_', ' ')}: {getattr(row, field) or 'cleared'}")
+        if changes.get("due_on"):                    # the quote's due DAY, set by a person (end of that business day); closed requests keep theirs
+            if row.status in CLOSED:
+                raise ValueError(f"{row.number} is closed, so its due date can't change.")
+            try:
+                day = date.fromisoformat(str(changes["due_on"])[:10])
+            except ValueError:
+                raise ValueError("The due date must look like 2026-11-20.") from None
+            row.due_at = datetime.combine(day, time(17, 0), tzinfo=alerts.now_local().tzinfo).astimezone(timezone.utc)
+            notes.append(f"quote due date set to {day.isoformat()}")
         if changes.get("complexity"):
             c = changes["complexity"].upper()
             if c not in COMPLEXITY:
@@ -548,5 +557,10 @@ def run_checks() -> Dict[str, int]:
 
 
 def for_summary() -> List[str]:
-    return [f"{r['number']} {r['customer'] or r['subject']}: {r['reasons'][0] if r['reasons'] else r['state']}"
-            for r in list_rfqs(open_only=True) if r["state"] in ("overdue", "ack_overdue")]
+    """Quotes overdue or not acknowledged, plus new requests nobody owns (the same ones Today lists under Needs you): the daily summary never says "nothing needs you" while one waits."""
+    rows = list_rfqs(open_only=True)
+    out = [f"{r['number']} {r['customer'] or r['subject']}: {r['reasons'][0] if r['reasons'] else r['state']}" for r in rows if r["state"] in ("overdue", "ack_overdue")]
+    seen = {r["number"] for r in rows if r["state"] in ("overdue", "ack_overdue")}
+    out += [f"{r['number']} {r['customer'] or r['subject']}: new request, nobody has taken it" for r in rows
+            if r["number"] not in seen and str(r.get("status") or "").upper() == "NEW" and not r.get("owner_email")]
+    return out

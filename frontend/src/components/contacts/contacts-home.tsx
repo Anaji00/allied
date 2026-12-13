@@ -10,16 +10,12 @@ import { Suppliers } from '@/components/orders/order-tabs';
 import { ContactsList } from './contacts-list';
 
 // Two tabs. The old addresses (customers, vendors, suppliers) still open the right place, and the names tool has moved to Admin.
-const SECTIONS = ['companies', 'people', 'names', 'customers', 'vendors', 'suppliers'] as const;
+const SECTIONS = ['companies', 'people', 'names', 'customers', 'vendors', 'suppliers', 'vendor_jobs'] as const;
 type Kind = 'customers' | 'vendors' | 'forwarders' | 'suppliers';
-const KINDS: readonly (readonly [Kind, string])[] = [
+const ONE_ROW = [
   ['customers', 'Customers'],
   ['vendors', 'Vendors'],
   ['forwarders', 'Forwarders'],
-  ['suppliers', 'Vendor terms'],
-];
-const TABS = [
-  ['companies', 'Companies'],
   ['people', 'People'],
 ] as const;
 
@@ -28,7 +24,8 @@ export function ContactsHome() {
   const [section, setSection] = useQueryState('section', parseAsStringLiteral(SECTIONS).withDefault('companies'));
   const [kindParam, setKind] = useQueryState('kind', parseAsStringLiteral(['customers', 'vendors', 'forwarders', 'suppliers'] as const));
   const legacy = section === 'customers' || section === 'vendors' || section === 'suppliers' ? section : null;
-  const tab: 'companies' | 'people' = legacy || section === 'names' ? 'companies' : (section as 'companies' | 'people');
+  const tab: 'companies' | 'people' | 'vendor_jobs' =
+    section === 'vendor_jobs' ? 'vendor_jobs' : legacy || section === 'names' ? 'companies' : (section as 'companies' | 'people');
   const kind: Kind = legacy ?? kindParam ?? 'customers';
   const router = useRouter();
   useEffect(() => {
@@ -36,33 +33,74 @@ export function ContactsHome() {
   }, [section, router]);
   return (
     <div className="grid min-w-0 gap-4">
+      {/* One row of choices. Vendor terms is a small link under Vendors so it does not need a tab of its own. */}
       <SectionTabs
-        label="Contacts sections"
-        value={tab}
-        onChange={(s) => {
-          void setKind(null);
-          void setSection(s === 'companies' ? null : s);
+        label="Contacts"
+        value={tab === 'people' ? 'people' : tab === 'vendor_jobs' || kind === 'suppliers' ? 'vendors' : kind}
+        onChange={(k) => {
+          if (k === 'people') {
+            void setKind(null);
+            void setSection('people');
+            return;
+          }
+          void setSection(null);
+          void setKind(k === 'customers' ? null : (k as Kind));
         }}
-        tabs={TABS}
+        tabs={ONE_ROW}
       />
       {tab === 'companies' && (
         <>
-          <SectionTabs
-            label="Kind of company"
-            value={kind}
-            onChange={(k) => {
-              void setSection(null);
-              void setKind(k === 'customers' ? null : k);
-            }}
-            tabs={KINDS}
-          />
+          {(kind === 'vendors' || kind === 'suppliers') && (
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Vendor view">
+              {(
+                [
+                  ['vendors', 'Vendor directory'],
+                  ['suppliers', 'Vendor terms & payment'],
+                ] as const
+              ).map(([k, label]) => (
+                <button
+                  key={k}
+                  type="button"
+                  aria-pressed={kind === k}
+                  onClick={() => void setKind(k)}
+                  className={`rounded-full border px-3 py-1 text-xs ${
+                    kind === k ? 'border-foreground bg-foreground text-background' : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => void setSection('vendor_jobs' as (typeof SECTIONS)[number])}
+                className="rounded-full border px-3 py-1 text-xs text-muted-foreground hover:text-foreground"
+              >
+                Late & open vendor jobs
+              </button>
+            </div>
+          )}
           {kind === 'customers' && <ContactsList kind="customer" />}
-          {kind === 'vendors' && <VendorsView />}
+          {kind === 'vendors' && <ContactsList kind="vendor" />}
           {kind === 'forwarders' && <ContactsList kind="carrier" />}
           {kind === 'suppliers' && <Suppliers />}
         </>
       )}
       {tab === 'people' && <VendorContacts />}
+      {(section as string) === 'vendor_jobs' && (
+        <div className="grid gap-3">
+          <button
+            type="button"
+            className="justify-self-start text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+            onClick={() => {
+              void setSection(null);
+              void setKind('vendors');
+            }}
+          >
+            ← Back to vendor directory
+          </button>
+          <VendorsView />
+        </div>
+      )}
     </div>
   );
 }

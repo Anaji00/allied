@@ -1,6 +1,6 @@
 'use client';
 
-import { useLanguage, type LangCode } from '@/lib/language';
+import { translate, useLanguage, type LangCode } from '@/lib/language';
 import { cn } from '@/lib/utils';
 
 type Tile = {
@@ -27,7 +27,20 @@ const hello = (lang: LangCode, d = new Date()) => {
  * The top of the Inbox: a quiet greeting and four big numbers that are also the filter.
  * One glance says what needs you; one tap shows just that.
  */
-export function TodayHeader({ name, tiles, value, onPick }: { name: string; tiles: Tile[]; value: string; onPick: (key: string) => void }) {
+export function TodayHeader({
+  name,
+  tiles,
+  value,
+  onPick,
+  state = 'ready',
+}: {
+  name: string;
+  tiles: Tile[];
+  value: string;
+  onPick: (key: string) => void;
+  /** Until everything has been read, the page says it is still checking and never says "All clear". */
+  state?: 'loading' | 'partial' | 'ready';
+}) {
   const { language } = useLanguage();
   const first = name.split(/[\s@]/)[0];
   const total = tiles[0]?.count ?? 0;
@@ -44,7 +57,16 @@ export function TodayHeader({ name, tiles, value, onPick }: { name: string; tile
           {first ? `, ${first[0].toUpperCase()}${first.slice(1)}` : ''}
         </h2>
         <p className="text-sm text-muted-foreground">
-          {today} · {total === 0 ? 'All clear.' : total === 1 ? '1 thing needs you.' : `${total} things need you.`}
+          {today} ·{' '}
+          {state === 'loading'
+            ? 'Checking what needs you…'
+            : total === 0 && state === 'partial'
+              ? 'Still checking some things.'
+              : total === 0
+                ? translate('All clear.', language)
+                : total === 1
+                  ? '1 thing needs you.'
+                  : `${total} things need you.`}
         </p>
       </div>
       <div role="tablist" aria-label="Show" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -73,7 +95,9 @@ export function TodayHeader({ name, tiles, value, onPick }: { name: string; tile
               >
                 {t.count}
               </span>
-              <span className={cn('text-xs', on ? 'font-medium text-foreground' : 'text-muted-foreground')}>{t.label}</span>
+              <span className={cn('text-xs', on ? 'font-medium text-foreground' : 'text-muted-foreground')}>
+                {translate(t.label, language)}
+              </span>
             </button>
           );
         })}

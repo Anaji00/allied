@@ -104,7 +104,7 @@ def projects(monkeypatch):
 
 def _job(api, title):
     rfq = api("POST", "/create/rfq", json={"customer": CUSTOMER, "subject": title}).json()
-    ref = api("POST", f"/jobs/from-rfq/{rfq['id']}").json()["ref"]
+    ref = api("POST", f"/jobs/from-rfq/{rfq['id']}", role="MANAGER").json()["ref"]
     api("PATCH", f"/records/job/{ref}", json={"field": "title", "text": title})
     return ref
 
@@ -144,11 +144,11 @@ def test_the_stored_link_wins_over_a_title_match_and_a_title_guess_is_only_a_sug
 
 
 def test_making_a_job_from_a_monday_item_stores_the_link_and_a_second_click_is_the_same_job(api, projects):
-    made = api("POST", "/board-edit/jobs/from-monday/702").json()
+    made = api("POST", "/board-edit/jobs/from-monday/702", role="MANAGER").json()
     assert made["linked"] is True and made["already"] is False and jobs_board.stored_links()[made["ref"]]["item_id"] == "702"
     row = _row(api, made["ref"])
     assert row["link_state"] == "linked" and row["monday_item_id"] == "702"
-    again = api("POST", "/board-edit/jobs/from-monday/702").json()
+    again = api("POST", "/board-edit/jobs/from-monday/702", role="MANAGER").json()
     assert again["ref"] == made["ref"] and again["already"] is True
     page = api("GET", f"/jobs/{made['ref']}/page").json()
     assert page["monday"]["state"] == "linked" and page["monday"]["monday_item_id"] == "702" and page["monday"]["actions"][0]["label"] == "Unlink"
@@ -226,16 +226,16 @@ def test_make_jobs_from_several_monday_items_at_once_is_once_only_per_item_with_
     with boards._lock:
         for it in boards._mirror[projects]["items"]:
             it["name"] = f"Bulk {it['id']} {uuid.uuid4().hex[:6]}"                                      # names no earlier job in this file has
-    out = api("POST", "/board-edit/jobs/from-monday/bulk", json={"ids": ["700", "701", 702, "700", "99999", "monday:701"]}).json()
+    out = api("POST", "/board-edit/jobs/from-monday/bulk", json={"ids": ["700", "701", 702, "700", "99999", "monday:701"], "confirm": True}, role="MANAGER").json()
     assert out["made"] == 3 and out["failed"] == 1 and out["already"] == 0 and [r["id"] for r in out["results"]] == ["700", "701", "702", "99999"]
     ok = {r["id"]: r for r in out["results"] if r["ok"]}
     assert len({r["ref"] for r in ok.values()}) == 3 and all(r["linked"] and not r["already"] for r in ok.values())
     bad = next(r for r in out["results"] if not r["ok"])
     assert bad["ref"] is None and "not on the projects board" in bad["message"]
-    again = api("POST", "/board-edit/jobs/from-monday/bulk", json={"ids": ["700", "701", "702"]}).json()
+    again = api("POST", "/board-edit/jobs/from-monday/bulk", json={"ids": ["700", "701", "702"], "confirm": True}, role="MANAGER").json()
     assert again["made"] == 0 and again["already"] == 3 and {r["ref"] for r in again["results"]} == {r["ref"] for r in ok.values()} and "already had one" in again["message"]
     for body in ({"ids": []}, {"ids": "x" * 3 and 5}, {"ids": [[1]]}, {"ids": list(range(101))}, {}):
-        api("POST", "/board-edit/jobs/from-monday/bulk", json=body, expect=400)
+        api("POST", "/board-edit/jobs/from-monday/bulk", json=body, expect=400, role="MANAGER")
     api("POST", "/board-edit/jobs/from-monday/bulk", json={"ids": ["700"]}, role="VIEWER", expect=403)
 
 
@@ -255,3 +255,18 @@ def test_audit_entries_and_exceptions_come_with_plain_words(api):
     assert ExceptionItem(exception_type="SOMETHING_NEW_HERE", title="t", description="d", reference_id="r", vendor_or_customer="v").type_word == "Something new here"
     got = api("GET", "/audit", role="MANAGER").json()
     assert got["entries"] and all("text" in en and en["text"].endswith(".") for en in got["entries"])
+
+
+def test_bulk_make_jobs_previews_until_confirm_true_and_writes_nothing_in_the_preview(api, projects):
+    with boards._lock:
+        for it in boards._mirror[projects]["items"]:
+            it["name"] = f"Prev {it['id']} {uuid.uuid4().hex[:6]}"
+    pre = api("POST", "/board-edit/jobs/from-monday/bulk", json={"ids": ["700", "701", "99999"]}, role="MANAGER").json()
+    assert pre["preview"] is True and pre["would_make"] == 2 and pre["would_skip"] == 1 and pre["confirm"]["body"]["confirm"] is True
+    assert next(r for r in pre["results"] if r["id"] == "99999")["reason"]
+    junk = api("POST", "/board-edit/jobs/from-monday/bulk", json={"ids": ["700"], "confirm": "yes"}, role="MANAGER").json()
+    assert junk["preview"] is True
+    done = api("POST", "/board-edit/jobs/from-monday/bulk", json=pre["confirm"]["body"], role="MANAGER").json()
+    assert done["made"] == 2
+    again = api("POST", "/board-edit/jobs/from-monday/bulk", json={"ids": ["700", "701"]}, role="MANAGER").json()
+    assert again["would_make"] == 0 and again["would_skip"] == 2

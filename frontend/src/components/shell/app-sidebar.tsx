@@ -46,7 +46,7 @@ export function AppSidebar() {
       return next;
     });
   // Same queries as the Inbox page, so the count costs no extra requests.
-  const { count: waitingCount, critical } = useNeedAction();
+  const { count: waitingCount, critical, notReady } = useNeedAction();
   const attention = useQuery({
     queryKey: ['orders', 'attention'],
     queryFn: async (): Promise<{ total?: number; slips_failed?: number } | null> => {
@@ -96,9 +96,9 @@ export function AppSidebar() {
                         <item.icon />
                         <span>{label}</span>
                       </SidebarMenuButton>
-                      {item.href === '/inbox' && waitingCount > 0 && (
+                      {item.href === '/inbox' && (waitingCount > 0 || notReady) && (
                         <SidebarMenuBadge className={cn('tabular-nums', critical && 'font-semibold text-bad')}>
-                          <Count value={waitingCount} />
+                          {notReady ? '…' : <Count value={waitingCount} />}
                         </SidebarMenuBadge>
                       )}
                       {item.href === '/orders' && orderAttention > 0 && (
@@ -126,16 +126,23 @@ export function AppSidebar() {
 /** Reported, not asserted: nothing is claimed until the server has answered. */
 function ConnectionStatus({ onNavigate }: { onNavigate: () => void }) {
   const { data, isError } = useAutomationStatus();
-  const mondayReadOnly = useMondayStatus().data?.read_only ?? true;
+  const monday = useMondayStatus().data;
+  const mondayReadOnly = monday?.read_only ?? true;
+  const staged = Number(monday?.staged ?? 0);
   const link = (key: string) => data?.links?.find((l) => l.key === key);
   const rows = [
-    { label: 'monday', link: link('monday'), on: mondayReadOnly ? 'Reading only' : 'Live', off: 'Not connected' },
+    {
+      label: 'monday',
+      link: link('monday'),
+      on: staged > 0 ? `${staged} waiting` : mondayReadOnly ? 'Reading only' : 'Live',
+      off: 'Not connected',
+    },
     { label: 'Sage 50', link: link('sage_write'), on: 'Writing', off: 'Files only' },
   ];
 
   return (
     <Link
-      href="/health?tab=monday"
+      href={staged > 0 ? '/health?tab=changes' : '/health?tab=monday'}
       onClick={onNavigate}
       className="grid gap-1 rounded-md p-2 text-xs text-sidebar-foreground hover:bg-sidebar-accent group-data-[collapsible=icon]:justify-items-center group-data-[collapsible=icon]:px-0"
     >

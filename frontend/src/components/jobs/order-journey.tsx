@@ -12,6 +12,7 @@ import { useAuth } from '@/context/AuthContext';
 import { authFetch } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import type { Job } from './job-types';
+import { T } from '@/components/t';
 
 type Tranche = { seq: number; label: string; status: string };
 type Schedule = { tranches?: Tranche[]; steps?: Tranche[] } | null;
@@ -33,7 +34,13 @@ function Journey({ job, po }: { job: Job; po: { id: number | string; po_number?:
   const jobId = Number(job.id);
   const { hasRole } = useAuth();
   const [handing, setHanding] = useState(false);
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(() => {
+    try {
+      return typeof window !== 'undefined' ? localStorage.getItem('allied.forwarder.email') || '' : '';
+    } catch {
+      return '';
+    }
+  });
   const [note, setNote] = useState('');
   const handoff = useMutation({
     mutationFn: async () => {
@@ -43,7 +50,7 @@ function Journey({ job, po }: { job: Job; po: { id: number | string; po_number?:
         body: JSON.stringify({ po_id: Number(po.id), forwarder_email: email.trim(), ...(note.trim() ? { note: note.trim() } : {}) }),
       });
       const body = (await res.json().catch(() => null)) as { detail?: unknown; attached?: string[] } | null;
-      if (res.status === 404) throw new Error('This isn’t switched on yet. Tell your administrator.');
+      if (res.status === 404) throw new Error('This isn’t turned on yet. Ask whoever looks after the app.');
       if (!res.ok) throw new Error(typeof body?.detail === 'string' ? body.detail : `That didn’t work (${res.status}).`);
       return body;
     },
@@ -143,9 +150,19 @@ function Journey({ job, po }: { job: Job; po: { id: number | string; po_number?:
           <span className="font-medium">Next: </span>
           {next}
         </span>
-        {hasRole('OPERATOR') && needsForwarder && !withForwarder && (
+        {hasRole('MANAGER') && current !== -1 && list[current].key === 'deposit' && (
+          <Button
+            size="xs"
+            onClick={() =>
+              window.dispatchEvent(new CustomEvent('allied:job-section', { detail: { section: 'purchasing', target: 'job-payments' } }))
+            }
+          >
+            Record the deposit payment
+          </Button>
+        )}
+        {hasRole('OPERATOR') && needsForwarder && !withForwarder && photosOk && (
           <Button size="xs" variant="outline" onClick={() => setHanding(true)}>
-            Hand it to the forwarder
+            Send to Jane (PO + packing list)
           </Button>
         )}
       </p>
@@ -153,21 +170,33 @@ function Journey({ job, po }: { job: Job; po: { id: number | string; po_number?:
         <Dialog open onOpenChange={(o) => !o && setHanding(false)}>
           <DialogContent className="sm:max-w-md">
             <DialogHeader>
-              <DialogTitle>Hand it to the forwarder</DialogTitle>
+              <DialogTitle>Send to Jane (forwarder)</DialogTitle>
               <DialogDescription>
-                A draft with the PO number, which vendor has it, and our packing list. It never names the customer. You check it before it
-                goes. It works once the engineers have approved the photos.
+                Drafts an email with the Allied PO number, which vendor has it, and our customer-blind packing list. You check it before it
+                goes.
               </DialogDescription>
             </DialogHeader>
-            <Field label="Forwarder’s email">
-              <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+            <Field label="Forwarder’s email (Jane)" hint="Saved in this browser so you only type it once.">
+              <Input
+                type="email"
+                placeholder="jane@forwarder.com"
+                value={email}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  try {
+                    localStorage.setItem('allied.forwarder.email', e.target.value);
+                  } catch {
+                    // ignore
+                  }
+                }}
+              />
             </Field>
             <Field label="A note (optional, no customer name)">
               <Input value={note} onChange={(e) => setNote(e.target.value)} />
             </Field>
             <DialogFooter>
               <Button variant="ghost" onClick={() => setHanding(false)}>
-                Cancel
+                <T>Cancel</T>
               </Button>
               <Button disabled={!email.trim() || handoff.isPending} onClick={() => handoff.mutate()}>
                 {handoff.isPending && <Loader2 className="animate-spin" />} Make the draft
@@ -182,7 +211,8 @@ function Journey({ job, po }: { job: Job; po: { id: number | string; po_number?:
 
 /** One line of progress per vendor order on the job. */
 export function OrderJourney({ job }: { job: Job }) {
-  const pos = (job.purchase_orders ?? []).filter((p) => Number.isFinite(Number(p.id)));
+  // A vendor order only has a journey once it is approved: a draft has nothing to track yet, and nothing to hand to a forwarder.
+  const pos = (job.purchase_orders ?? []).filter((p) => Number.isFinite(Number(p.id)) && String(p.status ?? '').toUpperCase() !== 'DRAFT');
   if (pos.length === 0) return null;
   return (
     <section className="grid gap-2 rounded-lg border bg-card p-4" aria-label="Where each vendor order stands">

@@ -59,7 +59,7 @@ def _configure_connection(dbapi_connection: Any, sleep: Callable[[float], None] 
         cursor = None
         try:
             cursor = dbapi_connection.cursor()
-            cursor.execute("PRAGMA busy_timeout=5000")
+            cursor.execute("PRAGMA busy_timeout=15000")
             mode = cursor.execute("PRAGMA journal_mode").fetchone()
             if not mode or str(mode[0]).lower() != "wal":
                 cursor.execute("PRAGMA journal_mode=WAL")

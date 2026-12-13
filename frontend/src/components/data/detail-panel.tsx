@@ -76,15 +76,18 @@ export function DetailPanel({
 }
 
 /** Label and value pairs down the panel. */
+/** Label and value pairs. A value that is only a dash is left out: an empty field tells the reader nothing. */
 export function Facts({ items }: { items: [ReactNode, ReactNode][] }) {
   return (
     <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-[13px]">
-      {items.map(([k, v], i) => (
-        <div key={i} className="contents">
-          <dt className="text-muted-foreground">{k}</dt>
-          <dd className="min-w-0 break-words">{v}</dd>
-        </div>
-      ))}
+      {items
+        .filter(([, v]) => v !== '–' && v !== '' && v != null && v !== false)
+        .map(([k, v], i) => (
+          <div key={i} className="contents">
+            <dt className="text-muted-foreground">{k}</dt>
+            <dd className="min-w-0 break-words">{v}</dd>
+          </div>
+        ))}
     </dl>
   );
 }

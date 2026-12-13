@@ -277,7 +277,7 @@ def milestone_state(m: Dict[str, Any], latest: Optional[Dict[str, Any]], on: dat
         state = "due_soon"
     else:
         state = "on_track"
-    missing_docs = bool(m.get("needs_submission") and state not in ("done", "waiting_review")
+    missing_docs = bool(settings.MONDAY_REQUIRE_DRAWING_UPLOADS and m.get("needs_submission") and state not in ("done", "waiting_review")
                         and (latest is None or latest["status"] == "CHANGES_REQUESTED"))
     return {"state": state, "days": days, "missing_docs": missing_docs}
 

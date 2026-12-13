@@ -67,7 +67,7 @@ def test_book_values_come_with_plain_words_and_dates(api):
 
 def test_the_job_page_is_one_call_and_what_it_holds_depends_on_the_role(api):
     rfq = api("POST", "/create/rfq", json={"customer": CUSTOMER, "subject": f"Page {TAG}{uuid.uuid4().hex[:3]}"}).json()
-    ref = api("POST", f"/jobs/from-rfq/{rfq['id']}").json()["ref"]
+    ref = api("POST", f"/jobs/from-rfq/{rfq['id']}", role="MANAGER").json()["ref"]
     api("POST", f"/jobs/{ref}/design/approve", role="MANAGER")
     api("POST", f"/jobs/{ref}/purchase-orders", json={"vendor": f"Page Vendor {TAG}", "lines": [{"description": "x", "quantity": 2, "unit_cost": 2500, "revision": "A"}]})
     api("POST", f"/actions/job/{ref}/share", json={"body": f"Page comment {TAG}"})

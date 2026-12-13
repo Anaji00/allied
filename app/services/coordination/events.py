@@ -55,6 +55,10 @@ def acknowledge_rfq(e: Dict[str, Any]) -> List[Intent]:
     r = e["rfq"]
     if r.get("source") == "monday" or not r.get("contact_email"):
         return []
+    from app.services import contact_book
+
+    if not contact_book.valid_address(r["contact_email"]) or contact_book.mailbox(r["contact_email"]) in contact_book.vendor_addresses() or contact_book.is_vendor_name(r.get("customer")):
+        return []                                                                  # never tell a vendor's address, or a customer named like a vendor, "we received your request"
     due = datetime.fromisoformat(r["due_at"]).astimezone(alerts.now_local().tzinfo).strftime("%A %d %B")
     body = (f"Hello,\n\nThank you for your request{(' for ' + r['subject']) if r.get('subject') else ''}. "
             f"It is logged as {r['number']}, and we will have a quote to you by {due}. If we need anything "

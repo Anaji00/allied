@@ -29,18 +29,20 @@ type Tab = (typeof TABS)[number];
 
 export function PeopleAlerts() {
   const { hasRole } = useAuth();
-  const [tab, setTab] = useQueryState('tab', parseAsStringLiteral(TABS).withDefault('history'));
+  const [tab, setTab] = useQueryState('tab', parseAsStringLiteral(TABS));
   const tabs: [Tab, string][] = [
     ['history', 'Alert history'],
     ['summary', 'Daily summary'],
   ];
   if (hasRole('MANAGER')) tabs.push(['contacts', 'Who gets told']);
   if (hasRole('ADMIN')) tabs.push(['accounts', 'User accounts']);
-  const current = tabs.some(([t]) => t === tab) ? tab : 'history';
+  // Managers land on who gets told (the setup that matters); everyone else on the history.
+  const home: Tab = hasRole('MANAGER') ? 'contacts' : 'history';
+  const current = tab && tabs.some(([t]) => t === tab) ? tab : home;
 
   return (
     <div className="grid gap-4">
-      <SectionTabs label="People and alerts" value={current} onChange={(t) => void setTab(t === 'history' ? null : t)} tabs={tabs} />
+      <SectionTabs label="People and alerts" value={current} onChange={(t) => void setTab(t === home ? null : t)} tabs={tabs} />
       {current === 'history' && <History />}
       {current === 'summary' && <Summary />}
       {current === 'contacts' && <Contacts />}
@@ -949,7 +951,7 @@ function AddUser({
           <Field label="Email">
             <Input type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} required />
           </Field>
-          <Field label="Access">
+          <Field label="Access" hint={ROLES.find(([v]) => v === form.role)?.[2]}>
             <NativeSelect value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
               {ROLES.map(([v, l]) => (
                 <option key={v} value={v}>

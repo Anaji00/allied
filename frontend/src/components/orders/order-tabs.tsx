@@ -17,6 +17,7 @@ import { fetchInboxFeed, fetchReconciliationHistory, matchVendorInvoice, pollMai
 import { kindWord, money } from '@/lib/format';
 import { useHealth } from '@/lib/queries';
 import { useSuppliers } from './use-orders';
+import { Hint } from '@/components/data/hint';
 
 /* ------------------------------------------------------------------ emails */
 
@@ -435,7 +436,7 @@ export function Suppliers() {
           </dl>
           {s.blind_ship_rules && (
             <p className="rounded-md bg-warn-soft px-2.5 py-1.5 text-xs text-warn">
-              <span className="font-medium">Blind ship:</span> {s.blind_ship_rules}
+              <span className="font-medium">Blind ship</span> <Hint term="blindShip" label="blind ship" />: {s.blind_ship_rules}
             </p>
           )}
         </article>

@@ -5,7 +5,7 @@ from typing import Any, Dict, List
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 
-from app.core.security import require_operator, require_viewer
+from app.core.security import require_manager, require_operator, require_viewer
 from app.services import board_edit
 
 router = APIRouter()
@@ -44,15 +44,15 @@ def cell(board_id: str, item_id: str, body: Dict[str, Any] = Body(...), user: di
     return _run(board_edit.edit_cell, board_id, item_id, _text(body, "column"), _text(body, "text"), user)
 
 
-@router.post("/jobs/from-monday/bulk", summary="Make jobs from several monday items at once ({ids:[...]}); once-only per item, one answer per item")
-def jobs_from_monday_bulk(body: Dict[str, Any] = Body(...), user: dict = Depends(require_operator)) -> Dict[str, Any]:
+@router.post("/jobs/from-monday/bulk", summary="Manager only. Preview first ({ids:[...]}: what would be made and what would be skipped, nothing written); send {ids, confirm: true} to make them. Once-only per item")
+def jobs_from_monday_bulk(body: Dict[str, Any] = Body(...), user: dict = Depends(require_manager)) -> Dict[str, Any]:
     from app.services import jobs_board
 
-    return _run(jobs_board.create_jobs_from_monday, body.get("ids"), user)
+    return _run(jobs_board.create_jobs_from_monday, body.get("ids"), user, body.get("confirm") is True)
 
 
 @router.post("/jobs/from-monday/{item_id}", summary="Make a job from a monday projects-board item that has none (the one-click 'Make a job')")
-def job_from_monday(item_id: str, user: dict = Depends(require_operator)) -> Dict[str, Any]:
+def job_from_monday(item_id: str, user: dict = Depends(require_manager)) -> Dict[str, Any]:
     from app.services import jobs_board
 
     return _run(jobs_board.create_job_from_monday, item_id, user)
@@ -164,3 +164,10 @@ def fill_down(board_id: str, body: Dict[str, Any] = Body(...), user: dict = Depe
     through = body.get("through_item")
     return _run(board_edit.fill_down, board_id, _text(body, "column"), _text(body, "from_item"), user, str(through) if through is not None else None,
                 body.get("to_items"), body.get("dry_run") is True)
+
+
+@router.post("/boards/sync-to-jobs", summary="Manager only. Preview, then confirm: mirror cached monday projects and orders into stored jobs (once per monday item; read-only on monday)")
+def sync_monday_to_jobs(body: Dict[str, Any] = Body(default={}), user: dict = Depends(require_manager)) -> Dict[str, Any]:
+    from app.services import jobs_board
+
+    return _run(jobs_board.sync_all_monday_boards_to_jobs, body.get("confirm") is True, user)

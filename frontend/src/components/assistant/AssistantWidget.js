@@ -6,6 +6,7 @@
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
+import { markStep } from '@/lib/firstday';
 import { Maximize2, Minimize2, Sparkles, Wrench, X } from 'lucide-react';
 import { AssistantChat } from '@/components/assistant/assistant-chat';
 import { useMondayStatus } from '@/components/admin/monday-changes';
@@ -26,10 +27,15 @@ export default function AssistantWidget() {
     const onAsk = (e) => {
       setAsk((a) => ({ key: a.key + 1, prompt: e.detail?.prompt || '' }));
       setOpen(true);
+      markStep('ask');
     };
     window.addEventListener('allied:ask', onAsk);
     return () => window.removeEventListener('allied:ask', onAsk);
   }, []);
+
+  useEffect(() => {
+    if (open) markStep('ask');
+  }, [open]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -113,7 +119,7 @@ export default function AssistantWidget() {
           onClick={() => setOpen((o) => !o)}
           aria-expanded={open}
           aria-label={open ? 'Close the assistant' : 'Ask the assistant'}
-          className="fixed right-4 bottom-[calc(5.25rem+env(safe-area-inset-bottom))] z-40 inline-flex h-12 items-center justify-center gap-2 rounded-full bg-primary px-5 max-md:size-12 max-md:px-0 text-sm font-medium text-primary-foreground shadow-[0_10px_30px_-8px_rgba(0,0,0,0.5)] outline-none transition-all hover:-translate-y-0.5 hover:shadow-[0_14px_34px_-8px_rgba(0,0,0,0.55)] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 active:translate-y-0 md:right-5 md:bottom-5"
+          className="fixed right-3 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-40 inline-flex h-12 items-center justify-center gap-2 rounded-full bg-primary px-5 max-md:size-10 max-md:px-0 max-md:opacity-90 text-sm font-medium text-primary-foreground shadow-[0_10px_30px_-8px_rgba(0,0,0,0.5)] outline-none transition-all hover:-translate-y-0.5 hover:shadow-[0_14px_34px_-8px_rgba(0,0,0,0.55)] focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 active:translate-y-0 md:right-5 md:bottom-5"
         >
           {open ? <X className="size-4" /> : <Sparkles className="size-4" />}
           <span className="max-md:sr-only">{open ? 'Close' : 'Ask'}</span>

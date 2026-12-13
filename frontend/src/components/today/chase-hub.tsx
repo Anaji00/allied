@@ -45,8 +45,11 @@ export function ChaseHub({ only }: { only: 'money' | 'others' }) {
       )}
       {on('vendors') && (
         <>
-          <VendorsLate hideEmpty={only === 'money' || type === 'all'} />
+          <Suspense fallback={<RowsSkeleton rows={6} />}>
+            <ChaseView audience="vendor" />
+          </Suspense>
           <VendorAsks />
+          <VendorsLate hideEmpty={only === 'money' || type === 'all'} />
         </>
       )}
       {on('money') && (
@@ -64,10 +67,10 @@ export function ChaseHub({ only }: { only: 'money' | 'others' }) {
       {on('reorders') && <ReorderReminders />}
       {on('quotes') && (
         <>
-          <OldQuotes hideEmpty={only === 'money' || type === 'all'} />
           <Suspense fallback={<RowsSkeleton rows={6} />}>
-            <ChaseView />
+            <ChaseView audience="other" />
           </Suspense>
+          <OldQuotes hideEmpty={only === 'money' || type === 'all'} />
         </>
       )}
     </div>

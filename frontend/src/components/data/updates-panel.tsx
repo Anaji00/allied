@@ -1,21 +1,26 @@
 'use client';
 
+import { cn } from '@/lib/utils';
 import { ask } from '@/lib/ask';
 import { Fragment, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Loader2, MessageSquare, Paperclip, X } from 'lucide-react';
+import { Loader2, MessageSquare, Mic, Paperclip, Trash2, X } from 'lucide-react';
 import { VoiceNote } from '@/components/boards/board-notes';
 import { BallStrip } from '@/components/data/ball';
 import { FileChip, FilesStrip, uploadFiles, type ItemFile } from '@/components/data/item-files';
 import { PanelHeading } from '@/components/data/filters';
+import { MicButton, postForm } from '@/components/data/voice';
 import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
 import { Textarea } from '@/components/ui/textarea';
+import { InlineAiBar } from '@/components/ai/inline-ai-bar';
 import { useAuth } from '@/context/AuthContext';
+import { clock, useRecorder } from '@/hooks/use-recorder';
 import { authFetch } from '@/lib/api';
 import { since } from '@/lib/format';
 
-export type ItemType = 'order' | 'rfq' | 'vendor_job' | 'shipment' | 'milestone' | 'board_item';
+export type ItemType = 'order' | 'rfq' | 'job' | 'project' | 'vendor_job' | 'shipment' | 'milestone' | 'board_item';
 type Person = { email: string; name: string };
 type Unresolved = { word: string; matches: Person[] };
 type Update = {
@@ -319,6 +324,7 @@ function Composer({
             Cancel
           </Button>
         )}
+        {text.trim().length >= 4 && <InlineAiBar text={text} onChange={setText} mode="note" />}
         {text.trim().length > 1 && (
           <select
             aria-label="Translate what I wrote"
@@ -454,7 +460,13 @@ function CommentsBox({ itemType, itemRef }: { itemType: ItemType; itemRef: strin
     onError: (e) => toast.error('That couldn’t be removed', { description: e.message }),
   });
 
-  if (thread.isPending) return <p className="text-sm text-muted-foreground">Loading comments…</p>;
+  if (thread.isPending)
+    return (
+      <div className="grid gap-2" aria-busy="true" aria-label="Loading">
+        <Skeleton className="h-9 w-full" />
+        <Skeleton className="h-9 w-full" />
+      </div>
+    );
   if (thread.isError) return <p className="text-sm text-bad">{thread.error.message}</p>;
   if (thread.data === null)
     return (
@@ -470,86 +482,95 @@ function CommentsBox({ itemType, itemRef }: { itemType: ItemType; itemRef: strin
     0,
   );
 
-  const one = (u: Update, nested: boolean) => (
-    <li key={u.id} className={nested ? 'ml-5 border-l pl-3' : ''}>
-      <div className="grid gap-1">
-        <div className="flex flex-wrap items-baseline gap-2 text-xs text-muted-foreground">
-          <span className="font-medium text-foreground">{u.removed ? '' : u.author_name || u.author_email}</span>
-          <span>{since(u.created_at)}</span>
-          {u.edited_at && !u.removed && <span>(edited)</span>}
+  // Lines the app wrote itself (a draft is waiting, a status moved) are small grey notes, not a person's comment.
+  const isSystem = (u: Update) =>
+    /system administrator|^allied$/i.test(u.author_name ?? '') || /^(system|noreply|no-reply)@/i.test(u.author_email ?? '');
+  const one = (u: Update, nested: boolean) =>
+    isSystem(u) && !u.removed ? (
+      <li key={u.id} className={cn('text-xs text-muted-foreground', nested && 'ml-5 border-l pl-3')}>
+        <span aria-hidden>• </span>
+        {u.body} <span>({since(u.created_at)})</span>
+      </li>
+    ) : (
+      <li key={u.id} className={nested ? 'ml-5 border-l pl-3' : ''}>
+        <div className="grid gap-1">
+          <div className="flex flex-wrap items-baseline gap-2 text-xs text-muted-foreground">
+            <span className="font-medium text-foreground">{u.removed ? '' : u.author_name || u.author_email}</span>
+            <span>{since(u.created_at)}</span>
+            {u.edited_at && !u.removed && <span>(edited)</span>}
+          </div>
+          {u.removed ? (
+            <p className="text-sm text-muted-foreground italic">(removed)</p>
+          ) : editing === u.id ? (
+            <Composer
+              placeholder="Edit your comment"
+              submitLabel="Save"
+              initial={u.body}
+              busy={edit.isPending}
+              onSubmit={(body, mentions) =>
+                edit.mutate({
+                  id: u.id,
+                  body,
+                  mentions: mentions.length ? mentions : undefined,
+                })
+              }
+              onCancel={() => setEditing(null)}
+            />
+          ) : (
+            <Message u={u} onTranslate={refresh} />
+          )}
+          {!u.removed && (u.files?.length ?? 0) > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {u.files!.map((f) => (
+                <FileChip key={f.id} file={f} />
+              ))}
+            </div>
+          )}
+          {!u.removed && editing !== u.id && (
+            <div className="flex gap-3 text-xs text-muted-foreground">
+              {canWrite && !nested && (
+                <button
+                  type="button"
+                  className="hover:text-foreground hover:underline"
+                  onClick={() => setReplyTo(replyTo === u.id ? null : u.id)}
+                >
+                  Reply
+                </button>
+              )}
+              {u.mine && (
+                <button type="button" className="hover:text-foreground hover:underline" onClick={() => setEditing(u.id)}>
+                  Edit
+                </button>
+              )}
+              {(u.mine || hasRole('MANAGER')) && (
+                <button
+                  type="button"
+                  className="hover:text-bad hover:underline"
+                  onClick={() => {
+                    void ask('Remove this comment?').then((yes) => {
+                      if (yes) remove.mutate(u.id);
+                    });
+                  }}
+                >
+                  Remove
+                </button>
+              )}
+            </div>
+          )}
+          {replyTo === u.id && (
+            <Composer
+              placeholder="Write a reply"
+              submitLabel="Reply"
+              busy={reply.isPending}
+              attach
+              onSubmit={(body, mentions, files) => reply.mutate({ body, mentions, parent: u.id, files })}
+              onCancel={() => setReplyTo(null)}
+            />
+          )}
         </div>
-        {u.removed ? (
-          <p className="text-sm text-muted-foreground italic">(removed)</p>
-        ) : editing === u.id ? (
-          <Composer
-            placeholder="Edit your comment"
-            submitLabel="Save"
-            initial={u.body}
-            busy={edit.isPending}
-            onSubmit={(body, mentions) =>
-              edit.mutate({
-                id: u.id,
-                body,
-                mentions: mentions.length ? mentions : undefined,
-              })
-            }
-            onCancel={() => setEditing(null)}
-          />
-        ) : (
-          <Message u={u} onTranslate={refresh} />
-        )}
-        {!u.removed && (u.files?.length ?? 0) > 0 && (
-          <div className="flex flex-wrap gap-1.5">
-            {u.files!.map((f) => (
-              <FileChip key={f.id} file={f} />
-            ))}
-          </div>
-        )}
-        {!u.removed && editing !== u.id && (
-          <div className="flex gap-3 text-xs text-muted-foreground">
-            {canWrite && !nested && (
-              <button
-                type="button"
-                className="hover:text-foreground hover:underline"
-                onClick={() => setReplyTo(replyTo === u.id ? null : u.id)}
-              >
-                Reply
-              </button>
-            )}
-            {u.mine && (
-              <button type="button" className="hover:text-foreground hover:underline" onClick={() => setEditing(u.id)}>
-                Edit
-              </button>
-            )}
-            {(u.mine || hasRole('MANAGER')) && (
-              <button
-                type="button"
-                className="hover:text-bad hover:underline"
-                onClick={() => {
-                  void ask('Remove this comment?').then((yes) => {
-                    if (yes) remove.mutate(u.id);
-                  });
-                }}
-              >
-                Remove
-              </button>
-            )}
-          </div>
-        )}
-        {replyTo === u.id && (
-          <Composer
-            placeholder="Write a reply"
-            submitLabel="Reply"
-            busy={reply.isPending}
-            attach
-            onSubmit={(body, mentions, files) => reply.mutate({ body, mentions, parent: u.id, files })}
-            onCancel={() => setReplyTo(null)}
-          />
-        )}
-      </div>
-      {(u.replies?.length ?? 0) > 0 && <ul className="mt-2 grid gap-3">{u.replies!.map((r) => one(r, true))}</ul>}
-    </li>
-  );
+        {(u.replies?.length ?? 0) > 0 && <ul className="mt-2 grid gap-3">{u.replies!.map((r) => one(r, true))}</ul>}
+      </li>
+    );
 
   return (
     <div className="grid gap-3 rounded-md border p-3">
@@ -600,13 +621,93 @@ function CommentsBox({ itemType, itemRef }: { itemType: ItemType; itemRef: strin
       )}
 
       {canWrite && (
-        <Composer
-          placeholder="Write a comment"
-          submitLabel="Comment"
-          busy={post.isPending}
-          attach
-          onSubmit={(body, mentions, files) => post.mutate({ body, mentions, files })}
-        />
+        <div className="grid gap-2">
+          <Composer
+            placeholder="Write a comment"
+            submitLabel="Comment"
+            busy={post.isPending}
+            attach
+            onSubmit={(body, mentions, files) => post.mutate({ body, mentions, files })}
+          />
+          <VoiceMemoBar itemType={itemType} itemRef={itemRef} onSaved={refresh} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Permanent voice memo recorder right inside any job, project, or monday item thread for engineering staff to always refer back to. */
+function VoiceMemoBar({ itemType, itemRef, onSaved }: { itemType: ItemType; itemRef: string; onSaved: () => void }) {
+  const voice = useRecorder({ maxSeconds: 600 });
+  const recorded = voice.state === 'done' ? voice.recording : null;
+  const [caption, setCaption] = useState('');
+  const [vi, setVi] = useState(true);
+  const [zh, setZh] = useState(true);
+  const save = useMutation({
+    mutationFn: async () => {
+      if (!recorded) throw new Error('Record a voice memo first.');
+      const form = new FormData();
+      form.append('file', recorded.blob, recorded.filename);
+      const targetId = itemType === 'board_item' || itemType === 'milestone' ? itemRef : `${itemType}:${itemRef}`;
+      form.append('item_id', targetId);
+      if (caption.trim()) form.append('text', caption.trim());
+      const langs = [zh ? 'zh' : '', vi ? 'vi' : ''].filter(Boolean).join(',');
+      if (langs) form.append('languages', langs);
+      return postForm('/engineering-notes/voice', form);
+    },
+    onSuccess: () => {
+      toast.success('Voice memo saved to this thread');
+      setCaption('');
+      voice.clear();
+      onSaved();
+    },
+    onError: (e: Error) => toast.error('Voice memo did not save', { description: e.message }),
+  });
+
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-md border border-dashed bg-muted/20 px-2.5 py-2 text-xs">
+      <MicButton recorder={voice} label="Record voice memo" />
+      {voice.state === 'idle' && (
+        <span className="text-muted-foreground">
+          <Mic className="mr-1 inline size-3" aria-hidden />
+          Leave a permanent voice memo for engineering staff to replay anytime
+        </span>
+      )}
+      {voice.state === 'recording' && (
+        <span className="font-medium text-bad tabular-nums">Recording {clock(voice.elapsed)}… tap stop when done</span>
+      )}
+      {voice.state === 'error' && voice.error && <span className="text-bad">{voice.error}</span>}
+      {recorded && (
+        <div className="grid w-full gap-2 pt-1">
+          <audio controls src={recorded.url} className="h-8 w-full" />
+          <Textarea
+            rows={2}
+            maxLength={1000}
+            value={caption}
+            onChange={(e) => setCaption(e.target.value)}
+            placeholder="Optional note/caption (leave blank to auto-transcribe)"
+            className="text-xs"
+          />
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="inline-flex items-center gap-1.5">
+              <input type="checkbox" checked={vi} onChange={(e) => setVi(e.target.checked)} />
+              Translate to Vietnamese
+            </label>
+            <label className="inline-flex items-center gap-1.5">
+              <input type="checkbox" checked={zh} onChange={(e) => setZh(e.target.checked)} />
+              Translate to Mandarin
+            </label>
+            <div className="ml-auto flex items-center gap-1.5">
+              <Button size="xs" variant="ghost" type="button" onClick={() => voice.clear()} disabled={save.isPending}>
+                <Trash2 className="size-3" /> Discard
+              </Button>
+              <Button size="xs" type="button" onClick={() => save.mutate()} disabled={save.isPending}>
+                {save.isPending && <Loader2 className="size-3 animate-spin" />}
+                Save voice memo
+              </Button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
@@ -645,11 +746,19 @@ export function CommentCount({ n }: { n?: number }) {
 }
 
 /** Who is it waiting on?, and the comments: everything people say and wait on for one item. */
-export function UpdatesPanel({ itemType, itemRef }: { itemType: ItemType; itemRef: string }) {
+export function UpdatesPanel({
+  itemType,
+  itemRef,
+  shipments,
+}: {
+  itemType: ItemType;
+  itemRef: string;
+  shipments?: { id: number; label: string }[];
+}) {
   return (
     <div className="grid gap-3">
       <BallStrip itemType={itemType} itemRef={itemRef} />
-      <FilesStrip itemType={itemType} itemRef={itemRef} />
+      <FilesStrip itemType={itemType} itemRef={itemRef} shipments={shipments} />
       <CommentsBox itemType={itemType} itemRef={itemRef} />
     </div>
   );

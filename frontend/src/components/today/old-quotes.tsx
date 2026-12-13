@@ -1,7 +1,9 @@
 'use client';
 
+import { CompanyLink } from '@/components/data/company-link';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { Loader2 } from 'lucide-react';
 import { Field } from '@/components/data/filters';
@@ -11,6 +13,8 @@ import { Input } from '@/components/ui/input';
 import { useAuth } from '@/context/AuthContext';
 import { authFetch } from '@/lib/api';
 import { day, money } from '@/lib/format';
+import { T } from '@/components/t';
+import { saveAddress, type SaveAction } from '@/lib/save-address';
 
 type Quote = {
   id: number;
@@ -47,12 +51,17 @@ async function post<T>(path: string, body: unknown): Promise<T> {
 
 /** Quotes sent to customers that nobody answered. For each one a person chooses: chase it (a draft to check), keep it open for a while, or close it. Never automatic. */
 export function OldQuotes({ hideEmpty = false }: { hideEmpty?: boolean } = {}) {
+  const router = useRouter();
   const { hasRole } = useAuth();
   const client = useQueryClient();
   const [days, setDays] = useState(30);
   const [asking, setAsking] = useState<{ q: Quote; what: 'keep' | 'close' } | null>(null);
   const [text, setText] = useState('');
   const [keepDays, setKeepDays] = useState('30');
+  // A customer with no address on file: the server hands back the button that saves one.
+  const [addr, setAddr] = useState<{ q: Quote; action: SaveAction; message?: string } | null>(null);
+  const [addrName, setAddrName] = useState('');
+  const [addrEmail, setAddrEmail] = useState('');
   const list = useQuery({
     queryKey: ['quotes', 'open', days],
     enabled: hasRole('OPERATOR'),
@@ -64,9 +73,24 @@ export function OldQuotes({ hideEmpty = false }: { hideEmpty?: boolean } = {}) {
   });
   const refresh = () => void client.invalidateQueries({ queryKey: ['quotes', 'open'] });
   const chase = useMutation({
-    mutationFn: (q: Quote) => post<{ to: string }>(`/${q.id}/chase`, {}),
-    onSuccess: (r) => {
-      toast.success('Follow-up drafted', { description: `To ${r.to}. It is in Email, waiting for your OK. Nothing was sent.` });
+    mutationFn: async (q: Quote) => ({
+      q,
+      r: await post<{ to: string; needs_address?: boolean; action?: SaveAction; message?: string }>(`/${q.id}/chase`, {}),
+    }),
+    onSuccess: ({ q, r }) => {
+      if (r.needs_address && r.action) {
+        setAddr({ q, action: r.action, message: r.message });
+        return;
+      }
+      toast.success('Follow-up drafted', {
+        description: `To ${r.to}. Waiting for your OK. Nothing was sent.`,
+        action: {
+          label: 'Review & send',
+          onClick: () => {
+            router.push('/secretary/mail?tab=drafts');
+          },
+        },
+      });
       refresh();
     },
     onError: (e) => toast.error('The follow-up was not drafted', { description: e.message }),
@@ -123,7 +147,7 @@ export function OldQuotes({ hideEmpty = false }: { hideEmpty?: boolean } = {}) {
             {items.map((q) => (
               <li key={q.id} className="grid gap-1 px-3 py-2">
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span className="font-medium">{q.customer}</span>
+                  <CompanyLink name={q.customer} className="font-medium" />
                   <span className="text-xs text-muted-foreground">{q.quote_number ?? q.number}</span>
                   <span className="text-xs text-muted-foreground">
                     {q.age_days != null ? `${q.age_days} day${q.age_days === 1 ? '' : 's'} since it was sent` : ''}
@@ -151,7 +175,7 @@ export function OldQuotes({ hideEmpty = false }: { hideEmpty?: boolean } = {}) {
                         setText('');
                       }}
                     >
-                      Close
+                      <T>Close</T>
                     </Button>
                   </span>
                 </div>
@@ -166,6 +190,47 @@ export function OldQuotes({ hideEmpty = false }: { hideEmpty?: boolean } = {}) {
             ))}
           </ul>
         </>
+      )}
+      {addr && (
+        <Dialog open onOpenChange={(o) => !o && setAddr(null)}>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>Who should the follow-up go to?</DialogTitle>
+              <DialogDescription>
+                {addr.message ??
+                  'There is no email address on file for this customer. Type it once; the follow-up is then drafted. Nothing is sent.'}
+              </DialogDescription>
+            </DialogHeader>
+            {/quote-contact/.test(addr.action.path) && (
+              <Input placeholder="Their name" value={addrName} onChange={(e) => setAddrName(e.target.value)} />
+            )}
+            <Input
+              type="email"
+              autoFocus
+              placeholder="name@customer.com"
+              value={addrEmail}
+              onChange={(e) => setAddrEmail(e.target.value)}
+            />
+            <DialogFooter>
+              <Button variant="ghost" onClick={() => setAddr(null)}>
+                Not now
+              </Button>
+              <Button
+                disabled={!addrEmail.includes('@')}
+                onClick={async () => {
+                  const err = await saveAddress(addr.action, { name: addrName, email: addrEmail });
+                  if (err) return toast.error('The address was not saved', { description: err });
+                  const q = addr.q;
+                  setAddr(null);
+                  setAddrEmail('');
+                  chase.mutate(q);
+                }}
+              >
+                Save and draft the follow-up
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       )}
       {asking && (
         <Dialog open onOpenChange={(o) => !o && setAsking(null)}>
@@ -198,7 +263,7 @@ export function OldQuotes({ hideEmpty = false }: { hideEmpty?: boolean } = {}) {
             </Field>
             <DialogFooter>
               <Button variant="ghost" onClick={() => setAsking(null)}>
-                Cancel
+                <T>Cancel</T>
               </Button>
               <Button disabled={decide.isPending || (asking.what === 'close' && !text.trim())} onClick={() => decide.mutate()}>
                 {decide.isPending && <Loader2 className="animate-spin" />} {asking.what === 'keep' ? 'Keep it open' : 'Close the quote'}

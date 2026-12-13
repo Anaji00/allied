@@ -141,7 +141,10 @@ export const nextMilestone = (p: Project) => p.milestones.find((m) => m.state !=
 export function syncText(last?: LastSync) {
   if (!last?.at) return 'Not read from monday yet';
   if (last.error) return `Reading monday failed: ${last.error}`;
-  if (last.result?.skipped) return `monday wasn’t read: ${last.result.skipped}`;
+  if (last.result?.skipped)
+    return /simulation|nothing to read/i.test(String(last.result.skipped))
+      ? 'monday is not connected yet.'
+      : `monday wasn’t read: ${last.result.skipped}`;
   return null;
 }
 

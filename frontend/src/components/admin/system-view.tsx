@@ -1,5 +1,6 @@
 'use client';
 
+import { MirrorStatus } from './mirror-status';
 import { ask } from '@/lib/ask';
 import { useState } from 'react';
 import { parseAsStringLiteral, useQueryState } from 'nuqs';
@@ -58,6 +59,7 @@ export function SystemView() {
         <>
           <SetupCard />
           <BackupsCard />
+          <MirrorStatus />
           <Health />
         </>
       )}
@@ -143,7 +145,7 @@ export function FedEx() {
       badge={<ToneBadge tone={s.ready ? 'ok' : 'neutral'}>{s.ready ? 'Ready' : s.enabled ? 'Not set up' : 'Off'}</ToneBadge>}
       className="max-w-xl"
     >
-      <Facts items={[['Mode', s.env === 'production' ? 'Live account' : s.env ? 'Test account (sandbox)' : '–']]} />
+      <Facts items={[['Mode', s.env === 'production' ? 'Live account' : s.env ? 'Test account (no real shipments are booked)' : '–']]} />
       {s.detail && <p className="text-sm text-muted-foreground">{s.detail}</p>}
       {!!s.missing?.length && (
         <div className="text-sm">

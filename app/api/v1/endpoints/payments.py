@@ -2,7 +2,7 @@
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.database import SessionLocal
 from app.core.security import require_manager, require_operator
@@ -31,12 +31,29 @@ class FireBody(BaseModel):
     trigger: str = Field(..., description="PROFORMA, DELIVERY_CONFIRMED, CUSTOM, PO_ISSUED or GATE2_APPROVED (the last two normally fire by themselves)")
 
 
+class ScheduleOut(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    po_id: int
+    has_schedule: bool = True
+    id: Optional[int] = None
+    job_id: Optional[int] = None
+    vendor: Optional[str] = None
+    currency: Optional[str] = None
+    total: Optional[str] = None
+    terms_code: Optional[str] = None
+    status: Optional[str] = None
+    paid: Optional[str] = None
+    remaining: Optional[str] = None
+    tranches: List[Dict[str, Any]] = []
+    message: str = ""
+
+
 @router.get("/po/{po_id}", summary="The payment schedule of a vendor PO: tranches, triggers, what is due and paid (manager: it holds supplier amounts)")
-def get_schedule(po_id: int, _user: dict = Depends(require_manager)) -> Dict[str, Any]:
+def get_schedule(po_id: int, _user: dict = Depends(require_manager)) -> ScheduleOut:
     out = payments.get_for_po(po_id)
-    if out is None:
-        raise HTTPException(status_code=404, detail="This PO has no payment schedule yet.")
-    return out
+    if out is None:                                 # no schedule yet is an empty answer the screen can show, not an error
+        return ScheduleOut(po_id=po_id, has_schedule=False, tranches=[], message="This PO has no payment schedule yet.")
+    return ScheduleOut(**out, has_schedule=True)
 
 
 @router.put("/po/{po_id}/schedule", summary="Set a PO's payment terms as tranches (manager)")
@@ -164,7 +181,19 @@ def _decorate(job_id: int, user: dict, entry: Dict[str, Any]) -> Dict[str, Any]:
     approvers = gates.approvers()
     with SessionLocal() as db:
         drafted = me in gates.drafters(db, job_id)
-    return {**entry, "id": entry.get("id"), "status_word": _STATUS_WORD.get(status, status.title()), "decided_by_name": _name_of(entry.get("decided_by")), "decided_at": entry.get("decided_at"),
+        word = _STATUS_WORD.get(status, status.title())
+        if status == "NONE":                                                    # never "Not asked yet" once the job has plainly gone past this check
+            from app.models.db_models import ShipmentDB
+
+            job = db.get(JobDB, job_id)
+            pos = db.query(PurchaseOrderDB).filter(PurchaseOrderDB.job_id == job_id, PurchaseOrderDB.status != "CANCELLED").all()
+            if entry.get("gate") == 1 and (pos and any(p.status in ("APPROVED", "SENDING", "SENT", "ACKNOWLEDGED") for p in pos)):
+                word = "Not asked: the purchase order has gone ahead"
+            elif entry.get("gate") == 1 and job is not None and job.design_approved_at:
+                word = "Not asked: the design was approved on the job"
+            elif entry.get("gate") == 2 and pos and db.query(ShipmentDB).filter(ShipmentDB.reference.in_([f"PO {p.po_number}" for p in pos if p.po_number])).count():
+                word = "Not asked: the order has shipped"
+    return {**entry, "id": entry.get("id"), "status_word": word, "decided_by_name": _name_of(entry.get("decided_by")), "decided_at": entry.get("decided_at"),
             "needs_approver_set": not approvers, "can_request": status in ("NONE", "REJECTED", "REVOKED"), "request_url": "/api/v1/gates/request" if status in ("NONE", "REJECTED", "REVOKED") else None,
             "can_approve": bool(status == "PENDING" and entry.get("id") and me in approvers and not drafted), "can_override": bool(manager and not drafted and status not in ("APPROVED", "OVERRIDDEN")),
             "can_revoke": bool(manager and entry.get("id") and status in ("APPROVED", "OVERRIDDEN", "REJECTED"))}

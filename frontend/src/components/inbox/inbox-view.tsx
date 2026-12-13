@@ -11,6 +11,8 @@ import { NeedsYou } from '@/components/orders/needs-you';
 import { AlertGroups } from './alert-groups';
 import { AssignAlert } from './assign-alert';
 import { TodayHeader } from './today-header';
+import { useNeedAction } from '@/components/today/use-need-action';
+import { useLetterKeys } from '@/hooks/use-letter-keys';
 import { useHotkeys } from 'react-hotkeys-hook';
 import { toast } from 'sonner';
 import { Loader2, Pencil, Sparkles } from 'lucide-react';
@@ -21,6 +23,7 @@ import { ToneBadge } from '@/components/data/tone-badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
+import { InlineAiBar } from '@/components/ai/inline-ai-bar';
 import { Kbd } from '@/components/ui/kbd';
 import { useAuth } from '@/context/AuthContext';
 import { useMediaQuery } from '@/hooks/use-media-query';
@@ -30,6 +33,7 @@ import { AiOutput } from '@/components/tools/ai-output';
 import { useUndoQueue } from '@/lib/undo';
 import { cn } from '@/lib/utils';
 import { DRAFT_KIND, decideDrafts, explainProblem, useInbox, useRefreshSource, type InboxAction, type InboxItem } from './use-inbox';
+import { T } from '@/components/t';
 
 const GROUPS = ['all', 'approvals', 'problems', 'schedule'] as const;
 const GROUP_LABEL: Record<(typeof GROUPS)[number], string> = {
@@ -73,6 +77,7 @@ export function InboxView() {
   const [selectedKey, setSelectedKey] = useQueryState('item');
   const inbox = useInbox({ everyone });
   const { isPending, failed, canSeeAll, refetch } = inbox;
+  const { scanning, pending: dayPending, needYou } = useNeedAction();
   // The daily summary and personal brief are noise on a busy day: folded away until someone asks for them.
   const [showBriefs, setShowBriefs] = useState(false);
   const briefCount = inbox.items.filter((i) => i.quiet).length;
@@ -217,16 +222,21 @@ export function InboxView() {
   const allowed = (item?: InboxItem) => (item ? item.actions.filter((a) => hasRole(a.minRole)) : []);
   const primary = allowed(selected).find((a) => a.primary);
 
-  useHotkeys(['j', 'ArrowDown'], () => shown[index + 1] && select(shown[index + 1]), { preventDefault: true }, [shown, index]);
-  useHotkeys(['k', 'ArrowUp'], () => shown[index - 1] && select(shown[index - 1]), { preventDefault: true }, [shown, index]);
-  useHotkeys('e', () => selected && primary && decide(selected, primary), [selected, primary]);
+  // Letter keys only work when a person has turned them on (see the shortcuts list); arrows always work.
+  const [keysOn] = useLetterKeys();
+  useHotkeys('ArrowDown', () => shown[index + 1] && select(shown[index + 1]), { preventDefault: true }, [shown, index]);
+  useHotkeys('ArrowUp', () => shown[index - 1] && select(shown[index - 1]), { preventDefault: true }, [shown, index]);
+  useHotkeys('j', () => shown[index + 1] && select(shown[index + 1]), { preventDefault: true, enabled: keysOn }, [shown, index, keysOn]);
+  useHotkeys('k', () => shown[index - 1] && select(shown[index - 1]), { preventDefault: true, enabled: keysOn }, [shown, index, keysOn]);
+  useHotkeys('e', () => selected && primary && decide(selected, primary), { enabled: keysOn }, [selected, primary, keysOn]);
   useHotkeys(
     ['a', 'r', 'x', 'h'],
     (e) => {
       const action = allowed(selected).find((a) => a.hotkey === e.key.toLowerCase());
       if (selected && action) decide(selected, action);
     },
-    [selected],
+    { enabled: keysOn },
+    [selected, keysOn],
   );
   useHotkeys(
     'enter',
@@ -236,9 +246,13 @@ export function InboxView() {
       const open = allowed(selected).find((a) => a.href);
       if (open) router.push(open.href!);
     },
-    [selected, primary],
+    { enabled: keysOn },
+    [selected, primary, keysOn],
   );
-  useHotkeys('space', () => selected?.draft && !selected.draft.row && togglePick(selected), { preventDefault: true }, [selected]);
+  useHotkeys('space', () => selected?.draft && !selected.draft.row && togglePick(selected), { preventDefault: true, enabled: keysOn }, [
+    selected,
+    keysOn,
+  ]);
   // Shift+Enter: the picked drafts, or else every draft of the open one's kind.
   useHotkeys(
     'shift+enter',
@@ -246,12 +260,14 @@ export function InboxView() {
       const list = pickedItems.length ? pickedItems : sameKind;
       if (list.length === 1) decideMany(list, true);
     },
-    [pickedItems, sameKind],
+    { enabled: keysOn },
+    [pickedItems, sameKind, keysOn],
   );
 
   return (
     <div className="grid min-w-0 gap-4">
       <TodayHeader
+        state={isPending || dayPending ? 'loading' : failed.length > 0 || scanning ? 'partial' : 'ready'}
         name={employeeName}
         value={show}
         onPick={(g) => {
@@ -261,7 +277,8 @@ export function InboxView() {
         tiles={GROUPS.map((g) => ({
           key: g,
           label: g === 'all' ? 'Waiting on you' : GROUP_LABEL[g],
-          count: counts[g],
+          // The header says the server's one number, so it matches the badge.
+          count: g === 'all' && needYou !== undefined ? needYou : counts[g],
           tone: g === 'problems' ? ('bad' as const) : g === 'schedule' ? ('warn' as const) : undefined,
         }))}
       />
@@ -505,6 +522,7 @@ function ItemDetail({
           id={item.draft.id}
           version={item.draft.version ?? undefined}
           email={item.draft.email}
+          related={item.draft.related}
           onSaved={() => void refresh('drafts')}
         />
       )}
@@ -561,11 +579,13 @@ function EmailDraftEditor({
   id,
   version,
   email,
+  related,
   onSaved,
 }: {
   id: string;
   version?: string;
   email: { to?: string; subject?: string; body?: string };
+  related?: { job?: string; rfqId?: string; audience?: string };
   onSaved: () => void;
 }) {
   const [editing, setEditing] = useState(false);
@@ -594,7 +614,7 @@ function EmailDraftEditor({
         <h3 className="text-xs font-medium text-muted-foreground">What will be sent</h3>
         {!editing && (
           <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => setEditing(true)}>
-            <Pencil className="mr-1 size-3" /> Edit
+            <Pencil className="mr-1 size-3" /> <T>Edit</T>
           </Button>
         )}
       </div>
@@ -603,6 +623,16 @@ function EmailDraftEditor({
           <Input value={to} onChange={(e) => setTo(e.target.value)} placeholder="To" aria-label="To" />
           <Input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Subject" aria-label="Subject" />
           <Textarea rows={6} value={body} onChange={(e) => setBody(e.target.value)} aria-label="Email body" />
+          <InlineAiBar
+            text={body}
+            onChange={setBody}
+            onSubject={setSubject}
+            mode="email"
+            recipient={to}
+            audience={related?.audience}
+            job={related?.job}
+            rfqId={related?.rfqId}
+          />
           <div className="flex justify-end gap-2">
             <Button
               size="sm"
@@ -615,10 +645,10 @@ function EmailDraftEditor({
                 setEditing(false);
               }}
             >
-              Cancel
+              <T>Cancel</T>
             </Button>
             <Button size="sm" disabled={saving} onClick={save}>
-              {saving && <Loader2 className="animate-spin" />} Save
+              {saving && <Loader2 className="animate-spin" />} <T>Save</T>
             </Button>
           </div>
         </div>

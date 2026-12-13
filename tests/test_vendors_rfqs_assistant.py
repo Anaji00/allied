@@ -379,7 +379,7 @@ def test_viewers_are_not_offered_write_tools_and_cannot_use_them(scripted):
     ai = scripted(("send_email", {"to": "x@y.test", "subject": "s", "body": "b"}), "I cannot send email for you.")
     out = agent.chat([{"role": "user", "content": "email x"}], VIEWER)
     assert "send_email" not in ai.seen[0][1] and "rfq_status" in ai.seen[0][1]
-    assert out["actions"] == [] and ai.seen[1][0][-1]["content"] == "You are not allowed to use that tool."
+    assert out["actions"] == [] and ai.seen[1][0][-1]["content"] .startswith("Not allowed for this person's role")
 
 
 def test_expired_and_cancelled_proposals_do_nothing(scripted):

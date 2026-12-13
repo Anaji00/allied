@@ -55,6 +55,9 @@ def add(item_type: str, item_ref: str, filename: str, data: bytes, user: Dict[st
         raise FileError(f"{name} is larger than {settings.SUBMISSION_MAX_MB} MB.")
     if any(data.startswith(p) for p in _PROGRAMS) and ext not in ("zip",):
         raise FileError(f"{name} looks like a program, not a document, so it can't be attached.")
+    magic = _MAGIC.get(ext)
+    if magic and data and not _looks_like(ext, data, magic):
+        raise FileError(f"{name} is not really a .{ext} file (its content is something else), so it can't be attached under that name.")
     who = user.get("email", "unknown").lower()
     digest = hashlib.sha256(data).hexdigest()
     with SessionLocal() as db:
@@ -63,7 +66,7 @@ def add(item_type: str, item_ref: str, filename: str, data: bytes, user: Dict[st
             if c is None or c.deleted_at or c.item_type != item_type or c.item_ref != ref:
                 raise FileError("That comment isn't on this item any more.")
         base = db.query(ItemFileDB).filter(ItemFileDB.item_type == item_type, ItemFileDB.item_ref == ref, ItemFileDB.deleted_at.is_(None))
-        same = base.filter(ItemFileDB.sha256 == digest, ItemFileDB.update_id.is_(None) if update_id is None else ItemFileDB.update_id == int(update_id)).first()
+        same = base.filter(ItemFileDB.sha256 == digest, ItemFileDB.uploaded_by == who, ItemFileDB.update_id.is_(None) if update_id is None else ItemFileDB.update_id == int(update_id)).first()
         if same:
             names = {p["email"]: p["name"] for p in updates.people()}
             return {**_as_dict(same, names), "duplicate": True}
@@ -114,6 +117,14 @@ def open_file(file_id: int) -> Tuple[Path, str, str]:
         if not path.is_file():
             raise LookupError("The file is no longer on the server.")
         return path, f.filename, f.content_type or "application/octet-stream"
+
+
+_MAGIC = {"png": (b"\x89PNG",), "jpg": (b"\xff\xd8",), "jpeg": (b"\xff\xd8",), "gif": (b"GIF8",), "pdf": (b"%PDF",)}      # the first bytes a file of that kind must start with
+
+
+def _looks_like(ext: str, data: bytes, magic) -> bool:
+    head = data[:1024].lstrip(b" \t\r\n\x00") if ext == "pdf" else data
+    return any(head.startswith(m) for m in magic)
 
 
 def remove(file_id: int, user: Dict[str, Any]) -> None:

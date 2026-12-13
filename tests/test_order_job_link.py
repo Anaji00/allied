@@ -29,7 +29,7 @@ def api(auth_enforced, monkeypatch):
 
 def test_each_order_kind_carries_its_job_and_an_unlinked_one_carries_null(api):
     rfq = api("POST", "/rfqs", json={"customer": CUSTOMER, "subject": f"Link {TAG}{uuid.uuid4().hex[:3]}"}).json()
-    job = api("POST", f"/jobs/from-rfq/{rfq['id']}").json()
+    job = api("POST", f"/jobs/from-rfq/{rfq['id']}", role="MANAGER").json()
     api("POST", f"/jobs/{job['ref']}/design/approve", role="MANAGER")
     po = api("POST", f"/jobs/{job['ref']}/purchase-orders", json={"vendor": f"Link Vendor {TAG}", "lines": [{"description": "hose", "quantity": 1, "unit_cost": 100, "revision": "A"}]}).json()
     api("POST", f"/purchase-orders/{po['id']}/approve", role="MANAGER")                                      # a numbered PO is what the book lists

@@ -264,7 +264,7 @@ def test_the_document_scan_text_readers_are_not_quadratic_on_hostile_text(shape)
                 pass
         return time.perf_counter() - t0
 
-    a, b = run(3000), run(6000)
+    a, b = min(run(3000) for _ in range(3)), min(run(6000) for _ in range(3))                # best of three, so a busy machine cannot fail a growth-rate check
     assert b < 1.0 or b / max(a, 1e-3) < 3.0 or b * 100 < 5.0, f"{a:.3f}s -> {b:.3f}s (x{b / max(a, 1e-3):.1f})"
 
 

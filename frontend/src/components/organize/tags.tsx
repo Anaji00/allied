@@ -24,6 +24,7 @@ export function Tags({ kind, refId }: { kind: string; refId: string }) {
   const [adding, setAdding] = useState(false);
   const [text, setText] = useState('');
   const mine = useQuery({
+    enabled: hasRole('OPERATOR'),
     queryKey: ['tags', kind, refId],
     queryFn: async (): Promise<ItemTags | null> => {
       const res = await authFetch(path(kind, refId), { cache: 'no-store' }).catch(() => null);

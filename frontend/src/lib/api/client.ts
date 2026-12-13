@@ -60,9 +60,7 @@ function describe(error: unknown, status: number): string {
  *
  *   const health = await ok(api.GET('/api/v1/health'));
  */
-export async function ok<T>(
-  pending: Promise<{ data?: T; error?: unknown; response: Response }>,
-): Promise<T> {
+export async function ok<T>(pending: Promise<{ data?: T; error?: unknown; response: Response }>): Promise<T> {
   const { data, error, response } = await pending;
   if (!response.ok || error !== undefined) throw new ApiError(response.status, describe(error, response.status));
   return data as T;

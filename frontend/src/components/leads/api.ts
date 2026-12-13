@@ -4,6 +4,18 @@ export const STAGES = ['Found', 'Qualified', 'Contacted', 'Replied', 'Quote sent
 export type Stage = (typeof STAGES)[number];
 
 export type Lead = {
+  editable?: boolean;
+  locked_reason?: string | null;
+  /** Ready-made actions the server offers on this row. */
+  actions?: { label: string; method: string; path: string; body?: unknown }[];
+  next_action?: {
+    label: string;
+    method?: string | null;
+    path?: string | null;
+    body?: unknown;
+    why?: string | null;
+    locked_reason?: string | null;
+  } | null;
   id: number;
   account_id?: number | null;
   contact_id?: number | null;

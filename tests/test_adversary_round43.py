@@ -84,11 +84,11 @@ def _action_of(po):
 
 # =============================================================== the vendor PO pack
 
-def test_no_template_means_no_shipping_paragraph_and_no_placeholder_text(tpl, nowhere):
+def test_no_template_means_the_generic_default_paragraph_and_no_placeholder_text(tpl, nowhere):
     po, j, v = _po()
     purchase_orders.email_draft(po["id"], BOSS)
     args, a = _action_of(po)
-    assert "SHIPPING INSTRUCTIONS" not in args["body"] and not re.search(r"(?i)placeholder|\[TO CONFIRM|lorem|TBD|xxx", args["body"])
+    assert "SHIPPING INSTRUCTIONS" in args["body"] and "Mark every package with our PO number" in args["body"] and not re.search(r"(?i)placeholder|\[TO CONFIRM|lorem|TBD|xxx", args["body"])
     assert a.status == "PENDING" and args["to"] == v["email"] and args["po_number"] == po["po_number"]
 
 

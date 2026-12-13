@@ -46,12 +46,17 @@ def test_mtr_non_compliant_auto_ncr_issuance():
 def test_ncr_disposition_lifecycle_api():
     """Verify NCR listing and dispositioning via REST API."""
     # List NCRs
+    # Not assumed: the NCR registry is shared in memory for the whole run, so "the first NCR" may be gone or already dispositioned; this test makes its own.
+    import uuid
+
+    mtr_service.verify_and_register_mtr(MTRVerifyRequest(heat_number=f"HT-ISO-{uuid.uuid4().hex[:8]}", item_id="PLATE-300XL-38",
+                                                         chemistry_input={"carbon": 4.5, "chromium": 21.0, "manganese": 1.2}, hardness_input="53 HRC"))
     resp = client.get("/api/v1/compliance/ncr")
     assert resp.status_code == 200
-    ncrs = resp.json()
+    ncrs = [n for n in resp.json() if n.get("status") == "QUARANTINED"]
     assert len(ncrs) >= 1
 
-    sample_ncr_id = ncrs[0]["ncr_id"]
+    sample_ncr_id = ncrs[-1]["ncr_id"]
 
     # Retrieve single NCR
     detail_resp = client.get(f"/api/v1/compliance/ncr/{sample_ncr_id}")

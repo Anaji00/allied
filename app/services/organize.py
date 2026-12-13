@@ -242,6 +242,11 @@ def list_vendor_contacts(q: str = "", company: str = "", limit: int = 500) -> Li
         if company:
             query = query.filter(VendorContactDB.company.ilike(company))
         rows = [r for r in query.order_by(VendorContactDB.company, VendorContactDB.name).limit(2000)]
+    from app.services import contact_book
+
+    ckeys, vkeys = contact_book._customer_keys(), contact_book._vendor_keys()
+    if not company:                                                                       # asked for one company by name (the Contacts People list): that company's people, whoever it is
+        rows = [r for r in rows if not contact_book.is_customer_contact_row(r.company, r.notes, ckeys, vkeys)]          # the plain list and the vendor pickers never include a customer's people
     needle = norm(q)
     return [_vc(r) for r in rows if not needle or needle in norm(f"{r.name} {r.company} {r.country} {r.email}")][:max(1, min(limit, 1000))]
 

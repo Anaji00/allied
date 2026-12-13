@@ -36,7 +36,7 @@ def api(auth_enforced, monkeypatch):
 @pytest.fixture()
 def job(api):
     rfq = api("POST", "/rfqs", json={"customer": "Owens Corning Starr Composites", "subject": f"Drawings {TAG}{uuid.uuid4().hex[:3]}", "contact_email": f"b{TAG}@customer-example.test"}).json()
-    ref = api("POST", f"/jobs/from-rfq/{rfq['id']}").json()["ref"]
+    ref = api("POST", f"/jobs/from-rfq/{rfq['id']}", role="MANAGER").json()["ref"]
     a = files.add("rfq", rfq["number"], "rev_a.pdf", _drawing(dim="250", rev="A"), OP)
     b = files.add("rfq", rfq["number"], "rev_b.pdf", _drawing(dim="260", rev="B"), OP)
     c = files.add("rfq", rfq["number"], "notes.dwg", b"AC1015" + b"\x00" * 100, OP) if "dwg" in files.allowed() else None

@@ -23,6 +23,18 @@ export function AskHost() {
           <DialogTitle>{q?.options.title ?? 'Are you sure?'}</DialogTitle>
           <DialogDescription className="whitespace-pre-line">{q?.message}</DialogDescription>
         </DialogHeader>
+        {q?.options.details
+          ?.filter((d) => d.lines.length > 0)
+          .map((d) => (
+            <details key={d.heading} className="rounded-md border px-3 py-2 text-sm">
+              <summary className="cursor-pointer font-medium">{d.heading}</summary>
+              <ul className="mt-2 grid max-h-48 gap-1 overflow-y-auto text-muted-foreground">
+                {d.lines.map((l, i) => (
+                  <li key={i}>{l}</li>
+                ))}
+              </ul>
+            </details>
+          ))}
         <DialogFooter>
           <Button variant="ghost" onClick={() => answer(false)}>
             {q?.options.no ?? 'No, go back'}

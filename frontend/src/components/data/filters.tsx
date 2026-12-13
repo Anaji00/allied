@@ -66,7 +66,7 @@ export function SectionTabs<T extends string>({
   }
 
   return (
-    <div ref={listRef} role="tablist" aria-label={label} className="relative flex gap-1 overflow-x-auto border-b">
+    <div ref={listRef} role="tablist" aria-label={label} className="relative flex gap-1 overflow-x-auto overflow-y-hidden border-b">
       {tabs.map(([key, text], i) => (
         <button
           key={key}
@@ -77,7 +77,7 @@ export function SectionTabs<T extends string>({
           onClick={() => onChange(key)}
           onKeyDown={(e) => onKeyDown(e, i)}
           className={cn(
-            '-mb-px border-b-2 px-3 whitespace-nowrap',
+            '-mb-px border-b-2 px-2.5 whitespace-nowrap sm:px-3',
             small ? 'py-1.5 text-[13px]' : 'py-2 text-sm',
             value === key ? 'font-medium text-foreground' : 'text-muted-foreground hover:text-foreground',
             'border-transparent',

@@ -291,7 +291,10 @@ def test_other_ways_of_writing_the_line_never_smuggle_a_higher_role_past_a_manag
     assert got is None or got[0] in ("VIEWER", "OPERATOR")
 
 
-def test_an_administrator_may_add_managers_and_is_warned_above_two_administrators(api):
+def test_an_administrator_may_add_managers_and_is_warned_above_the_expected_administrators(api, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "EXPECTED_ADMIN_COUNT", 2)                 # the owner's number is a setting now (3 with Karissa); pin it so the test does not depend on how many admins exist
     e1, e2, e3 = _em(), _em(), _em()
     out = _imp(api, f"M One,{e1},MANAGER\nA Two,{e2},ADMIN\nA Three,{e3},ADMIN", False, role="ADMIN").json()
     assert len(out["new"]) == 3 and out["warnings"] and out["admins_after"] >= 3

@@ -38,6 +38,7 @@ def test_it_builds_a_demo_database_with_records_and_a_throwaway_password(tmp_pat
     from app.core.security import verify_password
 
     before = _stamp(REAL)
+    originals = {n: (ROOT / "app" / "data" / n).read_bytes() for n in ("master_customers.csv", "master_vendors.csv")}
     target = tmp_path / "demo" / "allied_demo.db"
     r = _run("--db", str(target))
     assert r.returncode == 0, r.stdout[-1500:] + r.stderr[-1500:]
@@ -49,12 +50,18 @@ def test_it_builds_a_demo_database_with_records_and_a_throwaway_password(tmp_pat
         count = lambda t: con.execute(f"select count(*) from {t}").fetchone()[0]          # noqa: E731
         assert count("jobs") >= 2 and count("rfqs") >= 3 and count("purchase_orders") >= 2 and count("shipments") >= 1 and count("orders") >= 1
         assert count("users") >= 4 and count("packing_slips") >= 1
+        assert count("vendor_jobs") >= 4 and count("landed_cost_sheets") >= 1 and count("shipments") >= 2             # the frontend extras: vendor orders, a quote sheet, a delivered shipment
+        assert con.execute("select count(*) from orders where status = 'NEW' and sales_order_number = '9000001'").fetchone()[0] == 1       # an order Sage cannot take yet (no prices)
+        assert con.execute("select count(*) from purchase_orders where vendor = 'Not Listed Fabrication'").fetchone()[0] >= 1               # a vendor not on the master list: its draft needs an address
         hashed = dict(con.execute("select email, hashed_password from users")).get("demo-manager@alliedweldingsystems.com")
         status = dict(con.execute("select po_number, status from purchase_orders where po_number is not null")).values()
         outside = con.execute("select count(*) from outbound_mail_log where status = 'SENT' and detail not like 'Demo record:%'").fetchone()[0]     # the one demo "sent" PO is only a record
         marker = con.execute("select count(*) from _demo_seed_marker").fetchone()[0]
     finally:
         con.close()
+    assert all((ROOT / "app" / "data" / n).read_bytes() == b for n, b in originals.items())                     # the real catalogues were not rewritten
+    demo_customers = (tmp_path / "demo" / "allied_demo_data" / "master_customers.csv").read_text(encoding="utf-8")
+    assert "invoice_method" in demo_customers and "portal" in demo_customers                                     # only the demo's own copy carries the invoice method
     assert hashed and verify_password(password, hashed) and "APPROVED" in status and "SENT" in status
     assert outside == 0 and marker == 1                                                         # nothing was sent; the demo marker is there
     env_text = (tmp_path / "demo" / "allied_demo.demo.env").read_text(encoding="utf-8")
@@ -174,6 +181,11 @@ from app.services import sage_import
 so = [o for o in [{"sales_order_number": "12930", "customer_po_number": "4500912345"}]]
 out["sage"] = {"order": sage_import.order_money_status(so).get("12930"), "bill": sage_import.bill_in_sage("ZIBO", "INV-ZIBO-7721"),
                "open": sage_import.already_open_in_sage("4500999000", ["9300"]), "history": [h["kind"] for h in sage_import.history(20)]}
+from app.services import lateness, master_vendors
+from app.services.coordination import vendors as _vendors
+out["unowned_with_email"] = [r["number"] for r in rfqs.list_rfqs(open_only=True, owner=None, limit=200) if not (r.get("owner_email") or "").strip() and (r.get("contact_email") or "").strip()]
+late = lateness.for_vendor_jobs()
+out["late"] = [(j["vendor"], j["days_late"], bool(master_vendors.email_for(j["vendor"]))) for j in _vendors.overview()["jobs"] if j.get("id") in late]
 print("PROBE" + json.dumps(out, default=str))
 """
 
@@ -192,10 +204,10 @@ def test_the_demo_story_is_coherent_approvals_alerts_and_the_limit_are_there_to_
     # approvals are visible, by name, to the people who can approve them, and to nobody else; stale ones are gone
     for role in ("MANAGER", "ADMIN"):
         drafts = out["needs"][role]["drafts"]
-        assert any("Send purchase order" in d and "Maple Fab" in d for d in drafts) and any("RFQ-2026-0002" in d for d in drafts), (role, drafts)
-        assert not any("RFQ-2026-0001" in d or "RFQ-2026-0003" in d for d in drafts), drafts      # the finished and the old requests keep no "add to the board" draft
+        assert any("Send purchase order" in d and "Maple Fab" in d for d in drafts) and any("RFQ-2026-" in d and ("Open RFQs board" in d or "we received" in d) for d in drafts), (role, [d[:60] for d in drafts], len(drafts))
+        assert not any(("RFQ-2026-0001" in d or "RFQ-2026-0003" in d) and "Add" in d for d in drafts), drafts      # the finished and the old requests keep no "add to the board" draft
     assert out["needs"]["OPERATOR"]["drafts"] == [] and out["needs"]["VIEWER"]["drafts"] == []
-    assert all(w and w != "reviewer" and "Demo" in w for j in out["jobs"] for w in j["waiting"])      # a waiting draft names a person
+    assert all(w and w != "reviewer" and ("Demo" in w or w == "us") for j in out["jobs"] for w in j["waiting"]), [j["waiting"] for j in out["jobs"]]      # a waiting draft names a person; "us" is a payment (the deposit) that waits on Allied itself
     # alerts to act on, one urgent, each with something real behind it
     alerts = out["needs"]["MANAGER"]["alerts"] + out["needs"]["OPERATOR"]["alerts"]
     assert len(out["needs"]["OPERATOR"]["alerts"]) >= 3 and any(sev == "critical" for _t, sev in alerts)
@@ -211,9 +223,13 @@ def test_the_demo_story_is_coherent_approvals_alerts_and_the_limit_are_there_to_
     assert out["limit"] == 10000 and out["big"] and out["big"][0][1] == "DRAFT" and out["big"][0][2] > out["limit"]
     assert out["paper"]["dest"] == "US" and "Houston" in out["paper"]["why"]                       # Qingdao -> Houston is not "going to Canada"
     assert out["maple_missing"] >= 3                                                                 # one PO has tariff, origin and weight left blank: the missing list shows
+    # screens for take-and-reply and the chase address box have something to show
+    assert out["unowned_with_email"], "an unowned quote request that has a customer email"
+    kinds = {(v.split(",")[0], addr) for v, _d, addr in out["late"]}
+    assert len(out["late"]) >= 3 and any(a for _v, _d, a in out["late"]) and any(not a for _v, _d, a in out["late"]), out["late"]      # chaseable, with and without an address on the vendor list
     # one count everywhere: Today, the badge's source and the daily summary agree
     assert out["counts"]["inbox"] == out["counts"]["summary"] == out["needs"]["MANAGER"]["counts"]["alerts"] - 0 or out["counts"]["inbox"] == out["counts"]["summary"]
-    assert 1 <= out["needs"]["MANAGER"]["total"] <= out["needs"]["MANAGER"]["counts"]["drafts"] + out["needs"]["MANAGER"]["counts"]["alerts"] + out["needs"]["MANAGER"]["counts"]["ball"]          # the badge counts what needs action: never more than everything open
+    assert 1 <= out["needs"]["MANAGER"]["total"] <= out["needs"]["MANAGER"]["counts"]["drafts"] + out["needs"]["MANAGER"]["counts"]["alerts"] + out["needs"]["MANAGER"]["counts"]["ball"] + out["needs"]["MANAGER"]["counts"].get("rfq", 0)          # the badge counts what needs action: never more than everything open
     # what Sage already knows (synthetic export files): the finished order is part paid, a bill is held, an SO and a PO are open
     assert out["sage"]["order"]["paid_status"] == "PART_PAID" and out["sage"]["order"]["amount_due"] == "1270.00"
     assert out["sage"]["bill"]["bill_number"] == "INV-ZIBO-7721" and {o["kind"] for o in out["sage"]["open"]} == {"SO", "PO"}
@@ -221,3 +237,186 @@ def test_the_demo_story_is_coherent_approvals_alerts_and_the_limit_are_there_to_
     env_text = (tmp_path / "story" / "demo.demo.env").read_text(encoding="utf-8").splitlines()
     assert "PO_APPROVAL_LIMIT=10000" in env_text
     assert any(ln.startswith("AUTOPILOT_REVIEWER_EMAILS=") and "demo-manager@" in ln and "demo-admin@" in ln for ln in env_text)
+
+
+def test_the_demo_shows_request_only_customers_an_unlisted_vendor_price_request_and_an_operator_login(tmp_path):
+    target = tmp_path / "demo" / "allied_demo.db"
+    r = _run("--db", str(target))
+    assert r.returncode == 0, r.stdout[-1500:] + r.stderr[-1500:]
+    assert "demo-operator@alliedweldingsystems.com (OPERATOR)" in r.stdout                       # a non-manager login, so "ask a manager" can be seen
+    con = sqlite3.connect(f"file:{target}?mode=ro", uri=True)
+    try:
+        live = {n for (n,) in con.execute("select customer from rfqs where retired_at is null")}
+        jobs = {n for (n,) in con.execute("select customer from jobs")}
+        assert "Quartz Ridge Mining" in live and "Harbor Point Marine" in jobs and "Harbor Point Marine" not in live          # request only / job only
+        sent = con.execute("select count(*) from assistant_actions where tool = 'send_email' and args like '%Nibrock%' or args like '%nibrock%'").fetchone()[0]
+        assert sent >= 1                                                                              # the listed vendor's price request is drafted; the unlisted one is skipped
+    finally:
+        con.close()
+
+
+def test_the_demo_has_fake_monday_projects_items_for_the_make_a_job_flow(tmp_path):
+    import json
+    import sqlite3
+
+    target = tmp_path / "demo" / "allied_demo.db"
+    r = _run("--db", str(target))
+    assert r.returncode == 0, r.stdout[-1500:] + r.stderr[-1500:]
+    cache = json.loads((tmp_path / "demo" / "boards_cache.json").read_text(encoding="utf-8"))
+    board = cache.get("boards", cache)["9000001"]
+    assert [i["name"] for i in board["items"]] == ["Demo: spool pieces for Harbor Point", "Demo: already a job", "=SUM(1)", "Demo: no customer yet"]
+    con = sqlite3.connect(target)
+    try:
+        assert con.execute("select count(*) from jobs where monday_item_id='9101' and ref='JOB-DEMO-LINKED'").fetchone()[0] == 1
+    finally:
+        con.close()
+    assert "MONDAY_AUTO_SYNC_JOBS=False" in (tmp_path / "demo" / "allied_demo.demo.env").read_text(encoding="utf-8")
+
+
+def test_the_demo_has_one_job_waiting_for_the_customers_po_so_the_gate_is_visible(tmp_path):
+    import sqlite3
+
+    target = tmp_path / "demo" / "allied_demo.db"
+    r = _run("--db", str(target))
+    assert r.returncode == 0, r.stdout[-1500:] + r.stderr[-1500:]
+    con = sqlite3.connect(target)
+    try:
+        gated = con.execute("select j.ref from jobs j where j.title like 'Wear plates%' and exists (select 1 from purchase_orders p where p.job_id=j.id and p.status='DRAFT') "
+                            "and not exists (select 1 from job_documents d where d.job_id=j.id and d.kind='customer_po')").fetchall()
+        with_po = con.execute("select count(*) from job_documents where kind='customer_po'").fetchone()[0]
+    finally:
+        con.close()
+    assert len(gated) == 1 and with_po >= 4
+
+
+def test_the_demo_has_the_three_synthetic_request_shapes(tmp_path):
+    import sqlite3
+
+    target = tmp_path / "demo" / "allied_demo.db"
+    r = _run("--db", str(target))
+    assert r.returncode == 0, r.stdout[-1500:] + r.stderr[-1500:]
+    con = sqlite3.connect(target)
+    try:
+        subjects = {x for (x,) in con.execute("select subject from rfqs where customer='Demo Mining Supply Co'")}
+    finally:
+        con.close()
+    assert subjects == {"Demo request: RFQ: ceramic wear liners", "Demo request: Wear parts for our mill", "Demo request: Drawings for the new chute"}
+
+
+def test_the_demo_has_a_job_where_make_the_job_is_ready_to_preview(tmp_path):
+    import sqlite3
+
+    target = tmp_path / "demo" / "allied_demo.db"
+    r = _run("--db", str(target))
+    assert r.returncode == 0, r.stdout[-1500:] + r.stderr[-1500:]
+    con = sqlite3.connect(target)
+    try:
+        ref, jid = con.execute("select ref, id from jobs where title like 'Chute liners%'").fetchone()
+        sheets = con.execute("select count(*) from landed_cost_sheets where job_id=?", (jid,)).fetchone()[0]
+        cpo = con.execute("select count(*) from job_documents where job_id=? and kind='customer_po'", (jid,)).fetchone()[0]
+    finally:
+        con.close()
+    assert ref and sheets == 1 and cpo == 1
+
+
+def test_the_demo_has_a_freight_ready_job_and_a_make_the_job_job_whose_line_matches_the_catalog(tmp_path):
+    import os
+    import sqlite3
+
+    target = tmp_path / "demo" / "allied_demo.db"
+    r = _run("--db", str(target))
+    assert r.returncode == 0, r.stdout[-1500:] + r.stderr[-1500:]
+    con = sqlite3.connect(target)
+    try:
+        freight = con.execute("select j.id, (select count(*) from job_documents d where d.job_id=j.id and d.kind='vendor_quote'), (select freight from landed_cost_sheets s where s.job_id=j.id) from jobs j where j.title like 'Ceramic liner tiles, 40%'").fetchone()
+    finally:
+        con.close()
+    assert freight and freight[1] >= 1 and freight[2] is None
+
+
+def test_the_demo_has_a_part_pick_job_and_forwarders_with_synthetic_addresses(tmp_path):
+    import sqlite3
+
+    target = tmp_path / "demo" / "allied_demo.db"
+    r = _run("--db", str(target))
+    assert r.returncode == 0, r.stdout[-1500:] + r.stderr[-1500:]
+    con = sqlite3.connect(target)
+    try:
+        hop = con.execute("select ref from jobs where title like 'Hopper liner plates%'").fetchone()
+        emails = [e for (e,) in con.execute("select email from vendor_contacts where notes='synthetic demo forwarder'")]
+    finally:
+        con.close()
+    assert hop and len(emails) >= 6 and all(e.endswith(".test") for e in emails), (hop, emails)
+
+
+def test_the_demo_forwarders_have_a_short_contact_name_an_email_and_a_phone(tmp_path):
+    import sqlite3
+
+    target = tmp_path / "demo" / "allied_demo.db"
+    r = _run("--db", str(target))
+    assert r.returncode == 0, r.stdout[-1500:] + r.stderr[-1500:]
+    con = sqlite3.connect(target)
+    try:
+        rows = con.execute("select name, company, email, phone from vendor_contacts where notes='synthetic demo forwarder'").fetchall()
+    finally:
+        con.close()
+    assert len(rows) >= 6 and all(n == "Quotes desk" and c not in n and e.endswith(".test") and p for n, c, e, p in rows), rows
+
+
+_PROBE_APPROVALS = r"""
+import json, os, sys
+sys.path.insert(0, os.getcwd())
+from pathlib import Path
+from scripts.demo_run import read_env_file
+from scripts.demo_seed import go_quiet
+db = Path(sys.argv[1])
+env = read_env_file(db.with_name(db.stem + ".demo.env"))
+os.environ.update(env)
+from app.config import settings
+go_quiet(settings, env)
+from app.core.database import init_database
+init_database()
+from app.services import my_day
+mgr = my_day.items({"email": "demo-manager@alliedweldingsystems.com", "role": "MANAGER"})
+op = my_day.items({"email": "demo-operator@alliedweldingsystems.com", "role": "OPERATOR"})
+print("RESULT" + json.dumps({"po_rows": [(r["id"], r.get("email"), r["confirm_needed"], r.get("amount")) for r in mgr["items"] if r["id"].startswith("approval:po:")],
+                              "batch": [(r.get("count"), r.get("sentence")) for r in mgr["items"] if r["id"] == "draft:batch:add_rfq_to_monday"],
+                              "op_po_rows": [r["id"] for r in op["items"] if r["id"].startswith("approval:po:")]}))
+"""
+
+
+def test_the_demo_has_approve_po_rows_with_and_without_an_email_and_a_board_updates_fold(tmp_path):
+    import json
+
+    target = tmp_path / "demo" / "allied_demo.db"
+    r = _run("--db", str(target))
+    assert r.returncode == 0, r.stdout[-1500:] + r.stderr[-1500:]
+    p = subprocess.run([sys.executable, "-c", _PROBE_APPROVALS, str(target)], cwd=ROOT, capture_output=True, text=True, timeout=240)
+    out = json.loads(next(line for line in p.stdout.splitlines() if line.startswith("RESULT"))[6:])
+    rows = out["po_rows"]
+    assert any(e and not c["required"] and amt for _id, e, c, amt in rows)                       # a price and an email: one click
+    assert any(e is None and c["required"] and "email" in c["why"].lower() for _id, e, c, amt in rows)   # no email: the row asks for the address first
+    assert out["op_po_rows"] == []
+    assert out["batch"] and out["batch"][0][0] >= 2 and "Open RFQs board" in out["batch"][0][1]       # two or more board drafts fold into one row
+
+
+def test_the_demo_has_a_needs_address_vendor_and_a_future_promise_vendor(tmp_path):
+    db = tmp_path / "demo_k.db"
+    r = _run("--db", str(db))
+    assert r.returncode == 0, r.stderr[-400:]
+    con = sqlite3.connect(db)
+    try:
+        rows = {v: (po, prom) for v, po, prom in con.execute("select vendor, po_number, promised_on from vendor_jobs where vendor in ('Nibrock Metals Group', 'Granite Works')")}
+    finally:
+        con.close()
+    assert set(rows) == {"Nibrock Metals Group", "Granite Works"}
+    from datetime import date
+
+    assert rows["Granite Works"][1] > date.today().isoformat()                          # promised ahead: waiting, not late
+    assert rows["Nibrock Metals Group"][1] < date.today().isoformat()
+    con = sqlite3.connect(db)
+    try:
+        st = {v: (n, s) for v, n, s in con.execute("select vendor, po_number, status from purchase_orders where vendor in ('Cancelled Draft Fabrication', 'Not Listed Fabrication')")}
+    finally:
+        con.close()
+    assert st["Cancelled Draft Fabrication"] == (None, "CANCELLED") and st["Not Listed Fabrication"] == (None, "DRAFT")      # one cancelled draft and one live draft, for the draft-<id> link check

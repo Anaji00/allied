@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { editDraft, versionsFor } from '@/lib/assistant-api';
 import { authFetch } from '@/lib/api';
+import { T } from '@/components/t';
 
 export type BoardRow = { item_name: string; customer: string; status: string; notes: string };
 
@@ -152,7 +153,7 @@ export function RowDraft({ id, row, onDone }: { id: string; row: BoardRow; onDon
                 onDone();
               }}
             >
-              Done
+              <T>Done</T>
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -97,7 +97,7 @@ export function AlertGroups({ everyone }: { everyone: boolean }) {
                 {g.items[0] && <span className="min-w-0 truncate text-xs text-muted-foreground">· {g.items[0].title}</span>}
               </button>
               <Button size="sm" variant="ghost" onClick={() => closeGroup(g)}>
-                Done with all
+                Close all {g.count}
               </Button>
             </div>
             {isOpen && (

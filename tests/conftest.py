@@ -22,7 +22,23 @@ from pathlib import Path
 
 import pytest
 
-from app.config import settings
+# Tests never depend on the machine's .env or environment: BEFORE app.config is imported, the switches that change how the app behaves are forced (an environment variable beats
+# .env). A production .env (APP_ENV=production, real admin password, real link key) must not make a test run start in production mode.
+os.environ["APP_ENV"] = "test"
+os.environ["AUTH_DEV_BYPASS"] = "true"
+os.environ["REQUIRE_CUSTOMER_PO_BEFORE_VENDOR_PO"] = "false"   # most tests approve a PO with no customer order; test_job_checklist turns the gate on
+os.environ["TIME_SAVED_KEEP_SECONDS"] = "0"                  # the manager's time-saved figure is built fresh in tests; the speed test turns the keep on
+os.environ["TODAY_CACHE_SECONDS"] = "0"                       # Today is built fresh on every call in tests; test_today_cache turns the cache on
+for _k in ("ADMIN_PASSWORD", "QUICK_LINK_KEY", "ENGINEER_APPROVERS", "NUDGE_SENDERS", "FORWARDER_DOMAINS", "API_DOCS_ENABLED"):
+    os.environ.pop(_k, None)
+
+from app.config import settings  # noqa: E402
+
+# Whatever .env holds for these, a test sees the shipped default (blank or the placeholder), never a real secret or list.
+for _name in ("ADMIN_EMAIL", "ADMIN_PASSWORD", "QUICK_LINK_KEY", "ENGINEER_APPROVERS", "NUDGE_SENDERS", "FORWARDER_DOMAINS", "SECRET_KEY", "JWT_SECRET_KEY", "API_DOCS_ENABLED", "TRUSTED_PROXY_NETS"):
+    if _name in type(settings).model_fields:
+        setattr(settings, _name, type(settings).model_fields[_name].default)
+settings.APP_ENV = "test"
 
 # Must happen before app.main (and therefore init_database / EntityMatcher) is
 # imported, because those read these settings at construction time.

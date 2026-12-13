@@ -41,7 +41,7 @@ def _shape_ok(row):
 def test_every_kind_of_waiting_shows_up_as_one_row_with_one_click(api):
     me = f"md-operator-{TAG}@alliedweldingsystems.com"
     rfq = api("POST", "/create/rfq", json={"customer": CUSTOMER, "subject": f"Day {TAG}{uuid.uuid4().hex[:3]}"}).json()
-    job = api("POST", f"/jobs/from-rfq/{rfq['id']}").json()
+    job = api("POST", f"/jobs/from-rfq/{rfq['id']}", role="MANAGER").json()
     api("POST", f"/actions/job/{job['ref']}/handoff", json={"to": me, "note": "Check the drawing"})                                    # the ball is with me
     api("POST", f"/actions/job/{job['ref']}/share", json={"body": "Please look", "mentions": [me]}, role="MANAGER")                      # a manager mentions me
     notify.notify("test", f"day-{TAG}", f"Test alert {TAG}", "body", to=[me])                                                           # an alert for me
@@ -74,7 +74,7 @@ def test_a_snoozed_alert_is_left_out_and_the_counts_match_the_badge(api):
 
 def test_a_manager_sees_approvals_an_operator_does_not_and_a_viewer_sees_nothing(api):
     rfq = api("POST", "/create/rfq", json={"customer": CUSTOMER, "subject": f"Appr {TAG}{uuid.uuid4().hex[:3]}"}).json()
-    job = api("POST", f"/jobs/from-rfq/{rfq['id']}").json()
+    job = api("POST", f"/jobs/from-rfq/{rfq['id']}", role="MANAGER").json()
     api("POST", f"/jobs/{job['ref']}/design/approve", role="MANAGER")
     po = api("POST", f"/jobs/{job['ref']}/purchase-orders", json={"vendor": f"Appr Vendor {TAG}", "lines": [{"description": "bracket", "quantity": 1, "unit_cost": 40, "revision": "A"}]}).json()
     mgr = api("GET", "/my-day", role="MANAGER").json()
@@ -82,7 +82,7 @@ def test_a_manager_sees_approvals_an_operator_does_not_and_a_viewer_sees_nothing
     assert row["primary_action"]["path"] == f"/api/v1/purchase-orders/{po['id']}/approve" and row["primary_action"]["method"] == "POST"
     assert not any(r["kind"] == "approval" for r in api("GET", "/my-day", role="OPERATOR").json()["items"] if r["id"] == f"approval:po:{po['id']}")
     viewer = api("GET", "/my-day", role="VIEWER").json()
-    assert viewer == {"total": 0, "need_action": 0, "badge": 0, "counts": {}, "items": []}
+    assert {k: viewer[k] for k in ("total", "need_action", "badge", "counts", "items")} == {"total": 0, "need_action": 0, "badge": 0, "counts": {}, "items": []} and viewer["scanning"] is False        # plus the cache keys computed_at/as_of/partial/scanning
     api("POST", f"/purchase-orders/{po['id']}/approve", role="MANAGER")                                                                   # doing the click removes the row
     assert not any(r["id"] == f"approval:po:{po['id']}" for r in api("GET", "/my-day", role="MANAGER").json()["items"])
 
@@ -102,7 +102,7 @@ def test_the_brief_is_a_headline_and_linked_sentences_in_the_business_timezone(a
     quiet = api("GET", "/brief").json()
     assert quiet["headline"].startswith("Good morning") and "Tuesday 17 November" in quiet["headline"] and quiet["date"] == "2026-11-17" and quiet["timezone"] == "America/Chicago"
     rfq = api("POST", "/create/rfq", json={"customer": CUSTOMER, "subject": f"Brief {TAG}{uuid.uuid4().hex[:3]}"}).json()
-    job = api("POST", f"/jobs/from-rfq/{rfq['id']}").json()
+    job = api("POST", f"/jobs/from-rfq/{rfq['id']}", role="MANAGER").json()
     api("POST", f"/actions/job/{job['ref']}/handoff", json={"to": me, "note": "Look at it"})
     got = api("GET", "/brief").json()
     assert got["count"] >= 1 and got["items"] and all(i["sentence"] and i["link"].startswith("/") for i in got["items"])
@@ -113,7 +113,7 @@ def test_the_brief_is_a_headline_and_linked_sentences_in_the_business_timezone(a
 def _world(api):
     vendor = f"Prep Vendor {TAG}{uuid.uuid4().hex[:3]}"
     rfq = api("POST", "/create/rfq", json={"customer": CUSTOMER, "subject": f"Prep {TAG}{uuid.uuid4().hex[:3]}", "contact_email": f"b{TAG}@customer-example.test"}).json()
-    job = api("POST", f"/jobs/from-rfq/{rfq['id']}").json()
+    job = api("POST", f"/jobs/from-rfq/{rfq['id']}", role="MANAGER").json()
     api("POST", f"/jobs/{job['ref']}/design/approve", role="MANAGER")
     po = api("POST", f"/jobs/{job['ref']}/purchase-orders", json={"vendor": vendor, "lines": [{"description": "5in flex hose", "quantity": 2, "unit_cost": 100, "revision": "B"}]}).json()
     api("POST", f"/actions/job/{job['ref']}/share", json={"body": f"Prep comment {TAG}"})

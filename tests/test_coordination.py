@@ -320,7 +320,9 @@ def test_channels_follow_severity_and_quiet_hours(monkeypatch):
 def test_open_alert_is_not_repeated_after_the_cooldown(monkeypatch):
     key = f"t-open:{uuid.uuid4().hex}"
     assert alerts.notify("t", key, "once", "b", to=["a@allied.test"])
-    monkeypatch.setattr(settings, "NOTIFY_COOLDOWN_HOURS", 0)
+    # A cooldown of zero is "cutoff = now": on a clock that ticks every 15 ms (Windows) a row made a moment ago can still count as 'recent', so the third call below
+    # was sometimes refused. A cooldown that has surely run out (an hour in the past) makes the test about open/resolved only, whatever the clock does.
+    monkeypatch.setattr(settings, "NOTIFY_COOLDOWN_HOURS", -1)
     assert alerts.notify("t", key, "once", "b", to=["a@allied.test"]) is None       # still open
     alerts.resolve([key])
     assert alerts.notify("t", key, "again", "b", to=["a@allied.test"])               # came back after clearing

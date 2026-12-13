@@ -24,7 +24,6 @@ from app.models.rag_chat import (
 from app.services.agent_memory_cache import agent_memory_cache
 from app.services.ai.providers import AIUnavailableError, get_provider
 from app.services.document_scanner_service import document_scanner_service
-from app.services.vision_parser import VisionParser
 
 class RAGService:
     """Enterprise RAG Service indexing documents, master CSVs, quotes, and live order memory."""
@@ -37,7 +36,6 @@ class RAGService:
         self.data_dir = str(settings.DATA_DIR)
         self.kb_dir = os.path.join(self.data_dir, "knowledge_base")
         self.documents: List[Dict[str, Any]] = []
-        self.vision_parser = VisionParser()
         self._load_knowledge_bases()
 
     def reload_knowledge_bases(self):

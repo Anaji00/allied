@@ -171,6 +171,7 @@ class InboundOrderRequest(BaseModel):
     notes: Optional[str] = None
     blind_shipping: bool = True
     job: Optional[str] = None      # the job (JOB-2026-0001) this order belongs to; its vendors keep the PO numbers they already have
+    currency: Optional[str] = None  # the order's currency, from the "New order" currency box; blank = worked out from the facility. Only the currencies in SUPPORTED_CURRENCIES are accepted.
 
     model_config = ConfigDict(extra="ignore")
 

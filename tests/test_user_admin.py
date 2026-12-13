@@ -6,6 +6,15 @@ from app.config import settings
 from tests.conftest import staff_token
 
 
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _no_forced_first_change(monkeypatch):
+    """These tests sign new accounts in and use them straight away; the forced first password change has its own tests (test_account_safety_admin)."""
+    monkeypatch.setattr(settings, "FORCE_PASSWORD_CHANGE_ON_FIRST_SIGN_IN", False)
+
+
 def _auth(token):
     return {"Authorization": f"Bearer {token}"}
 

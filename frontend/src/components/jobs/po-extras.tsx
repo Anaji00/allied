@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { authFetch } from '@/lib/api';
 import { dateTime, money } from '@/lib/format';
+import { T } from '@/components/t';
 
 async function call<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
   const res = await authFetch(`/api/v1${path}`, {
@@ -20,7 +21,7 @@ async function call<T>(path: string, method = 'GET', body?: unknown): Promise<T>
     cache: 'no-store',
   });
   const out = (await res.json().catch(() => null)) as (T & { detail?: unknown }) | null;
-  if (res.status === 404) throw new Error('This isn’t switched on yet. Tell your administrator.');
+  if (res.status === 404) throw new Error('This isn’t turned on yet. Ask whoever looks after the app.');
   if (!res.ok) throw new Error(typeof out?.detail === 'string' ? out.detail : `That didn’t work (${res.status}).`);
   return out as T;
 }
@@ -98,7 +99,7 @@ export function FreightRfqButton({ poId }: { poId: number }) {
           </div>
           <DialogFooter>
             <Button variant="ghost" onClick={() => setOpen(false)}>
-              Cancel
+              <T>Cancel</T>
             </Button>
             <Button disabled={!f.forwarder_email.trim() || make.isPending} onClick={() => make.mutate()}>
               {make.isPending && <Loader2 className="animate-spin" />} Make the draft

@@ -6,6 +6,7 @@ import { dateTime } from '@/lib/format';
 
 type Overview = {
   text?: string;
+  not_ready?: { kind?: string; sales_order_number?: string; customer?: string; reason?: string; text?: string }[];
   ready_to_send?: { sales_orders?: number; purchase_orders?: number };
   history?: { at: string; by?: string; what?: string; detail?: string }[];
 };
@@ -31,6 +32,19 @@ export function SageOverview() {
       <p className="text-xs text-muted-foreground">
         A Sage file is the import file you download here and load into Sage yourself. Nothing is written into Sage from this app.
       </p>
+      {(o.not_ready ?? []).length > 0 && (
+        <div className="rounded-md bg-warn-soft px-3 py-2 text-[13px] text-warn">
+          <p className="font-medium">Not ready yet</p>
+          <ul className="grid gap-0.5">
+            {o.not_ready!.slice(0, 8).map((n, i) => (
+              <li key={i}>
+                {n.kind === 'purchase order' ? 'PO' : 'Order'} {n.sales_order_number}
+                {n.customer ? ` (${n.customer})` : ''}: {n.reason ?? n.text}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {(o.history ?? []).length > 0 && (
         <ul className="grid gap-0.5 text-[13px] text-muted-foreground">
           {o.history!.slice(0, 5).map((h, i) => (

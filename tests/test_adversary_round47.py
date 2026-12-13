@@ -522,7 +522,7 @@ def test_a_find_for_two_similar_customers_never_mixes_their_records(monkeypatch)
     from app.services import search
     from app.services.assistant import find_tools
 
-    def fake(q, limit=8, staff=True):
+    def fake(q, limit=8, staff=True, manager=False):
         hits = [{"type": "job", "title": f"JOB-{1 if 'north' in q.lower() else 2} {q}", "sub": "open", "ref": "J", "link": "/x", "where": "w"}]
         return {"query": q, "total": 1, "groups": [{"type": "job", "label": "Jobs", "hits": hits}]}
 

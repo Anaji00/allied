@@ -79,8 +79,14 @@ def unbilled(user: Dict[str, Any], min_days: int = 0) -> Dict[str, Any]:
             age = max(0, (today - business_date_of(since)).days) if since else 0
             if age < max(0, int(min_days)):
                 continue
-            items.append({"job_id": job.id, "job_ref": job.ref, "title": job.title, "customer": job.customer or (order.customer_name if order else None), "sales_order_number": job.sales_order_number,
+            customer_name = job.customer or (order.customer_name if order else None)
+            from app.services import customer_invoicing
+
+            inv_pref = customer_invoicing.for_customer(customer_name)
+            items.append({"job_id": job.id, "job_ref": job.ref, "title": job.title, "customer": customer_name, "sales_order_number": job.sales_order_number,
                           "customer_po_number": order.customer_po_number if order else None, "why": why, "waiting_days": age,
+                          "invoice_method": inv_pref.get("invoice_method") or None,
+                          "invoice_instructions": inv_pref.get("invoice_instructions") or None,
                           "amount_to_bill": _m(_d(order.total_revenue)) if (money and order is not None and order.total_revenue is not None) else None})
         stamp = _last_import(db)
     items.sort(key=lambda r: -r["waiting_days"])

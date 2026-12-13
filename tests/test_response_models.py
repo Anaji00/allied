@@ -46,7 +46,7 @@ def test_every_listed_route_names_its_response_model_in_the_openapi():
 
 def test_what_each_route_really_answers_fits_its_model_and_nothing_is_dropped(api):
     rfq = api("POST", "/create/rfq", json={"customer": CUSTOMER, "subject": f"Model {TAG}{uuid.uuid4().hex[:3]}"}).json()
-    ref = api("POST", f"/jobs/from-rfq/{rfq['id']}").json()["ref"]
+    ref = api("POST", f"/jobs/from-rfq/{rfq['id']}", role="MANAGER").json()["ref"]
     api("POST", f"/jobs/{ref}/design/approve", role="MANAGER")
     api("POST", f"/jobs/{ref}/purchase-orders", json={"vendor": f"V {TAG}", "lines": [{"description": "x", "quantity": 2, "unit_cost": 2500, "revision": "A"}]})
     api("POST", f"/actions/job/{ref}/share", json={"body": f"comment {TAG}"})

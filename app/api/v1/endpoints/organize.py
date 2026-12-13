@@ -92,7 +92,23 @@ def list_vendor_contacts(q: str = Query("", max_length=100), company: str = Quer
 
 @vendor_contacts_router.post("", summary="Add a vendor contact (a manager)", status_code=201)
 def add_vendor_contact(body: Dict[str, Any] = Body(...), user: dict = Depends(require_manager)) -> Dict[str, Any]:
-    return _call(svc.add_vendor_contact, body, user)
+    out = _call(svc.add_vendor_contact, body, user)
+    # One path for a vendor's address: the master vendor list. A contact row never becomes the address a draft goes to; when the company is on the master list and it has no address yet,
+    # this saves the contact's email there through the same audited, manager-only write as PATCH /records/vendor/{id}.
+    from app.services import master_vendors, records
+
+    email = str(body.get("email") or "").strip()
+    row = master_vendors.get(body.get("company")) if body.get("company") else None
+    out = dict(out)
+    out["address_note"] = "A vendor's email address for drafts is read only from the master vendor list (PATCH /records/vendor/{vendor_id}, field email, a manager)."
+    out["saved_to_master"] = False
+    if email and row and not master_vendors.plain_address(row.get("email")):
+        try:
+            records.set_vendor_email(row["vendor_id"], email, user)
+            out["saved_to_master"] = True
+        except Exception as exc:  # noqa: BLE001 - the contact is saved either way; the note above says where the address belongs
+            out["master_error"] = str(exc)[:200]
+    return out
 
 
 @vendor_contacts_router.patch("/{contact_id}", summary="Change a vendor contact (a manager)")

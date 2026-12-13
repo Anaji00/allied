@@ -8,6 +8,7 @@ import { EmptyState, RowsSkeleton } from '@/components/data/states';
 import { FilterChips, NativeSelect } from '@/components/data/filters';
 import { ToneBadge } from '@/components/data/tone-badge';
 import { Button } from '@/components/ui/button';
+import { RowActions, useServerRowActions, withNext } from '@/components/data/row-actions';
 import { useAuth } from '@/context/AuthContext';
 import { date, money } from '@/lib/format';
 import { MakeCustomer } from './make-customer';
@@ -39,7 +40,7 @@ export function Pipeline() {
   if (!list.data)
     return (
       <EmptyState title="Leads aren’t ready yet">
-        The app’s server needs an update to keep leads. Ask whoever runs the server to restart it, then reload this page.
+        Leads aren’t turned on yet. Ask whoever looks after the app, then reload this page.
       </EmptyState>
     );
 
@@ -117,6 +118,7 @@ function LeadRow({
 }) {
   const [template, setTemplate] = useState('');
   const [draft, setDraft] = useState<Draft | null>(null);
+  const serverActions = useServerRowActions(onChanged);
   const blocked = l.do_not_contact || l.bad_address;
   const why = l.do_not_contact
     ? 'On the do-not-contact list'
@@ -202,6 +204,11 @@ function LeadRow({
             {outreach.isPending && <Loader2 className="animate-spin" />} Write an email
           </Button>
           {l.company && <MakeCustomer lead={l} onDone={onChanged} />}
+          <RowActions
+            rowLabel={l.name || l.company || `lead ${l.id}`}
+            main={serverActions(withNext(l), String(l.id))[0] ?? null}
+            more={serverActions(withNext(l), String(l.id)).slice(1)}
+          />
           {!l.sequence?.name && !blocked && l.email && (
             <Button size="sm" variant="outline" disabled={sequence.isPending} onClick={() => sequence.mutate()}>
               Start follow-ups

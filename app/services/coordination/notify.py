@@ -417,7 +417,30 @@ def inbox(email: Optional[str] = None, open_only: bool = False, limit: int = 100
     if email:
         e = email.strip().lower()
         out = [n for n in out if e in {r.lower() for r in n["recipients"] or []} or (n["assignee"] or "").lower() == e]
+        out = _scrub_for(e, out)
     return out
+
+
+_MONEY_TEXT = re.compile(r"(?:US?\$|\$)\s?\d[\d,]*(?:\.\d+)?|\b\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?\b|\b\d+\.\d{2}\b(?!\s?(?:mm|cm|in|ft|kg|lb|m)\b)")
+
+
+def scrub_money(text: Any) -> str:
+    """Dollar amounts taken out of a sentence, for anyone who is not a manager or administrator."""
+    return _MONEY_TEXT.sub("an amount", str(text or ""))
+
+
+def _scrub_for(email: str, rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """An alert's words, for a person who is not a manager or administrator, carry no amounts (a vendor invoice, a deposit): the alert itself still reaches them."""
+    try:
+        from app.core.security import _account
+
+        acct = _account(email)
+        role = str(acct[1]).upper() if acct else "VIEWER"
+    except Exception:  # noqa: BLE001 - when the role cannot be read, the safer reading applies
+        role = "VIEWER"
+    if role in ("MANAGER", "ADMIN"):
+        return rows
+    return [{**n, "title": scrub_money(n.get("title")), "body": scrub_money(n.get("body"))} for n in rows]
 
 
 def group_of(kind: str) -> str:

@@ -1,5 +1,6 @@
 'use client';
 
+import { CompanyLink } from '@/components/data/company-link';
 import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -11,6 +12,7 @@ import { Input } from '@/components/ui/input';
 import { useAuth } from '@/context/AuthContext';
 import { authFetch } from '@/lib/api';
 import { day } from '@/lib/format';
+import { T } from '@/components/t';
 
 type Part = {
   equipment_tag?: string | null;
@@ -86,7 +88,7 @@ export function ReorderReminders() {
           {plants.map((p) => (
             <li key={`${p.customer_id}-${p.plant}`} className="grid gap-1 rounded-md border p-3 text-[13px]">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-medium">{p.customer}</span>
+                <CompanyLink name={p.customer} className="font-medium" />
                 <span className="text-xs text-muted-foreground">{p.plant}</span>
                 <span className="text-xs text-muted-foreground">
                   {p.parts.length} part{p.parts.length === 1 ? '' : 's'}
@@ -141,7 +143,7 @@ export function ReorderReminders() {
             </Field>
             <DialogFooter>
               <Button variant="ghost" onClick={() => setAsking(null)}>
-                Cancel
+                <T>Cancel</T>
               </Button>
               <Button disabled={!to.trim() || make.isPending} onClick={() => make.mutate(asking)}>
                 {make.isPending && <Loader2 className="animate-spin" />} Make the draft

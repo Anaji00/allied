@@ -65,7 +65,7 @@ def open_quotes(older_than_days: int = 30, include_kept: bool = False, money: bo
             eff = _effective(db, r)
             out.append({"id": r.id, "number": r.number, "customer": r.customer, "contact_email": r.contact_email, "quote_number": r.quote_number, "sent_at": _aware(r.quoted_at).isoformat(), "age_days": (now - _aware(r.quoted_at)).days,
                         "total": (f"{Decimal(str(r.quote_amount)):.2f}" if (money and r.quote_amount is not None) else None), "last_follow_up_at": eff["last_follow_up_at"],
-                        "outcome": eff["outcome"], "kept_until": kept_until.isoformat() if kept_until else None, "snoozed": snoozed})
+                        "item_key": f"rfq:{r.number}", "open_link": f"/orders?kind=rfq&ref={r.number}", "outcome": eff["outcome"], "kept_until": kept_until.isoformat() if kept_until else None, "snoozed": snoozed})
     return {"total": len(out), "older_than_days": int(older_than_days), "items": out, "note": "Each quote is your choice: chase it, close it, or keep it for a while. Nothing here is automatic."}
 
 

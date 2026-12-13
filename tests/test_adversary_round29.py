@@ -48,7 +48,6 @@ def test_other_spellings_are_found_or_the_page_is_blocked(name):
         pytest.xfail(f"ADV29-T1 {name!r} not found")
 
 
-@pytest.mark.xfail(strict=False, reason="ADV29-T2 a name split across two columns/lines in the text layer by other words in between ('Owens' ... 'Corning') is only found when the words are adjacent in extraction order")
 def test_t2_name_split_by_a_gap_is_found():
     d = fitz.open()
     p = d.new_page(width=420, height=300)

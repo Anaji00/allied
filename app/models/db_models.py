@@ -1393,6 +1393,26 @@ class MailAccountRejectionDB(Base):
     created_at = Column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
 
+class SageExportBatchDB(Base):
+    """One Sage export file the app handed out: which orders were in it, who took it, and whether it was imported or put back. Rows are never deleted."""
+
+    __tablename__ = "sage_export_batches"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    kind = Column(String(20), nullable=False, index=True)              # sales_orders | purchase_orders
+    created_by = Column(String(320), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=_utcnow, nullable=False, index=True)
+    file_name = Column(String(120), nullable=False)
+    file_sha256 = Column(String(64), nullable=False)
+    order_ids = Column(JSON, nullable=False)                          # the sales order numbers in the file
+    status = Column(String(12), nullable=False, default="downloaded")   # downloaded | imported | put_back
+    imported_by = Column(String(320), nullable=True)
+    imported_at = Column(DateTime(timezone=True), nullable=True)
+    put_back_by = Column(String(320), nullable=True)
+    put_back_at = Column(DateTime(timezone=True), nullable=True)
+    put_back_reason = Column(String(500), nullable=True)
+
+
 class QualityEventDB(Base):
     """A defect, a remake or a credit, as fields instead of notes: what happened, on which job and vendor, and how it ended."""
 

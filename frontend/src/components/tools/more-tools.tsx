@@ -164,7 +164,7 @@ export function ExportBoardTool() {
         <Field label="Kind of file">
           <NativeSelect value={format} onChange={(e) => setFormat(e.target.value)} className="w-32">
             <option value="xlsx">Excel</option>
-            <option value="csv">CSV</option>
+            <option value="csv">CSV (spreadsheet text)</option>
             <option value="pdf">PDF</option>
           </NativeSelect>
         </Field>
@@ -239,7 +239,7 @@ export function AutomationsTool() {
       note="Ready-made rules that draft or remind for you. They follow fixed rules, use no AI, and anything that goes outside Allied waits for a person to approve."
     >
       {q.isPending && <Loader2 className="animate-spin text-muted-foreground" />}
-      {q.error && <p className="text-sm text-muted-foreground">This isn’t switched on yet. Tell your administrator.</p>}
+      {q.error && <p className="text-sm text-muted-foreground">This isn’t turned on yet. Ask whoever looks after the app.</p>}
       {q.data && (
         <ul className="grid divide-y rounded-md border">
           {q.data.map((a) => (

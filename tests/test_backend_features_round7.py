@@ -125,7 +125,7 @@ def test_a_job_lists_every_stage_with_dates_from_its_records_and_marks_the_stuck
     from app.services.coordination.jobs import STAGES
     assert [s["stage"] for s in stages] == STAGES
     first = stages[0]
-    assert first["done"] and first["entered_at"] and set(first) == {"stage", "stage_word", "done", "entered_at", "by", "blocked_reason"}
+    assert first["done"] and first["entered_at"] and set(first) == {"stage", "stage_word", "done", "skipped", "not_recorded", "entered_at", "by", "blocked_reason"}
     assert not any(s["done"] and s["entered_at"] is None and s["stage"] in ("DESIGN_APPROVED",) for s in stages)
     assert sum(1 for s in stages if s["blocked_reason"]) <= 1
 
@@ -273,7 +273,7 @@ def test_me_needs_lines_have_links_and_plain_words_and_the_count_matches(client)
     me = _me()
     nid = _alert(me)
     got = client.get("/api/v1/me/needs", headers=_h(me)).json()
-    assert got["total"] == sum(got["counts"].values()) == got["counts"]["alerts"] + got["counts"]["drafts"] + got["counts"]["ball"]
+    assert got["total"] == sum(got["counts"].values()) == got["counts"]["alerts"] + got["counts"]["drafts"] + got["counts"]["ball"] + got["counts"].get("rfq", 0)
     a = next(x for x in got["alerts"] if x["id"] == nid)
     assert a["status_word"] == "Behind" and a["link"] and "age_days" in a
     assert {i["kind"] for i in got["items"]} >= {"alert"} and all(set(i) == {"kind", "ref", "title", "status_word", "link", "age_days"} for i in got["items"])

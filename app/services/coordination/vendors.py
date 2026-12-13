@@ -76,6 +76,13 @@ def _as_dict(j: VendorJobDB) -> Dict[str, Any]:
     for k in ("created_at", "updated_at"):
         d[k] = d[k].isoformat() if d.get(k) else None
     d["status_word"] = status_words.word("vendor_job", d.get("status"))
+    try:
+        from app.services import deposit_wait
+
+        dep = deposit_wait.status(d.get("vendor"), d.get("purchase_order_id"), d.get("po_number"))
+    except Exception:  # noqa: BLE001 - a deposit lookup never stops the board
+        dep = {"applies": False, "waiting": False, "deposit_paid": None, "sentence": ""}
+    d["starts_after_deposit"], d["waiting_for_deposit"], d["deposit_paid"] = dep["applies"], dep["waiting"], dep["deposit_paid"]
     return d
 
 
@@ -199,7 +206,9 @@ def _assess_core(j: Dict[str, Any], project: Optional[Dict[str, Any]], card: Opt
                              if ordered and j.get("quoted_lead_days") is not None else None)
     if committed and committed < on:
         state = "late"
-        out["days_late"] = (on - committed).days
+        from app.services import lateness
+
+        out["days_late"] = lateness.days_late(committed, on)                                  # the one helper every surface takes the number from
         said = "promised" if promised else f"quoted {j['quoted_lead_days']} days from {_nice(ordered)}, so due"
         reasons.append(f"{said} {_nice(committed)}, not shipped ({out['days_late']} days late)")
     if need and ship and ship > need:
@@ -236,15 +245,18 @@ def _assess_core(j: Dict[str, Any], project: Optional[Dict[str, Any]], card: Opt
 
 _NEXT_STEP = {"late": "Ask the vendor for a new ship date.", "will_miss": "Ask the vendor whether the date can be pulled in, or tell the customer it will be late.",
               "at_risk": "Ask the vendor to reconfirm the ship date.", "no_ack": "Ask the vendor to confirm the PO and give a date.", "checkin": "Ask the vendor to reconfirm the ship date.",
-              "no_dates": "Ask the vendor for a promise date.", "shipped": "Check the shipment arrived and ask for photos; make sure the bill is paid when due.", "on_track": "Nothing to do now."}
+              "no_dates": "Ask the vendor for a promise date.", "waiting_for_deposit": "Pay or chase the deposit; the vendor does not start until it is paid.", "shipped": "Check the shipment arrived and ask for photos; make sure the bill is paid when due.", "on_track": "Nothing to do now."}
 
 
 def assess(j: Dict[str, Any], project: Optional[Dict[str, Any]], card: Optional[Dict[str, Any]], on: date) -> Dict[str, Any]:
     """The assessment (see _assess_core) plus plain words for the screen: `text` says it in one sentence (promised, must ship by, how late or how many days to spare) and
     `next_step_suggested` names a sensible next step from the state. A negative slack is never shown as a bare number: it reads "N days too late"."""
     out = _assess_core(j, project, card, on)
+    if j.get("waiting_for_deposit") and out.get("state") in ("on_track", "no_dates", "checkin", "no_ack", "at_risk"):
+        out["state"] = "waiting_for_deposit"                                  # late and will_miss still win: they are the bigger news
+        out["reasons"] = list(out.get("reasons") or []) + ["the vendor starts only after the deposit, and it is not paid yet"]
     state = out.get("state")
-    bits = []
+    bits = ["Waiting for the deposit; the vendor starts once it is paid"] if state == "waiting_for_deposit" else []
     promised, need, slack = _day(j.get("promised_on")), _day(out.get("need_by")), out.get("slack_days")
     if promised:
         bits.append(f"Promised {_nice(promised)}")
@@ -334,6 +346,8 @@ def first_follow_up(j: Dict[str, Any]) -> Optional[date]:
     ordered = _day(j.get("ordered_on"))
     if not ordered or _day(j.get("shipped_on")):
         return None
+    if j.get("waiting_for_deposit"):                                  # the vendor has not started: ask for the deposit early, not after the whole lead time
+        return ordered + timedelta(days=settings.VENDOR_DEPOSIT_CHASE_DAYS)
     first = ordered + timedelta(days=follow_up_wait(j)[0])
     promised = _day(j.get("promised_on"))
     return max(first, promised + timedelta(days=1)) if promised else first
@@ -347,10 +361,12 @@ def _follow_up(j: Dict[str, Any], chased: Dict[str, Any], on: date) -> Optional[
     if first is None:
         return None
     days, basis = follow_up_wait(j)
+    if j.get("waiting_for_deposit"):
+        days, basis = settings.VENDOR_DEPOSIT_CHASE_DAYS, "this vendor starts only after the deposit, which is not paid yet"
     started = j["ordered_on"] in (chased.get("for_po") or set()) or any(
         made >= j["ordered_on"] for made in chased.get("undated") or [])
     reached = first <= on
-    if first > _day(j["ordered_on"]) + timedelta(days=days):
+    if first > _day(j["ordered_on"]) + timedelta(days=days) and not j.get("waiting_for_deposit"):
         basis = f"{basis}; held until after the vendor's confirmed date {j['promised_on']}"
     reason = (f"PO sent {j['ordered_on']}, not shipped after {(on - _day(j['ordered_on'])).days} days (wait {days} days: {basis})"
               if reached else f"first follow-up {first.isoformat()} ({basis})")
@@ -398,7 +414,7 @@ def overview(on: Optional[date] = None, include_shipped: bool = False) -> Dict[s
     projects = _projects()
     chased = _chasers()
     out = []
-    counts = {"late": 0, "will_miss": 0, "at_risk": 0, "no_ack": 0, "checkin": 0}
+    counts = {"late": 0, "will_miss": 0, "at_risk": 0, "no_ack": 0, "checkin": 0, "waiting_for_deposit": 0}
     for j in jobs:
         p = projects.get(j.get("project_item_id") or "")
         try:
@@ -416,7 +432,7 @@ def overview(on: Optional[date] = None, include_shipped: bool = False) -> Dict[s
             counts[j["state"]] += 1
         if include_shipped or j["state"] != "shipped":
             out.append(j)
-    order = {"late": 0, "will_miss": 1, "at_risk": 2, "no_ack": 3, "checkin": 4, "no_dates": 5, "on_track": 6, "shipped": 7}
+    order = {"late": 0, "will_miss": 1, "at_risk": 2, "no_ack": 3, "checkin": 4, "waiting_for_deposit": 4, "no_dates": 5, "on_track": 6, "shipped": 7}
     out.sort(key=lambda j: (order.get(j["state"], 9), j.get("expected") or "9999"))
     return {"today": on.isoformat(), "counts": counts, "jobs": out,
             "vendors": sorted(cards.values(), key=lambda v: (v["otd_promise"] is None, v["otd_promise"] or 0)),

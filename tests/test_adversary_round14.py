@@ -55,6 +55,7 @@ def test_an_unknown_account_takes_about_as_long_as_a_known_one(client):
         for _ in range(3):
             _login(client, e, "wrong-password-1")
         return (time.perf_counter() - t) / 3
+    _login(client, email, "wrong-password-1")                          # warm up: the first sign-in pays one-time start-up costs that are not about the account
     known, unknown = avg(email), avg("nobody-timing-r14@alliedweldingsystems.com")
     assert unknown > known * 0.8
 

@@ -12,6 +12,7 @@ import { PasteToFill } from '@/components/extract/paste-to-fill';
 import { useAuth } from '@/context/AuthContext';
 import { VendorInput } from './vendor-pick';
 import { jobsCall, type Job } from './job-types';
+import { T } from '@/components/t';
 
 /**
  * "The vendor's price is in": records the vendor's quotation on the job, which makes that vendor's purchase order
@@ -67,7 +68,7 @@ export function VendorQuoteButton({ job }: { job: Job }) {
   return (
     <>
       <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
-        Vendor price is in
+        I have the vendor’s price
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-md">
@@ -139,7 +140,7 @@ export function VendorQuoteButton({ job }: { job: Job }) {
           </form>
           <DialogFooter>
             <Button variant="ghost" onClick={() => setOpen(false)}>
-              Cancel
+              <T>Cancel</T>
             </Button>
             <Button type="submit" form="vendor-quote" disabled={!form.vendor.trim() || save.isPending}>
               {save.isPending && <Loader2 className="animate-spin" />}

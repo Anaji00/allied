@@ -156,7 +156,7 @@ export function MondayChanges() {
 
   if (status.isPending) return <RowsSkeleton rows={3} />;
   if (!status.data)
-    return <EmptyState title="Not available yet">The list of changes waiting for monday shows up here once it is switched on.</EmptyState>;
+    return <EmptyState title="Not ready yet">The list of changes waiting for monday shows up here once it is turned on. Ask whoever looks after the app.</EmptyState>;
   const s = status.data;
   const rows = list.data ?? [];
   const chosenIds = rows.filter((r) => r.status === 'STAGED' && picked.has(r.id)).map((r) => r.id);

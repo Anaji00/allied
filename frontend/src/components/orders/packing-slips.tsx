@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Download, Loader2 } from 'lucide-react';
+import { Download, Loader2, Printer } from 'lucide-react';
 import { DataTable, columnHelper } from '@/components/data/data-table';
 import { DownloadMenu } from '@/components/data/download-menu';
 import { FilterChips } from '@/components/data/filters';
@@ -13,7 +13,8 @@ import { Button } from '@/components/ui/button';
 import { useAuth } from '@/context/AuthContext';
 import { authFetch } from '@/lib/api';
 import { openDocument } from '@/lib/assistant-api';
-import { since } from '@/lib/format';
+import { poLabel, since } from '@/lib/format';
+import { useOrders } from './use-orders';
 
 type State = 'QUEUED' | 'READY' | 'FAILED' | 'PRINTED';
 type Job = {
@@ -74,6 +75,8 @@ export function PackingSlips() {
   const state: State = picked ?? ((allCounts.FAILED ?? 0) > 0 ? 'FAILED' : 'READY');
   const queue = usePackingQueue(state);
   const counts = summary.data?.counts ?? queue.data?.counts ?? {};
+  const orders = useOrders({ q: '', view: 'all', vendor: '', page: 1 });
+  const printableOrders = (orders.data?.items ?? []).filter((o) => o.has_packing_slip);
 
   const act = useMutation({
     mutationFn: async ({ so, what }: { so: string; what: 'retry' | 'printed' }) => {
@@ -158,8 +161,8 @@ export function PackingSlips() {
   if (queue.isError) return <EmptyState title="Couldn’t load packing slips">{queue.error.message}</EmptyState>;
   if (queue.data === null)
     return (
-      <EmptyState title="Not available yet">
-        Packing slips will be made and queued here for each new order once the system update is switched on.
+      <EmptyState title="Not ready yet">
+        Packing slips will be made and queued here for each new order once it is turned on. Ask whoever looks after the app.
       </EmptyState>
     );
 
@@ -190,9 +193,36 @@ export function PackingSlips() {
         getRowId={(j) => j.sales_order_number}
         minWidth={640}
         empty={
-          <EmptyState title="No packing slips here">
-            No packing slip has been made yet. Once one is made it shows up here, ready to print.
-          </EmptyState>
+          state === 'READY' && printableOrders.length > 0 ? (
+            <div className="grid gap-2 rounded-lg border bg-card p-4">
+              <p className="text-sm font-medium">
+                {printableOrders.length} order{printableOrders.length === 1 ? '' : 's'} ready to print
+              </p>
+              <ul className="grid divide-y rounded-md border text-[13px]">
+                {printableOrders.map((o) => (
+                  <li key={o.sales_order_number} className="flex flex-wrap items-center gap-3 px-3 py-2">
+                    <span className="font-mono text-xs font-medium">{o.sales_order_number}</span>
+                    {o.customer_po_number && (
+                      <span className="font-mono text-xs text-muted-foreground">{poLabel(o.customer_po_number)}</span>
+                    )}
+                    <span className="min-w-0 flex-1 truncate">{o.customer_name}</span>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={open.isPending}
+                      onClick={() => open.mutate(`/api/v1/orders/${encodeURIComponent(o.sales_order_number)}/packing-slip`)}
+                    >
+                      <Printer /> Print
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : (
+            <EmptyState title="No packing slips here">
+              No packing slip is in this queue right now. Once one is made it shows up here, ready to print.
+            </EmptyState>
+          )
         }
       />
     </div>

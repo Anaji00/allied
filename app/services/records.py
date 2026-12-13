@@ -23,6 +23,23 @@ class RecordError(ValueError):
     pass
 
 
+class VersionNeeded(RecordError):
+    """The job's Owner and Due are changed against the version the screen last read (the route says 428)."""
+
+
+class StaleVersion(RecordError):
+    """Someone changed the owner or due date since the screen last read it (the route says 409)."""
+
+
+JOB_BALL_FIELDS = ("owner_email", "due_at")
+
+
+def _ball_version(owner: Any, due: Any) -> str:
+    import hashlib
+
+    return hashlib.sha1(f"{str(owner or '').lower()}|{due or ''}".encode("utf-8")).hexdigest()[:12]
+
+
 def _f(field: str, label: str, ftype: str, editable: bool = True, choices: Optional[List[str]] = None) -> Dict[str, Any]:
     return {"field": field, "label": label, "type": ftype, "editable": editable, **({"choices": choices} if choices else {})}
 
@@ -40,7 +57,8 @@ def _schema(kind: str) -> List[Dict[str, Any]]:
                 _f("owner_email", "Owner", "email"), _f("vendor", "Vendor(s)", "text"), _f("complexity", "Complexity", "choice", True, c["complexity"]),
                 _f("notes", "Notes", "long_text"), _f("status", "Status", "text", False)]
     if kind == "job":
-        return [_f("ref", "Job", "text", False), _f("title", "Title", "text"), _f("customer", "Customer", "text"), _f("stage_word", "Stage", "text", False), _f("monday_item_id", "monday item", "text")]
+        return [_f("ref", "Job", "text", False), _f("title", "Title", "text"), _f("customer", "Customer", "text"), _f("stage_word", "Stage", "text", False), _f("monday_item_id", "monday item", "text"),
+                _f("owner_email", "Owner", "email"), _f("due_at", "Due", "date")]
     if kind == "po":
         return [_f("po_number", "PO", "text", False), _f("vendor", "Vendor", "text", False), _f("vendor_email", "Vendor email", "email"), _f("terms", "Terms", "text"),
                 _f("ship_via", "Ship via", "text"), _f("good_thru", "Good through", "text"), _f("incoterm", "Incoterm", "choice", True, c["incoterm"]), _f("status_word", "Status", "text", False)]
@@ -58,10 +76,12 @@ def _schema(kind: str) -> List[Dict[str, Any]]:
     if kind == "customer":
         return [_f("customer_id", "Customer ID", "text", False), _f("customer_name", "Name", "text", False), _f("email", "Email", "email"), _f("contact_name", "Contact", "text"),
                 _f("payment_terms", "Terms", "text"), _f("billing_address", "Billing address", "long_text"), _f("shipping_address", "Shipping address", "long_text"),
-                _f("sales_rep", "Sales rep", "text"), _f("shipping_method", "Ship via", "text")]
+                _f("sales_rep", "Sales rep", "text"), _f("shipping_method", "Ship via", "text"),
+                _f("invoice_method", "How they want the invoice", "choice", True, ["email", "portal", "SAP", "other"]), _f("invoice_instructions", "Invoice instructions", "text")]
     if kind == "vendor":
         return [_f("vendor_id", "Vendor ID", "text", False), _f("vendor_name", "Name", "text", False), _f("email", "Email", "email"), _f("phone", "Phone", "text"),
-                _f("payment_terms", "Terms", "text"), _f("vendor_address", "Address", "long_text")]
+                _f("payment_terms", "Terms", "text"), _f("vendor_address", "Address", "long_text"),
+                _f("starts_after_deposit", "Starts work after the deposit", "choice", True, ["yes", "no"])]
     raise RecordError(f"Records are: {', '.join(KINDS)}.")
 
 
@@ -78,10 +98,36 @@ def _read(kind: str, ref: str, manager: bool = False) -> Dict[str, Any]:
         with SessionLocal() as db:
             row = db.query(JobDB).filter(JobDB.ref == out["ref"]).first()
             out["monday_item_id"] = (row.monday_item_id if row else None) or ""
+        q = out.get("rfq") or {}
+        full = {}
+        if q.get("number"):
+            from app.services.coordination import rfqs
+
+            try:
+                full = rfqs.get(q["number"])
+            except LookupError:
+                full = {}
+        out["owner_email"], out["due_at"] = full.get("owner_email") or "", str(full.get("due_at") or "")[:10]      # a job's owner and due date are its quote request's
+        out["has_rfq"], out["rfq_closed"] = bool(full), (full.get("status") in ("WON", "LOST", "NO_BID"))
+        out["version"] = _ball_version(out["owner_email"], out["due_at"])
         return out
     if kind == "po":
         from app.services.coordination import purchase_orders
 
+        from app.core import refs as _refs
+
+        rid = _refs.draft_id(ref) or _refs.id_form(ref)                        # id-<id> / draft-<id>: that record by id
+        if rid is not None:
+            po = purchase_orders.get(int(rid)) if int(rid) < 10**12 else None
+            if not po:
+                raise LookupError(f"No purchase order {ref}.")
+            return po
+        pn = _refs.po_form(ref)                                                # po-<number>: by PO number only
+        if pn is not None:
+            po = purchase_orders.by_number(pn) or purchase_orders.by_number(str(ref))
+            if not po:
+                raise LookupError(f"No purchase order {ref}.")
+            return po
         by_num = purchase_orders.by_number(str(ref))
         by_id = purchase_orders.get(int(ref)) if str(ref).isdigit() and int(ref) < 10**6 else None
         if by_num and by_id and by_num["id"] != by_id["id"]:                   # one set of words, two purchase orders: ask, never guess
@@ -128,12 +174,12 @@ def _read(kind: str, ref: str, manager: bool = False) -> Dict[str, Any]:
     raise RecordError(f"Records are: {', '.join(KINDS)}.")
 
 
-MANAGER_FIELDS = {"product": {"base_price", "standard_cost", "preferred_vendor"}}
+MANAGER_FIELDS = {"product": {"base_price", "standard_cost", "preferred_vendor"}, "vendor": {"starts_after_deposit", "email"}, "customer": {"invoice_method", "invoice_instructions"}}
 
 
 def check_role(kind: str, field: str, user: Dict[str, Any]) -> None:
     if field in MANAGER_FIELDS.get(kind, ()) and user.get("role") not in ("MANAGER", "ADMIN"):
-        raise PermissionError("Only a manager can change a part's price, cost or vendor.")
+        raise PermissionError("Only a manager can change this.")
 
 
 def _po_gone_out(rfq: Dict[str, Any]) -> bool:
@@ -160,6 +206,11 @@ def why_locked(kind: str, rec: Dict[str, Any], f: Dict[str, Any]) -> str:
         return "The customer is fixed once the sales order is made."
     if kind == "job" and f["field"] == "customer" and any(p.get("status") in ("SENDING", "SENT", "ACKNOWLEDGED") for p in (rec.get("purchase_orders") or [])):
         return "The customer is fixed once a purchase order has gone to a vendor."
+    if kind == "job" and f["field"] in JOB_BALL_FIELDS:
+        if not rec.get("has_rfq"):
+            return "This job has no quote request, so there is no owner or due date to change here."
+        if rec.get("rfq_closed"):
+            return "The quote request is closed (won, lost or no bid), so its owner and due date cannot change."
     if kind == "job" and rec.get("stage") == "CLOSED":
         return "This job is closed."
     return ""
@@ -173,7 +224,10 @@ def fields(kind: str, ref: str, role: str = "MANAGER") -> Dict[str, Any]:
     for f in sc:
         why = why_locked(kind, rec, f) or ("Only a manager can change this." if f["field"] in MANAGER_FIELDS.get(kind, ()) and role not in ("MANAGER", "ADMIN") else "")
         out.append({**f, "value": "" if rec.get(f["field"]) is None else rec.get(f["field"]), "editable": f["editable"] and not why, "why_locked": why})
-    return {"kind": kind, "ref": ref, "fields": out}
+    res = {"kind": kind, "ref": ref, "fields": out}
+    if kind == "job":
+        res["version"] = rec.get("version")                                       # send it back with a change to Owner or Due (409 if someone changed them meanwhile)
+    return res
 
 
 def _field(kind: str, name: str) -> Dict[str, Any]:
@@ -238,6 +292,11 @@ def _apply(kind: str, ref: str, f: Dict[str, Any], value: str, user: Dict[str, A
 
         s = _read("shipment", ref)
         shipments.update(s["id"], {("eta" if name == "eta_current" else name): value}, user.get("email", ""), source="manual")
+    elif kind == "job" and name in JOB_BALL_FIELDS:
+        from app.services.coordination import jobs, rfqs
+
+        j = jobs.get(ref, staff=True)
+        rfqs.update(j["rfq"]["number"], {"owner_email": value} if name == "owner_email" else {"due_on": value}, user)
     elif kind == "job" and name == "monday_item_id":
         from app.services import jobs_board
 
@@ -277,7 +336,23 @@ def _apply(kind: str, ref: str, f: Dict[str, Any], value: str, user: Dict[str, A
             raise RecordError("; ".join(res.errors)[:300] or "The part was not changed.")
 
 
-def patch(kind: str, ref: str, field: str, text: str, user: Dict[str, Any], today: Optional[date] = None) -> Dict[str, Any]:
+def set_vendor_email(vendor_id: str, email: str, user: Dict[str, Any]) -> None:
+    """Write ONE vendor's email into the master vendor list (the same audited import that PATCH /records/vendor/{id} uses). Callers check the role and that the cell is blank."""
+    import csv
+    import io
+
+    from app.services.csv_import_service import csv_import_service
+
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=["vendor_id", "email"], lineterminator="\n")
+    w.writeheader()
+    w.writerow({"vendor_id": vendor_id, "email": email})
+    res = csv_import_service.import_csv(buf.getvalue(), "VENDORS", actor_email=user.get("email", "system"), actor_role=user.get("role", "SYSTEM"))
+    if res.records_updated + res.records_created < 1:
+        raise RecordError("; ".join(res.errors)[:300] or "The address was not saved.")
+
+
+def patch(kind: str, ref: str, field: str, text: str, user: Dict[str, Any], today: Optional[date] = None, version: Optional[str] = None) -> Dict[str, Any]:
     """Change one field from typed text. The change is made by the service that owns the record, so its rules apply (a sent PO is locked, and so on)."""
     if kind not in KINDS:
         raise RecordError(f"Records are: {', '.join(KINDS)}.")
@@ -287,7 +362,15 @@ def patch(kind: str, ref: str, field: str, text: str, user: Dict[str, Any], toda
     why = why_locked(kind, before, f)
     if why:
         raise RecordError(f"{f['label']} can't be changed: {why[0].lower() + why[1:]}")
+    if kind == "job" and f["field"] in JOB_BALL_FIELDS:
+        if version in (None, ""):
+            raise VersionNeeded("Send the version you read with the job's fields (the owner and due date change against it).")
+        if str(version) != str(before.get("version")):
+            raise StaleVersion("Someone changed the owner or due date since you looked. Reload the job and try again.")
     got = understand(f, text, today)
+    if kind == "job" and f["field"] == "owner_email" and user.get("role") not in ("MANAGER", "ADMIN"):
+        if before.get("owner_email") and got["value"].lower() != str(user.get("email") or "").lower():
+            raise PermissionError("Only a manager can hand a job that has an owner to someone else. You can take it yourself.")
     was = before.get(f["field"])
     _apply(kind, ref, f, got["value"], user)
     after = _read(kind, ref)

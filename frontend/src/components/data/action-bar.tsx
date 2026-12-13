@@ -92,7 +92,7 @@ export function ActionBar({
     <div className="flex flex-wrap items-center gap-1.5" role="toolbar" aria-label="Actions">
       {thread && (
         <Button size="sm" variant="outline" onClick={() => setHanding(true)}>
-          <Send /> Hand off
+          <Send /> Pass it on
         </Button>
       )}
       {server && <FollowButton kind={server.kind} refId={server.ref} />}

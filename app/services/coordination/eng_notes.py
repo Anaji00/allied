@@ -29,18 +29,47 @@ _read_lock = threading.Lock()
 
 
 def _job(item_id: str) -> Dict[str, Any]:
-    """The job's name, board and engineers: from the Engineering board copy, else any board read."""
+    """The target's name, board/scope id, and default engineers: supports monday milestones, monday projects,
+    monday board items, app jobs (JOB-... or job:<ref>), projects (project:<id>), RFQs (rfq:<ref>), and orders (order:<ref>)."""
+    from app.models.db_models import JobDB, MondayProjectDB, OrderDB, RfqDB
+
+    raw = str(item_id or "").strip()
+    kind, sep, ref = raw.partition(":")
+    if not sep:
+        kind, ref = "", raw
     with SessionLocal() as db:
-        m = db.get(MondayMilestoneDB, str(item_id))
+        if kind == "job" or ref.upper().startswith("JOB-"):
+            j = db.query(JobDB).filter(JobDB.ref == ref.upper()).first()
+            if j is not None:
+                return {"name": f"{j.ref} {j.title or ''}".strip(), "board_id": "job", "engineers": []}
+        if kind == "rfq" or ref.upper().startswith("RFQ-"):
+            r = db.query(RfqDB).filter(RfqDB.number == ref.upper()).first()
+            if r is not None:
+                return {"name": f"RFQ {r.number} {r.subject or ''}".strip(), "board_id": "rfq", "engineers": [r.owner_email] if r.owner_email else []}
+        if kind == "order":
+            so = ref.removeprefix("SO-")
+            o = db.query(OrderDB).filter(OrderDB.sales_order_number.in_([so, f"SO-{so}"])).first()
+            if o is not None:
+                return {"name": f"Order {o.customer_po_number or o.sales_order_number}", "board_id": "order", "engineers": []}
+        if kind == "project":
+            p = db.get(MondayProjectDB, ref)
+            if p is not None:
+                return {"name": p.name, "board_id": p.board_id or "project", "engineers": list(p.owner_emails or [])}
+        m = db.get(MondayMilestoneDB, ref)
         if m is not None:
             return {"name": m.name, "board_id": m.board_id, "engineers": list(m.owner_emails or [])}
+        p = db.get(MondayProjectDB, ref)
+        if p is not None:
+            return {"name": p.name, "board_id": p.board_id or "project", "engineers": list(p.owner_emails or [])}
     from app.services.coordination import boards
 
     with boards._lock:   # the raw board copy: no need to build every board's full view to find one item
         for b in boards._mirror.values():
-            row = next((r for r in b["items"] if r["id"] == str(item_id)), None)
+            row = next((r for r in b["items"] if r["id"] == ref), None)
             if row is not None:
                 return {"name": row["name"], "board_id": b["board_id"], "engineers": []}
+    if kind in ("job", "project", "rfq", "order", "vendor_job", "shipment", "board_item", "milestone") and ref:
+        return {"name": f"{kind.replace('_', ' ').title()} {ref}", "board_id": kind, "engineers": []}
     raise LookupError(f"No job {item_id} on the boards read so far.")
 
 
@@ -140,7 +169,7 @@ def post(item_id: str, text: str, user: Dict[str, Any], languages: Optional[List
         raise ValueError(f"Translations offered: {', '.join(LANGS)} (Mandarin, Vietnamese).")
     job = _job(item_id)
     recipients = list(dict.fromkeys(e.strip().lower() for e in (to or job["engineers"]) if e and "@" in e))
-    if not recipients:
+    if not recipients and not voice:
         raise ValueError("Nobody is assigned to this job on the board; choose who should get the note.")
     author = user.get("email", "unknown")
     translations = {lang: _translate(text, lang, author) for lang in dict.fromkeys(languages or [])}

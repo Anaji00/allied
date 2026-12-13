@@ -22,7 +22,7 @@ def weekly(user: Dict[str, Any]) -> Dict[str, Any]:
             parts.append(sentence.format(n=_n(v, one, many), v=v))
 
     add("this_week", "order", "orders", "{n} came in over the last week.")
-    add("quotes_waiting", "quote is", "quotes are", "{n} waiting for an answer.")
+    add("quotes_waiting", "sent quote is", "sent quotes are", "{n} waiting for an answer (new requests that still need a quote are on Today, not counted here).")
     add("vendors_late", "vendor order is", "vendor orders are", "{n} late or about to miss the date.")
     add("shipments_quiet", "shipment has", "shipments have", "{n} had no news for a while.")
     add("drafts_waiting", "draft is", "drafts are", "{n} waiting for a person's OK.")

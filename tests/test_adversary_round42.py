@@ -149,7 +149,7 @@ def test_price_request_roles_limits_and_pending_drafts_only(api, nowhere):
     body = ok.json()
     assert len(body["drafted"]) == 1 and len(body["skipped"]) == 3 and "Nothing was sent" in body["message"]
     args, status = _args(body["drafted"][0]["action_id"])
-    assert status == "PENDING" and args["_audience"] == "vendor" and args["to"] == v["email"] and "SHIPPING INSTRUCTIONS" not in args["body"]
+    assert status == "PENDING" and args["_audience"] == "vendor" and args["to"] == v["email"] and "SHIPPING INSTRUCTIONS" in args["body"]
 
 
 def test_the_draft_names_the_items_but_never_the_customer_a_so_number_or_a_price(api, nowhere):

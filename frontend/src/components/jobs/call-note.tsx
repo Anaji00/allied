@@ -8,9 +8,11 @@ import { Field } from '@/components/data/filters';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Textarea } from '@/components/ui/textarea';
+import { InlineAiBar } from '@/components/ai/inline-ai-bar';
 import { authFetch } from '@/lib/api';
 import { versionsFor } from '@/lib/assistant-api';
 import { SuggestionCard } from '@/components/ai/suggestion-card';
+import { T } from '@/components/t';
 
 type Action = { label: string; method: string; path: string; body?: unknown };
 type Note = {
@@ -103,6 +105,7 @@ export function CallNote({ jobRef, onClose }: { jobRef: string; onClose: () => v
           <div className="grid gap-3">
             <Field label="What was said">
               <Textarea rows={6} value={text} onChange={(e) => setText(e.target.value)} placeholder="Paste the call here" autoFocus />
+              {text.trim().length >= 4 && <InlineAiBar text={text} onChange={setText} mode="note" />}
             </Field>
             <input
               ref={file}
@@ -201,7 +204,7 @@ export function CallNote({ jobRef, onClose }: { jobRef: string; onClose: () => v
           ) : (
             <>
               <Button variant="ghost" onClick={onClose}>
-                Cancel
+                <T>Cancel</T>
               </Button>
               <Button disabled={!text.trim() || make.isPending} onClick={() => make.mutate(null)}>
                 {make.isPending && <Loader2 className="animate-spin" />}

@@ -81,7 +81,7 @@ def test_a_catalogue_part_can_be_put_on_a_board_and_the_rfq_has_an_action_bar(ap
 
 def test_the_book_flags_jobs_waiting_more_than_three_days_and_filters_them(api):
     rfq = api("POST", "/create/rfq", json={"customer": "Owens Corning Starr Composites", "subject": f"Late {TAG}{uuid.uuid4().hex[:3]}"}).json()
-    job = api("POST", f"/jobs/from-rfq/{rfq['id']}").json()
+    job = api("POST", f"/jobs/from-rfq/{rfq['id']}", role="MANAGER").json()
     api("POST", f"/actions/job/{job['ref']}/handoff", json={"ball_with": "vendor", "to": "Helen at Zibo", "note": "Proforma"})
     fresh = api("GET", "/book", params={"area": "jobs", "q": job["ref"]}).json()["rows"][0]
     assert fresh["late"] is False and fresh["days_waiting"] is not None and fresh["days_waiting"] <= 1

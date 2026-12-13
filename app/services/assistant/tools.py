@@ -383,6 +383,8 @@ def design_hold(args: Dict[str, Any], user: Dict[str, Any]) -> None:
         return
     from app.services.coordination import jobs
 
+    if user.get("role") not in ("ADMIN", "MANAGER") and not jobs.from_rfq_preview(str(args["rfq_number"]))["exists"]:
+        raise ValueError(f"{args['rfq_number']} has no job yet, and only a manager makes the job; this purchase order stays waiting.")
     job = jobs.from_rfq(str(args["rfq_number"]), user)
     if not jobs.design_approved(job["id"]):
         raise ValueError(f"The design for {job['ref']} is not approved yet. A manager approves it on the job first; this purchase order stays waiting.")
@@ -639,6 +641,10 @@ from app.services.assistant import route_tools  # noqa: E402
 
 TOOLS.update({t.name: t for t in route_tools.TOOLS})
 
+from app.services.assistant import block_tools  # noqa: E402
+
+TOOLS.update({t.name: t for t in block_tools.TOOLS})
+
 
 def all_tools() -> Dict[str, Tool]:
     from app.services.assistant import mcp
@@ -655,17 +661,18 @@ _CORE = ("find_anything", "find_orders", "vendor_status", "rfq_status", "shipmen
 _TOPICS = [
     (("order", "packing", "slip", "dispatch", "sales order", "so-", "sage", "export"),
      ("order_detail", "packing_slip", "sage_export_preview", "sage_lookup")),
+    (("margin", "markup", "profit", "what did we quote", "what we quoted"), ("order_detail",)),
     (("mtr", "heat", "cert", "ncr", "material test"), ("mtr_lookup",)),
     (("lead", "target", "prospect", "outreach"), ("lead_targets",)),
-    (("exception", "review queue", "flagged", "stuck", "held", "bill", "invoice", "reconcil", "dispute", "mismatch"),
+    (("exception", "review queue", "flagged", "stuck", "held", "bill", "invoice", "reconcil", "dispute", "mismatch", "for review", "needs review", "we pay", "did we pay", "we paid", "supplier bill"),
      ("exception_queue", "reconciliation_recent", "resolve_exception")),
     (("mail", "email", "inbox", "wrote", "reply", "complain"), ("mail_search",)),
-    (("automation", "recipe", "rule", "autopilot", "switch on", "switch off", "turn on", "turn off"),
+    (("automation", "recipe", "rule", "autopilot", "switch on", "switch off", "turn on", "turn off", "chaser play", "the play", "chaser", "on its own", "by itself", "on their own", "system do"),
      ("recipes_list", "recipes_preview", "toggle_recipe", "add_starter_recipe", "run_recipes_now", "automation_status", "run_autopilot")),
     (("note", "engineer", "drawing", "scan", "milestone"), ("notes_list", "post_engineering_note")),
     (("audit", "who changed", "history"), ("audit_recent",)),
     (("call", "spoke", "phoned", "rang ", "log a note", "note on", "add a note"), ("add_call_note",)),
-    (("vendor", "supplier", "po ", "lead time", "kws", "kingcera", "helen"), ("create_vendor_job", "update_vendor_job", "vendor_scorecard")),
+    (("vendor", "supplier", "po ", "lead time", "kws", "kingcera", "helen", "ship date", "shipdate", "promised", "confirmed date", "ship by"), ("create_vendor_job", "update_vendor_job", "vendor_scorecard")),
     (("shipment", "container", "freight", "eta", "vessel", "forwarder", "tracking"), ("create_shipment", "update_shipment")),
     (("rfq", "quote", "quoting", "request for", "pricing", "priced", "won", "lost", "no bid"), ("log_rfq", "update_rfq")),
     (("spec", "procedure", "weld", "price list", "how do", "how to", "standard"), ("search_knowledge",)),
@@ -680,9 +687,12 @@ _TOPICS = [
     (("part ", "parts", "part#", "sku", "item number", "used on", "do we have", "stock", "where is it used"), ("find_part",)),
     (("lead", "prospect", "turn into a customer", "make a customer", "now a customer", "they said yes", "became a customer"), ("make_customer_from_lead",)),
     (("mail", "email", "e-mail", "message from", "belongs to", "company page", "goes with", "file this"), ("link_mail_to_company",)),
-    (("owe", "owes", "owed", "unpaid", "overdue invoice", "balance", "receivable", "collect", "chase", "pay us", "paid us", "invoice"), ("who_owes_us",)),
+    (("owe", "owes", "owed", "unpaid", "overdue invoice", "balance", "receivable", "collect", "chase", "pay us", "paid us", "invoice",
+      "ows", "payed", "pay me", "paying", "mony", "money", "cash", "outstanding", "slow payer", "not paid", "haven't paid", "hasnt paid", "hasn't paid"), ("who_owes_us",)),   # the way it is typed in a hurry
     (("follow up", "follow-up", "followup", "remind me", "call back", "get back to"), ("hand_ball", "add_call_note", "snooze_alert")),
     (("typo", "my last card", "last draft", "that draft", "the draft", "that card", "the card", "same but", "instead of that", "the other one", "do that again", "again"), ("fix_my_last_card",)),
+    (("block", "stuck", "why can't", "why cant", "why can not", "why is this", "why isn't", "why isnt", "waiting on", "waiting for", "holding up", "greyed", "locked", "what's next", "whats next",
+      "next step", "can't i", "cant i", "unavailable", "not available", "por qué no", "bloquea", "为什么不能", "卡住", "tại sao không", "bị chặn"), ("why_is_this_blocked",)),
     # The same topics in Spanish, Mandarin and Vietnamese: the words people actually type.
     (("agregar", "añadir", "anadir", "nuevo cliente", "cliente", "contacto", "crear", "添加", "新增", "新建", "客户", "联系人", "thêm", "khách hàng", "liên hệ", "tạo"), ("add_anything",)),
     (("cambiar", "mover", "fecha", "corregir", "actualizar", "更改", "修改", "改", "日期", "更新", "đổi", "sửa", "ngày", "cập nhật", "dời"), ("edit_record", "edit_po_lines", "edit_rfq_items")),

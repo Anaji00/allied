@@ -196,10 +196,26 @@ def pdf_bytes(sheet_id: int) -> bytes:
         return buf.getvalue()
 
 
+def mapping_check(q: Dict[str, Any]) -> Dict[str, Any]:
+    """Is every quote item's Sage item ID known to Allied's Sage (SAGE_ITEM_MAP)? Lists the ones that are not, with the reason, so nothing is pasted with a guessed ID."""
+    imap = _item_map()
+    unmapped = []
+    for i in q["items"]:
+        iid = str(i.get("item_id") or "").strip()
+        if not iid:
+            unmapped.append({"item": i["n"], "item_id": None, "description": i["description"], "reason": "No Sage item ID is set on this item."})
+        elif iid.upper() not in imap:
+            unmapped.append({"item": i["n"], "item_id": iid, "description": i["description"], "reason": f"{iid} is not a Sage item ID Allied's Sage knows."})
+    return {"ok": not unmapped, "unmapped": unmapped, "known_ids": sorted(imap)}
+
+
 def sage_quote_rows(sheet_id: int) -> Dict[str, Any]:
     """The quote in the order of Sage 50's Quotes screen, for typing or pasting: one header block and one row per item. Staged for a person; nothing is written to Sage."""
     q = build(sheet_id)
-    return {"header": {"customer_id": q["customer_id"], "customer": q["customer"], "quote_reference": q["reference"], "date": q["date"], "good_thru": q["valid_until"], "terms": q["terms"]},
+    chk = mapping_check(q)
+    return {"paste_ready": chk["ok"], "unmapped_items": chk["unmapped"], "known_sage_item_ids": chk["known_ids"],
+            "sage_items": [{"item": i["n"], "item_id": str(i["item_id"]).upper()} for i in q["items"] if i.get("item_id") and str(i["item_id"]).upper() in set(chk["known_ids"])],
+            "header": {"customer_id": q["customer_id"], "customer": q["customer"], "quote_reference": q["reference"], "date": q["date"], "good_thru": q["valid_until"], "terms": q["terms"]},
             "lines": [{"item": i["n"], "description": i["description"], "quantity": i["quantity"], "unit_price": i["unit_price"], "amount": i["amount"]} for i in q["items"]], "total": q["total"], "reminder": INLAND}
 
 
@@ -208,6 +224,8 @@ def sage_paste_xlsx(sheet_id: int) -> bytes:
     from openpyxl.styles import Font
 
     s = sage_quote_rows(sheet_id)
+    if not s["paste_ready"]:
+        raise QuoteError(409, "The Sage paste sheet is not offered yet: " + "; ".join(f"item {u['item']}: {u['reason']}" for u in s["unmapped_items"]) + " Set the Sage item ID on each item first.")
     wb = Workbook()
     ws = wb.active
     ws.title = "Sage quote"

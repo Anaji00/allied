@@ -29,3 +29,6 @@ Thumbs.db
 
 # Placeholder mount for the optional replica folder
 /.replica-off/
+
+# Personal staff draft (names and roles): never committed
+/docs/PEOPLE_DRAFT.md

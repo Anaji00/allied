@@ -500,7 +500,8 @@ class CSVImportService:
 
         fieldnames = [
             "customer_id", "customer_name", "billing_address", "shipping_address",
-            "payment_terms", "sales_rep", "email", "contact_name", "shipping_method"
+            "payment_terms", "sales_rep", "email", "contact_name", "shipping_method",
+            "invoice_method", "invoice_instructions"                       # optional columns: how this customer wants its invoice (email, portal, SAP, other) and a short instruction
         ]
 
         def key_of(row, existing):
@@ -522,6 +523,8 @@ class CSVImportService:
                 "email": "",
                 "contact_name": "",
                 "shipping_method": "MOTOR FRT",
+                "invoice_method": "",
+                "invoice_instructions": "",
             }
 
         created, updated, errors, changed = self._merge_master_rows(
@@ -552,7 +555,7 @@ class CSVImportService:
 
         fieldnames = [
             "vendor_id", "vendor_name", "vendor_address", "payment_terms",
-            "email", "phone", "po_special_instructions"
+            "email", "phone", "po_special_instructions", "starts_after_deposit"
         ]
 
         def key_of(row, _existing):
@@ -568,6 +571,7 @@ class CSVImportService:
                 "email": "",
                 "phone": "",
                 "po_special_instructions": "INCLUDE ALLIED PACKING SLIP ONLY.",
+                "starts_after_deposit": "",
             }
 
         created, updated, errors, changed = self._merge_master_rows(

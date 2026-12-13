@@ -151,6 +151,16 @@ def changes(status: Optional[str] = None, limit: int = 200) -> List[Dict[str, An
         return [_as_dict(r) for r in q.order_by(MondayChangeDB.created_at.desc()).limit(limit)]
 
 
+def staged_counts() -> Dict[str, Any]:
+    """THE count of changes staged for monday and not yet pushed: {total, by_board:{board_id: n}}. Today's brief, the boards page and Admin health all read it from here, so they cannot disagree.
+    Counts what is waiting to be pushed (status STAGED), the same rows the board's pending list shows."""
+    by_board: Dict[str, int] = {}
+    with SessionLocal() as db:
+        for (bid,) in db.query(MondayChangeDB.board_id).filter(MondayChangeDB.status == "STAGED"):
+            by_board[str(bid or "")] = by_board.get(str(bid or ""), 0) + 1
+    return {"total": sum(by_board.values()), "by_board": by_board}
+
+
 def status() -> Dict[str, Any]:
     from app.core.container import get_monday_client
 
@@ -164,7 +174,7 @@ def status() -> Dict[str, Any]:
               "monday is read-only: changes are staged and nothing is pushed until the owner turns writing on (MONDAY_READ_ONLY)." if settings.MONDAY_READ_ONLY
               else "Writing is on: staged changes can be pushed.")
     return {"connected": bool(client.live), "read_only": bool(settings.MONDAY_READ_ONLY), "can_push": ready, "mode": settings.MONDAY_PUSH_MODE,
-            "staged": counts.get("STAGED", 0), "failed": counts.get("FAILED", 0), "counts": counts, "detail": detail}
+            "staged": staged_counts()["total"], "failed": counts.get("FAILED", 0), "counts": counts, "detail": detail}
 
 
 def _mirror(board_id: str) -> Dict[str, Any]:
@@ -609,8 +619,6 @@ def edit_staged(change_id: int, changes_in: Dict[str, Any], who: str = "", role:
     if not isinstance(changes_in, dict) or not changes_in:
         raise ValueError("Nothing to change.")
     seen = changes_in.get("version")
-    if seen in (None, ""):
-        raise MissingVersion("Send the `version` of this change as you last saw it (the `updated_at` of the change) with your edit, so you never overwrite someone else's edit.")
     is_boss = role in ("MANAGER", "ADMIN")
     with SessionLocal() as db:
         row = db.get(MondayChangeDB, change_id)
@@ -619,7 +627,9 @@ def edit_staged(change_id: int, changes_in: Dict[str, Any], who: str = "", role:
         _may_touch(row, who, role)
         if row.status != "STAGED":
             raise ValueError("Only a waiting (staged) change can be edited.")
-        if seen is not None and str(seen) != (row.updated_at.isoformat() if row.updated_at else None):
+        if seen in (None, ""):                                              # after who and what state: an unknown or foreign change is 404/403, a finished one 400
+            raise MissingVersion("Send the `version` of this change as you last saw it (the `updated_at` of the change) with your edit, so you never overwrite someone else's edit.")
+        if str(seen) != (row.updated_at.isoformat() if row.updated_at else None):
             raise StaleChange("This change was changed by someone else after you opened it. Refresh and edit again.")
         before = row.updated_at
         payload = dict(row.payload or {})

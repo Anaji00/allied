@@ -7,7 +7,7 @@ from typing import Any, Dict, Iterable, List
 
 ORDER_KEYS = ("total_expense", "gross_margin_pct", "margin_pct", "gross_margin", "total_cost")
 ORDER_LINE_KEYS = ("unit_cost", "cost", "extended_cost", "vendor_cost", "expense")
-PO_KEYS = ("total", "approval_limit", "total_cost")
+PO_KEYS = ("total", "approval_limit", "total_cost", "quote_total", "quote_difference", "quote_note")
 PO_LINE_KEYS = ("unit_cost", "amount", "cost", "price", "extended_cost")
 
 
@@ -67,3 +67,15 @@ def hide_pos(rows: List[Dict[str, Any]], user: Dict[str, Any]) -> List[Dict[str,
         for r in rows or []:
             hide_po(r, user)
     return rows
+
+
+def hide_job_documents(documents: Any, user: Dict[str, Any]) -> Any:
+    """A vendor's quotation total is a cost: only managers and administrators see it on a job's documents (in place; returns the same object). Everything else printed on the document stays."""
+    if sees_po_money(user) or not isinstance(documents, dict):
+        return documents
+    for d in documents.get("items") or []:
+        if isinstance(d, dict) and d.get("kind") == "vendor_quote" and isinstance(d.get("fields"), dict):
+            for k in ("total", "amount", "subtotal", "total_amount"):
+                if k in d["fields"]:
+                    d["fields"][k] = None
+    return documents

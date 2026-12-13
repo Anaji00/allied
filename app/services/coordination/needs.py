@@ -53,7 +53,12 @@ def for_person(user: Dict[str, Any], limit: int = 20) -> Dict[str, Any]:
     try:
         from app.services import my_day
 
-        total = my_day.items(user)["need_action"]                   # the ONE number: what Today's list says needs the person (the badge, the headline and /my-day agree)
+        today = my_day.items_cached(user)
+        total = today["need_action"]                                # the ONE number: what Today's list says needs the person (the badge, the headline and /my-day agree)
+        new_requests = today["counts"].get("rfq", 0)                # new quote requests nobody owns count for everyone who can take them
+        if new_requests:
+            counts["rfq"] = new_requests
+            all_open += new_requests
     except Exception:  # noqa: BLE001 - if Today can't be worked out, fall back to everything open
         total = all_open
     return {"total": total, "all_open": all_open, "counts": counts, "drafts": draft_lines, "alerts": alert_lines, "ball": ball_lines, "items": merged}

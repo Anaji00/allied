@@ -27,7 +27,7 @@ const nums = (t: string) =>
 export function Settings() {
   const q = useLeadSettings();
   if (q.isPending) return <RowsSkeleton rows={5} />;
-  if (!q.data) return <EmptyState title="Settings aren’t ready yet">The app’s server needs an update to keep lead settings.</EmptyState>;
+  if (!q.data) return <EmptyState title="Settings aren’t ready yet">Lead settings aren’t turned on yet. Ask whoever looks after the app.</EmptyState>;
   return (
     <div className="grid min-w-0 gap-4">
       <SettingsForm initial={q.data} />

@@ -8,6 +8,7 @@ import { NativeSelect } from '@/components/data/filters';
 import { Button } from '@/components/ui/button';
 import { authFetch } from '@/lib/api';
 import { downloadBlob } from './job-types';
+import { Hint } from '@/components/data/hint';
 
 type Paperwork = {
   total?: number | null;
@@ -121,6 +122,18 @@ export function CustomsPapers({ poId }: { poId: number | string }) {
                         .replace(/no tariff number/, 'no tariff number (what the goods are)')}
                     </li>
                   ))}
+                  <li className="list-none text-muted-foreground">
+                    {d.missing!.some((m) => /incoterm/i.test(m.text)) && (
+                      <span className="mr-2">
+                        Incoterm <Hint term="incoterm" label="an Incoterm" />
+                      </span>
+                    )}
+                    {d.missing!.some((m) => /tariff/i.test(m.text)) && (
+                      <span>
+                        Tariff number <Hint term="tariffNumber" label="a tariff number" />
+                      </span>
+                    )}
+                  </li>
                 </ul>
               )}
               {(d.notes ?? []).map((n, i) => (

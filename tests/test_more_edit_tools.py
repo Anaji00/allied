@@ -86,8 +86,10 @@ def test_customer_and_vendor_details_are_editable_by_words_and_unknown_ones_are_
             records.patch(kind, cid if kind == "customer" else vid, field, "x", OP)
     with pytest.raises(LookupError):
         records.fields("customer", "NO-SUCH-CUSTOMER")
-    card = _card("edit_record", {"kind": "supplier", "ref": vid, "field": "email", "text": f"orders{TAG}@vendor-example.test"})
-    assert agent.decide(card["id"], True, OP)["status"] == "DONE"
+    with pytest.raises(PermissionError):                                                  # a vendor's address is a manager's change (the master list is the only source of it)
+        records.patch("vendor", vid, "email", f"orders{TAG}@vendor-example.test", OP)
+    card = _card("edit_record", {"kind": "supplier", "ref": vid, "field": "email", "text": f"orders{TAG}@vendor-example.test"}, BOSS)
+    assert agent.decide(card["id"], True, BOSS)["status"] == "DONE"
     assert m.vendors_cache[vid]["email"] == f"orders{TAG}@vendor-example.test" or records._read("vendor", vid)["email"] == f"orders{TAG}@vendor-example.test"
 
 

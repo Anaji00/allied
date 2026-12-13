@@ -2,7 +2,7 @@
 
 Rules (the same ones the one-at-a-time administrator route already has, plus these):
   - a person who already has an account (or appears twice in the list) is refused, never changed;
-  - a manager may bring in VIEWER and OPERATOR accounts; MANAGER and ADMIN accounts need an administrator (the owner expects only two administrators, and any more is warned about);
+  - a manager may bring in VIEWER and OPERATOR accounts; MANAGER and ADMIN accounts need an administrator (the owner's expected number of administrators is a setting, EXPECTED_ADMIN_COUNT, and any more is warned about);
   - NO PASSWORD is ever shown or stored in plain text: each new account gets a random password that is hashed at once and never kept, so nobody can sign in until an administrator sets a first password
     (PATCH /auth/users/{email}). Nothing is emailed or texted to anyone.
 This is separate from "Bring in people from a list" for ALERTS (staff contacts): that only lists who gets told and creates no login. Both read lines with the same name-and-email reader (staff_paste.parse)."""
@@ -13,6 +13,7 @@ import secrets
 import threading
 from typing import Any, Dict, List
 
+from app.config import settings
 from app.core.audit import audit_log
 from app.core.database import SessionLocal
 from app.core.security import VALID_ROLES, hash_password
@@ -24,7 +25,6 @@ from app.services import staff_paste
 MAX_ROWS = 100
 MAX_TEXT = 200_000
 _LOCK = threading.Lock()
-EXPECTED_ADMINS = 2
 _EMAIL = re.compile(r"^[A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 MANAGER_MAY_ADD = ("VIEWER", "OPERATOR")
 
@@ -92,8 +92,10 @@ def _run(text: Any, commit: bool, user: Dict[str, Any]) -> Dict[str, Any]:
                 new.append({"line": r["line"], "name": r["name"], "email": r["email"], "role": r["role"]})
         warnings: List[str] = []
         admins_after = existing_admins + sum(1 for p in new if p["role"] == "ADMIN")
-        if admins_after > EXPECTED_ADMINS:
-            warnings.append(f"This would leave {admins_after} administrators; the owner expects {EXPECTED_ADMINS} (Athish and Doug). Check each administrator row.")
+        expected = max(1, int(settings.EXPECTED_ADMIN_COUNT))
+        if admins_after > expected:
+            who = f" ({settings.EXPECTED_ADMIN_NAMES.strip()})" if (settings.EXPECTED_ADMIN_NAMES or "").strip() else ""
+            warnings.append(f"This would leave {admins_after} administrators; the owner expects {expected}{who}. Check each administrator row.")
         created: List[Dict[str, Any]] = []
         if commit and new:
             for p in new:

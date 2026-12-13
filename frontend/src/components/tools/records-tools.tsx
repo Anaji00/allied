@@ -42,7 +42,7 @@ export function BillHistoryTool() {
   return (
     <Card title="Bills checked" note="Each vendor bill the app compared with its purchase order, and how it came out. Only reports.">
       {q.isPending && <Loader2 className="animate-spin text-muted-foreground" />}
-      {q.error && <p className="text-sm text-muted-foreground">This isn’t switched on yet. Tell your administrator.</p>}
+      {q.error && <p className="text-sm text-muted-foreground">This isn’t turned on yet. Ask whoever looks after the app.</p>}
       {q.data &&
         (q.data.length === 0 ? (
           <p className="text-sm text-muted-foreground">No bills have been checked yet.</p>
@@ -134,7 +134,7 @@ export function ScorecardTool() {
   return (
     <Card title="Automation scorecard" note="Over the last 90 days: what each automation drafted, and what a person did with it.">
       {q.isPending && <Loader2 className="animate-spin text-muted-foreground" />}
-      {q.error && <p className="text-sm text-muted-foreground">This isn’t switched on yet. Tell your administrator.</p>}
+      {q.error && <p className="text-sm text-muted-foreground">This isn’t turned on yet. Ask whoever looks after the app.</p>}
       {q.data && (
         <div className="grid gap-4 text-[13px]">
           <ul className="grid divide-y rounded-md border">
@@ -219,7 +219,7 @@ export function MyNotificationsTool() {
     onError: (e) => toast.error('Not saved', { description: e.message }),
   });
   if (q.isPending) return <Loader2 className="animate-spin text-muted-foreground" />;
-  if (!prefs) return <EmptyState title="Not switched on yet">This isn’t switched on yet. Tell your administrator.</EmptyState>;
+  if (!prefs) return <EmptyState title="Not switched on yet">This isn’t turned on yet. Ask whoever looks after the app.</EmptyState>;
   const set = (patch: Partial<Prefs>) => setDraft({ ...prefs, ...patch });
   const toggle = (group: string, ch: string) => {
     const now = prefs.groups[group] ?? [];

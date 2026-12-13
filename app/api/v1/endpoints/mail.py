@@ -21,8 +21,17 @@ def list_mail(category: Optional[str] = Query(None, max_length=32), needs_action
               account_id: str = Query("", max_length=120, description="Only mail linked to this company page (customer:C-100, vendor:V-1)"), user: dict = Depends(require_operator)) -> Dict[str, Any]:
     """Quiet mail (newsletters, auto-replies, bounces, invites, notifications, sent mail and the
     first-start backlog) is left out unless include_quiet, or asked for by category."""
-    return {**mail_log.list_mail(category, needs_action, q, direction, days, limit, tag, include_quiet, user.get("email", "") if mine else "", account_id),
-            "reader": mailbox_poller.status()}
+    out = mail_log.list_mail(category, needs_action, q, direction, days, limit, tag, include_quiet, user.get("email", "") if mine else "", account_id)
+    try:
+        from app.services import mail_to_job
+
+        rel = mail_to_job.related_many([r["id"] for r in out.get("mail", []) if isinstance(r, dict) and isinstance(r.get("id"), int)])
+        for r in out.get("mail", []):
+            if isinstance(r, dict):
+                r["related"] = rel.get(r.get("id"), {"job_id": None, "job_ref": None, "rfq_id": None, "rfq_number": None})
+    except Exception:  # noqa: BLE001 - the list works without the ids
+        pass
+    return {**out, "reader": mailbox_poller.status()}
 
 
 @router.get("/status", summary="Is the mailbox connected? {connected, reason, polling}: one plain sentence for the Email screen")
@@ -111,7 +120,14 @@ class DraftReplyBody(BaseModel):
 @router.post("/{mail_id}/draft-reply", summary="A reply draft for this email: a rule template first, the AI second (only if you opted in), else a plain template. It waits in the approval queue; nothing is sent")
 def draft_reply(mail_id: int, body: DraftReplyBody = DraftReplyBody(), user: dict = Depends(require_operator)) -> Dict[str, Any]:
     try:
-        return mail_reply.draft_reply(mail_id, user, body.use_ai)
+        out = mail_reply.draft_reply(mail_id, user, body.use_ai)
+        try:
+            from app.services import mail_to_job
+
+            out["related"] = mail_to_job.related_many([mail_id]).get(mail_id)
+        except Exception:  # noqa: BLE001
+            pass
+        return out
     except mail_reply.ReplyError as exc:
         raise HTTPException(status_code=exc.status, detail=exc.message)
 
@@ -149,3 +165,30 @@ def put_mail_settings(body: Dict[str, Any] = Body(...), user: dict = Depends(req
         return mail_reply.put_settings(user.get("email", ""), body)
     except mail_reply.ReplyError as exc:
         raise HTTPException(status_code=exc.status, detail=exc.message)
+
+
+@router.get("/{mail_id}/job-link", summary="Which job or company this mail probably belongs to, with confidence and why. A suggestion only: nothing is linked until a person confirms")
+def mail_job_suggestion(mail_id: int, _user: dict = Depends(require_operator)) -> Dict[str, Any]:
+    from app.services import mail_to_job
+
+    try:
+        return mail_to_job.suggest(mail_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+class JobLinkConfirm(BaseModel):
+    job: Optional[str] = None
+    company: Optional[str] = None
+
+
+@router.post("/{mail_id}/job-link/confirm", summary="A person confirms (or corrects) the job and company for this mail")
+def mail_job_confirm(mail_id: int, body: JobLinkConfirm, user: dict = Depends(require_operator)) -> Dict[str, Any]:
+    from app.services import mail_to_job
+
+    try:
+        return mail_to_job.confirm(mail_id, body.job, body.company, user)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))

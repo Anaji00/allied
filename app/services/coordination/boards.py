@@ -97,6 +97,7 @@ def read_doc(object_id: str, client=None) -> dict:
         _mirror[str(object_id)] = {"board_id": str(object_id), "name": name or str(object_id), "role": "doc",
                                    "read_at": alerts.now_local().isoformat(), "columns": columns,
                                    "groups": [{"id": "doc", "title": name or "Doc", "color": None}], "items": items}
+    _save_copy()
     return {"rows": len(items)}
 
 
@@ -115,6 +116,9 @@ def read_all_reference(client=None) -> dict:
         except Exception as exc:  # noqa: BLE001 - one board failing must not stop the others
             out[board] = {"error": f"{type(exc).__name__}: {exc}"[:200]}
     for doc in _ids(settings.MONDAY_DOC_IDS):
+        if monday_throttle.remaining() > 0:                                     # the same cool-down applies to the docs: no request while monday is limiting us
+            out[doc] = {"skipped": monday_throttle.status()["message"]}
+            continue
         try:
             out[doc] = read_doc(doc, client)
         except Exception as exc:  # noqa: BLE001
@@ -178,6 +182,19 @@ def remember(board_id: str, items: List[Dict[str, Any]], client, role: str) -> N
             } for i in items],
         }
     _save_copy()                                                  # the last good copy survives a restart or a refused read
+    from app.services import jobs_board
+
+    if jobs_board.auto_sync_allowed() and role in ("projects", "vendors"):
+        try:
+            with _lock:
+                snap = dict(_mirror.get(board_id) or {})
+            if snap:
+                got = jobs_board.sync_monday_board_to_jobs(board_id, snap)
+                jobs_board.note_mirror(got.get("created", 0), got.get("updated", 0), "auto")
+                if got.get("created") or got.get("updated"):
+                    logger.info(f"monday mirror, board {board_id}: made {got['created']} job(s), updated {got['updated']}")
+        except Exception as exc:  # noqa: BLE001 - never block board refresh
+            logger.warning(f"Could not sync monday board {board_id} into stored jobs: {exc}")
     if role in ("projects", "vendors", "rfqs"):
         from app.services.coordination import activity
 
@@ -238,7 +255,10 @@ def boards() -> List[Dict[str, Any]]:
     slow = monday_throttle.status()
     with _lock:
         snapshot = [(b["board_id"], b["name"], b["role"], b["read_at"], len(b["items"]), [{"created_at": i.get("created_at")} for i in b["items"]], bool(b.get("from_saved_copy"))) for b in _mirror.values()]
-    return [{"board_id": bid, "name": name, "role": role, "label": ROLES.get(role, role), "read_at": read_at, "last_read": last_read(read_at), "items": n,
+    from app.services import monday_push
+
+    waiting = monday_push.staged_counts()["by_board"]
+    return [{"board_id": bid, "name": name, "role": role, "label": ROLES.get(role, role), "read_at": read_at, "last_read": last_read(read_at), "items": n, "staged_changes": waiting.get(str(bid), 0),
              "last_updated": read_at, "from_saved_copy": saved, "stale": bool(saved or slow["slow"]), "monday_slow": slow["slow"], "retry_at": slow["retry_at"], **last_changed(bid, created)}
             for bid, name, role, read_at, n, created, saved in snapshot]
 
@@ -252,7 +272,9 @@ def status() -> Dict[str, Any]:
         loaded = len(_mirror)
     newest = max(reads) if reads else None
     note = slow["message"] if slow["slow"] else ("These boards are the copy saved before the last restart; the app is reading monday again." if saved else ("" if loaded else "No board has been read from monday yet."))
-    return {"loaded": loaded, "from_saved_copy": saved, "last_updated": newest, "last_read": last_read(newest) if newest else last_read(None), "stale": bool(slow["slow"] or saved),
+    from app.services import monday_push
+
+    return {"staged_changes": monday_push.staged_counts()["total"], "loaded": loaded, "from_saved_copy": saved, "last_updated": newest, "last_read": last_read(newest) if newest else last_read(None), "stale": bool(slow["slow"] or saved),
             "monday_slow": slow["slow"], "retry_at": slow["retry_at"], "retry_in_seconds": slow["retry_in_seconds"], "message": note}
 
 
@@ -264,6 +286,13 @@ def load_saved() -> int:
             if bid not in _mirror:
                 _mirror[bid] = {**b, "from_saved_copy": True}
                 n += 1
+    from app.services import jobs_board
+
+    if n and jobs_board.auto_sync_allowed():
+        try:
+            jobs_board.sync_all_monday_boards_to_jobs(True)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"Could not sync cached monday boards into stored jobs: {exc}")
     return n
 
 

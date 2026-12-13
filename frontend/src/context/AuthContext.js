@@ -103,18 +103,20 @@ function setSession(next) {
  * @property {(minimumRole: string) => boolean} hasRole True at or above the given role
  */
 
-const AuthContext = createContext(/** @type {AuthValue} */ ({
-  isAuthenticated: false,
-  userRole: 'GUEST',
-  employeeName: '',
-  employeeEmail: '',
-  facility: '',
-  isInitialized: false,
-  loginEmployee: async () => ({ ok: false, error: 'not ready' }),
-  logoutEmployee: () => {},
-  replaceTokens: () => {},
-  hasRole: () => false,
-}));
+const AuthContext = createContext(
+  /** @type {AuthValue} */ ({
+    isAuthenticated: false,
+    userRole: 'GUEST',
+    employeeName: '',
+    employeeEmail: '',
+    facility: '',
+    isInitialized: false,
+    loginEmployee: async () => ({ ok: false, error: 'not ready' }),
+    logoutEmployee: () => {},
+    replaceTokens: () => {},
+    hasRole: () => false,
+  }),
+);
 
 export function AuthProvider({ children }) {
   const session = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
@@ -125,7 +127,9 @@ export function AuthProvider({ children }) {
     // Ask the server to end this person's sessions (best effort), then forget the token here whatever it answers.
     const token = _session?.access_token;
     if (token) {
-      void fetch('/api/v1/auth/logout', { method: 'POST', headers: { Authorization: `Bearer ${token}` }, keepalive: true }).catch(() => undefined);
+      void fetch('/api/v1/auth/logout', { method: 'POST', headers: { Authorization: `Bearer ${token}` }, keepalive: true }).catch(
+        () => undefined,
+      );
     }
     setSession(EMPTY_SESSION);
   }, []);
@@ -234,7 +238,8 @@ export function AuthProvider({ children }) {
     const endSession = (reason, why) => {
       logRefresh({ trigger: 'sign-out', did: reason });
       setSession(EMPTY_SESSION);
-      const text = why && /password was changed|idle/i.test(why) ? why : `Your session ended: ${reason}. Sign in again.`;
+      // Only an idle sign-out has its own reason; every other cause reads the same, so a changed database never blames the person.
+      const text = why && /idle/i.test(why) ? why : 'Your sign-in is no longer valid. Please sign in again.';
       try {
         sessionStorage.setItem('allied.signin.notice', text);
       } catch {
@@ -249,7 +254,11 @@ export function AuthProvider({ children }) {
       const current = _session?.access_token;
       // The request went out with no token (before sign-in finished loading) or an older one: retry with the current token.
       if (!sentToken || (current && sentToken !== current)) {
-        logRefresh({ trigger: `401 on ${url}`, status: 'none', did: sentToken ? 'retried with the newer token' : 'request had no token yet; retried without renewing' });
+        logRefresh({
+          trigger: `401 on ${url}`,
+          status: 'none',
+          did: sentToken ? 'retried with the newer token' : 'request had no token yet; retried without renewing',
+        });
         return current || null;
       }
       // A manager or administrator who sat idle is signed out by the server; say so plainly and do not try to renew.
@@ -325,9 +334,8 @@ export function AuthProvider({ children }) {
 
   /** True when the signed-in user is at or above the given role. */
   const hasRole = useCallback(
-    (minimumRole) =>
-      (ROLE_RANK[userRole] ?? ROLE_RANK.GUEST) <= (ROLE_RANK[minimumRole] ?? ROLE_RANK.GUEST),
-    [userRole]
+    (minimumRole) => (ROLE_RANK[userRole] ?? ROLE_RANK.GUEST) <= (ROLE_RANK[minimumRole] ?? ROLE_RANK.GUEST),
+    [userRole],
   );
 
   return (

@@ -335,7 +335,8 @@ def test_t9_an_attestation_is_for_the_job_the_file_belongs_to():
 @pytest.mark.parametrize("name", ["x.PDF.dwg", "photo.png", "quote.xlsx", "bundle.zip", "notes.txt"])
 def test_every_other_kind_of_file_is_blocked_until_attested(name):
     r, j = _job()
-    fid = _store(r["number"], name, b"whatever bytes" * 10)
+    magic = {"photo.png": bytes.fromhex("89504e470d0a1a0a")}.get(name, b"")          # a .png must really be a PNG to be stored at all (the upload checks the bytes)
+    fid = _store(r["number"], name, magic + b"whatever bytes" * 10)
     assert redaction.vendor_block(fid)
 
 
@@ -344,7 +345,10 @@ def test_a_pdf_named_dxf_or_the_reverse_is_refused_not_mis_cleaned():
     fid = _store(r["number"], "really-a-pdf.dxf", _text_pdf("Owens Corning"))
     with pytest.raises(redaction.RedactionError):
         redaction.check_file(j["id"], fid, BOSS)
-    fid2 = _store(r["number"], "really-a-dxf.pdf", b"0\nSECTION\n2\nHEADER\n0\nENDSEC\n0\nEOF\n")
+    try:
+        fid2 = _store(r["number"], "really-a-dxf.pdf", b"0\nSECTION\n2\nHEADER\n0\nENDSEC\n0\nEOF\n")
+    except files.FileError:
+        return                                                                       # refused at the upload: its bytes are not a PDF, so it never gets as far as a cleaning
     with pytest.raises(redaction.RedactionError):
         redaction.check_file(j["id"], fid2, BOSS)
 

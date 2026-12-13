@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse
 from app.core.audit import audit_log
 from pydantic import BaseModel, Field
 
-from app.api.v1.view_models import Scorecard, ShipmentList, ShipmentRow
+from app.api.v1.view_models import Scorecard, ShipmentList, ShipmentRow, SinceOut
 from app.config import settings
 from app.core.database import SessionLocal
 from app.core.security import require_admin, require_manager, require_operator, require_viewer
@@ -129,7 +129,11 @@ def download(submission_id: int, index: int, _user: dict = Depends(require_viewe
 
 @shipments_router.get("", summary="Shipments, with plain-language flags", response_model=ShipmentList, response_model_exclude_unset=True)
 def list_shipments(include_finished: bool = True, _user: dict = Depends(require_viewer)):
-    return {"statuses": shipments.STATUSES, "shipments": shipments.list_shipments(include_finished)}
+    from app.services import row_rules
+
+    rows = shipments.list_shipments(include_finished)
+    row_rules.decorate("shipment", rows, _user)                                              # editable, locked_reason and actions, by this person's role
+    return {"statuses": shipments.STATUSES, "shipments": rows}
 
 
 class ShipmentIn(BaseModel):
@@ -147,12 +151,24 @@ class ShipmentIn(BaseModel):
     status: str = "BOOKED"
     owner_email: Optional[str] = None
     project_item_id: Optional[str] = None
+    order: Optional[str] = Field(None, max_length=40, description="The sales order this shipment is for (from GET /shipments/orders). It sets the reference to the order's vendor PO, \"PO 1234\", when no reference is given")
+    order_vendor: Optional[str] = Field(None, max_length=120, description="Which vendor's PO, when the order has several")
+
+
+@shipments_router.get("/orders", summary="Orders a shipment can be tied to (the 'which order' picker): each with its vendor POs and the reference to use; no money", response_model=None)
+def shipment_orders(q: str = Query("", max_length=80), limit: int = Query(20, ge=1, le=50), _user: dict = Depends(require_operator)) -> Dict[str, Any]:
+    return {"orders": shipments.pickable_orders(q, limit)}
 
 
 @shipments_router.post("", summary="Add a shipment", response_model=ShipmentRow, response_model_exclude_unset=True)
 def add_shipment(body: ShipmentIn, user: dict = Depends(require_operator)):
     try:
-        return shipments.create(body.model_dump(), user)
+        data = body.model_dump()
+        order, vendor = data.pop("order", None), data.pop("order_vendor", None)
+        if order:
+            ref = shipments.reference_for_order(order, vendor)
+            data["reference"] = data.get("reference") or ref
+        return shipments.create(data, user)
     except Exception as exc:  # noqa: BLE001
         _fail(exc)
 
@@ -238,6 +254,11 @@ def vendor_overview(include_shipped: bool = False, _user: dict = Depends(require
         ids = {}
     for row in list(data.get("jobs") or []) + list(data.get("vendors") or []):
         row["account_id"] = accounts.account_for(row.get("vendor"), ids)                    # the company page of this vendor, or null when it is not on the vendor list
+    from app.services import row_rules, sailing_view
+
+    sailing_view.decorate_vendor_jobs(data.get("jobs"))
+
+    row_rules.decorate("vendor_job", data.get("jobs"), _user)                               # editable, locked_reason and actions, by this person's role
     return data
 
 
@@ -279,6 +300,23 @@ def add_vendor_job(body: VendorJobIn, user: dict = Depends(require_operator)):
         _fail(exc)
 
 
+@vendors_router.get("/match", summary="Vendors on the master list that look like a typed name (same first word, close spelling or same email domain), best first, for a picker; read only")
+def vendor_match(name: str = Query(..., min_length=1, max_length=200), limit: int = Query(5, ge=1, le=20), _user: dict = Depends(require_operator)) -> Dict[str, Any]:
+    from app.services import master_vendors
+
+    exact = master_vendors.get(name)
+    return {"name": name, "exact": bool(exact), "vendor_id": (exact or {}).get("vendor_id"), "suggestions": master_vendors.suggest(name, limit)}
+
+
+@vendors_router.get("/contacts", summary="Everyone we can email at one vendor (the vendor list's main address first, then saved contacts), for a picker; read only. Changing the main address stays a manager edit on the vendor record")
+def vendor_contacts(name: str = Query(..., min_length=1, max_length=200), _user: dict = Depends(require_operator)) -> Dict[str, Any]:
+    from app.services import master_vendors
+
+    row = master_vendors.get(name)
+    found = master_vendors.contacts(name)
+    return {"name": name, "vendor_id": (row or {}).get("vendor_id"), "vendor_name": (row or {}).get("vendor_name"), "contacts": found, "count": len(found), "choose": len(found) > 1}
+
+
 @vendors_router.get("/link-suggestions", summary="Orders with no drawing linked, and the drawing jobs each likely belongs to")
 def vendor_link_suggestions(_user: dict = Depends(require_viewer)) -> List[Dict[str, Any]]:
     return vendors.link_suggestions()
@@ -299,7 +337,14 @@ def update_vendor_job(job_id: int, body: VendorJobIn, user: dict = Depends(requi
 
 @rfqs_router.get("", summary="Customer RFQs with their quote deadlines")
 def rfq_list(open_only: bool = True, mine: bool = False, user: dict = Depends(require_viewer)):
-    return {"rfqs": rfqs.list_rfqs(open_only, user.get("email") if mine else None),
+    from app.services import row_rules
+
+    rows = rfqs.list_rfqs(open_only, user.get("email") if mine else None)
+    row_rules.decorate("rfq", rows, user)                                                    # editable, locked_reason and actions, by this person's role
+    from app.services import quiet_customers
+
+    quiet_customers.annotate(rows)                                                           # days_since_last_touch for the customer on each row
+    return {"rfqs": rows,
             "metrics": rfqs.metrics(), "statuses": rfqs.STATUSES,
             "targets": {"ack_hours": settings.RFQ_ACK_BUSINESS_HOURS, "simple_days": settings.RFQ_QUOTE_DAYS_SIMPLE,
                         "standard_days": settings.RFQ_QUOTE_DAYS_STANDARD, "complex_days": settings.RFQ_QUOTE_DAYS_COMPLEX}}
@@ -381,7 +426,7 @@ def rfq_form_submit(body: RfqForm, request: Request) -> Dict[str, Any]:
     lines = [body.details.strip(), f"Quantity: {body.quantity}" if body.quantity else "",
              f"Needed by: {body.needed_by}" if body.needed_by else "", f"Contact: {contact}" if contact else ""]
     try:
-        out = rfqs.create({"customer": body.company, "contact_email": body.email, "subject": body.subject,
+        out = rfqs.create({"customer": body.company, "contact_email": body.email, "subject": " ".join(str(body.subject or "").split()),
                            "summary": "\n".join(x for x in lines if x)[:4000]},
                           {"email": "rfq-form@allied", "role": "SYSTEM"}, source="form")
     except ValueError as exc:
@@ -427,6 +472,18 @@ def add_rfq(body: RfqIn, user: dict = Depends(require_operator)):
         _fail(exc)
 
 
+@rfqs_router.post("/{rfq_id}/take-and-reply", summary="Take a quote request and get a draft reply to the customer in one call (draft only: nothing is sent)")
+def take_and_reply(rfq_id: str, user: dict = Depends(require_operator)):
+    from app.services import take_and_reply as tr
+
+    try:
+        return tr.rfq(rfq_id, user)
+    except tr.Taken as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    except Exception as exc:  # noqa: BLE001
+        _fail(exc)
+
+
 class RfqUpdate(BaseModel):
     status: Optional[str] = None
     reason: Optional[str] = None
@@ -437,12 +494,16 @@ class RfqUpdate(BaseModel):
     quote_amount: Optional[str] = None
     quote_currency: Optional[str] = None
     note: Optional[str] = None
+    items: Optional[List[RfqItemIn]] = Field(None, max_length=100, description="Replace what is asked for (description, quantity, unit) while the request is open")
 
 
 @rfqs_router.patch("/{rfq_id}", summary="Move an RFQ along, assign it, or record the quote")
 def update_rfq(rfq_id: str, body: RfqUpdate, user: dict = Depends(require_operator)):
     try:
-        return rfqs.update(rfq_id, body.model_dump(exclude_none=True), user)
+        changes = body.model_dump(exclude_none=True)
+        if "items" in changes:
+            changes["items"] = [{k: v for k, v in i.items() if v is not None} for i in changes["items"]]
+        return rfqs.update(rfq_id, changes, user)
     except Exception as exc:  # noqa: BLE001
         _fail(exc)
 
@@ -552,6 +613,26 @@ def save_contact(body: ContactIn, _user: dict = Depends(require_admin)):
     return alerts.contacts().get(email)
 
 
+@alerts_router.post("/contacts/person", summary="Add one person to the contact list and, with tell_about_late_work, put them on the daily summary of late work (a manager). {name, email, phone?, tell_about_late_work?}; nothing is sent, no login is made")
+def add_contact_person(body: Dict[str, Any] = Body(...), user: dict = Depends(require_manager)):
+    from app.services import people_admin
+
+    try:
+        return people_admin.add_person(body, user)
+    except people_admin.PeopleError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc))
+
+
+@alerts_router.patch("/contacts/{email}/channels", summary="Change which channels reach one person (email, sms, push), their phone and whether they get the late-work summary (a manager); the server-wide switches are in settings")
+def change_contact_channels(email: str, body: Dict[str, Any] = Body(...), user: dict = Depends(require_manager)):
+    from app.services import people_admin
+
+    try:
+        return people_admin.set_channels(email, body, user)
+    except people_admin.PeopleError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc))
+
+
 @alerts_router.post("/contacts/paste", summary="Paste a list of people (one per line: Name <email>, an optional +phone) into the staff contact list (a manager). A preview unless commit is true; only people not yet listed are added, nobody listed is changed, nothing is sent, no login account is made")
 def paste_contacts(body: Dict[str, Any] = Body(...), user: dict = Depends(require_manager)):
     from app.services import staff_paste
@@ -655,12 +736,30 @@ def board_summary(board_id: str, user: dict = Depends(require_viewer)) -> Dict[s
 
 @boards_router.get("/{board_id}/health", summary="What is wrong with the data on a board (no owner, no deadline, stale, duplicate PO) and what to do")
 def board_health(board_id: str, _user: dict = Depends(require_viewer)) -> Dict[str, Any]:
+    from app.services import jobs_board
     from app.services.coordination import board_health as bh
 
+    if board_id == jobs_board.BOARD_ID:                        # the app's own jobs board has no monday data to check: an empty, valid answer (no monday call)
+        return {"board_id": board_id, "label": "Jobs", "open_items": 0, "items_with_issues": 0, "clean_pct": 100, "counts": {}, "issues": []}
     try:
         return bh.health(board_id)
     except LookupError as exc:
         _fail(exc)
+
+
+@boards_router.get("/{board_id}/since", summary="What changed on a board since yesterday (or today, this week, 3d, a date): plain sentences, newest first; the app's own jobs board answers with an empty list", response_model=SinceOut, response_model_exclude_unset=True)
+def board_since(board_id: str, since: str = Query("yesterday", max_length=30), user: dict = Depends(require_operator)) -> Dict[str, Any]:
+    from app.services import jobs_board, my_day
+
+    if board_id == jobs_board.BOARD_ID:                        # the virtual jobs board: nothing to list here (each job page has its own "what changed"); no monday call
+        return {"kind": "board", "ref": board_id, "title": "Jobs", "since": since, "count": 0, "changes": [],
+                "text": "Jobs are the app's own records: open a job to see what changed on it."}
+    try:
+        return my_day.since("board", board_id, since, user.get("role") in ("MANAGER", "ADMIN"))
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc).strip("'\""))
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
 
 @boards_router.get("/available", summary="Every board in the monday account (a read), so any of them can be read into the app")

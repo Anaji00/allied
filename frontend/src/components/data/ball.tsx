@@ -12,7 +12,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input';
 import { useAuth } from '@/context/AuthContext';
 import { authFetch } from '@/lib/api';
-import { plain, words } from '@/lib/format';
+import { plain, words, day } from '@/lib/format';
 import type { ItemType } from './updates-panel';
 
 export type Ball = {
@@ -60,6 +60,8 @@ const STATUS: Record<string, { label: string; tone: Tone }> = {
   'owner told': { label: 'Owner told', tone: 'warn' },
   'leadership told': { label: 'Leadership told', tone: 'bad' },
   done: { label: 'Done', tone: 'neutral' },
+  // The app's own plain wording for a row it found by itself.
+  'worked out from the item': { label: 'Found by the app', tone: 'neutral' },
 };
 export const statusOf = (b: Pick<Ball, 'status' | 'level'>) =>
   STATUS[b.status ?? ''] ?? { label: plain(b.status ?? '') || words(b.status ?? ''), tone: 'neutral' as Tone };
@@ -86,7 +88,7 @@ export async function ballCall<T>(path: string, method = 'GET', body?: unknown):
 }
 
 export const waitText = (b: Ball) =>
-  `${b.days_waiting ?? 0} working ${b.days_waiting === 1 ? 'day' : 'days'}${b.due_at ? ` · due ${b.due_at}` : ''}`;
+  `${b.days_waiting ?? 0} working ${b.days_waiting === 1 ? 'day' : 'days'}${b.due_at ? ` · due ${day(b.due_at)}` : ''}`;
 
 /** Hands the item to someone, or changes what it is waiting for. */
 export function HandOver({
@@ -133,7 +135,7 @@ export function HandOver({
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Hand off</DialogTitle>
+          <DialogTitle>Pass it to someone</DialogTitle>
           <DialogDescription>The person gets told, and the wait starts again from today.</DialogDescription>
         </DialogHeader>
         <form
@@ -198,7 +200,7 @@ export function HandOver({
           </Button>
           <Button type="submit" form="hand-over" disabled={save.isPending || !person.trim()}>
             {save.isPending && <Loader2 className="animate-spin" />}
-            Hand off
+            Pass it on
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -261,8 +263,13 @@ export function BallStrip({ itemType, itemRef }: { itemType: ItemType; itemRef: 
         )}
         {canWrite && (
           <span className="ml-auto flex gap-2">
-            <Button size="sm" variant="outline" onClick={() => setHanding(true)}>
-              {open ? 'Hand off' : 'Who is it waiting on?'}
+            <Button
+              size="sm"
+              variant="outline"
+              title="Say who has to act next. They get a reminder if it waits too long."
+              onClick={() => setHanding(true)}
+            >
+              {open ? 'Pass it on' : 'Who is it waiting on?'}
             </Button>
             {open && (
               <Button size="sm" variant="ghost" disabled={done.isPending} onClick={() => done.mutate()}>

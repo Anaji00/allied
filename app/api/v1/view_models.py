@@ -163,13 +163,15 @@ class JobStage(V):
     stage: str
     stage_word: Optional[str] = None
     done: Optional[bool] = None
+    skipped: Optional[bool] = None            # true only for a step a job may go without (research, engineering) when later steps are done
+    not_recorded: Optional[bool] = None       # a required step with no record although a later one is done: not "skipped", just not recorded
     entered_at: Optional[str] = None
     by: Optional[str] = None
     blocked_reason: Optional[str] = None
 
 
 class PagePO(V):
-    id: int
+    id: Optional[int] = None          # empty for a purchase order known only from a vendor order line or the customer's order (no PO record to open)
     po_number: Optional[str] = None
     vendor: Optional[str] = None
     status: Optional[str] = None
@@ -192,7 +194,11 @@ class JobCore(V):
     sales_order: Optional[Any] = None
     # staff only (a viewer's page leaves these out)
     waiting: Optional[List[Dict[str, Any]]] = None
+    waiting_line: Optional[str] = None
     next_steps: Optional[List[Dict[str, Any]]] = None
+    checklist: Optional[List[Dict[str, Any]]] = None            # the order Allied works in: {key, label, state: done|ready|locked, why, action, ask_a_manager?, override?}
+    time_saved: Optional[Dict[str, Any]] = None                 # managers only: about how many minutes of typing the app saved on this job (an estimate; no money)
+    show: Optional[Dict[str, bool]] = None                      # {vendor_orders, forwarder, ask_vendors}: which parts to show at this stage
     checks: Optional[List[Any]] = None
     ball: Optional[BallState] = None
     research: Optional[List[Dict[str, Any]]] = None
@@ -266,6 +272,23 @@ class MondayLinkState(V):
     actions: List[Any] = []
 
 
+class SailingFacts(V):
+    ready_date: Optional[str] = None
+    expected_sailing: Optional[str] = None
+    makes_customer_date: Optional[bool] = None
+    weeks_behind_if_missed: Optional[int] = None
+    if_missed_sails_on: Optional[str] = None
+    state: Optional[str] = None
+    waiting_for_deposit: bool = False
+    deposit_paid: Optional[bool] = None
+    sentence: str = ""
+
+
+class MakingLine(SailingFacts):
+    po_number: Optional[str] = None
+    vendor: Optional[str] = None
+
+
 class JobPage(V):
     job: JobCore
     thread: List[ThreadComment] = []
@@ -275,6 +298,7 @@ class JobPage(V):
     errors: List[Any] = []
     files: List[Any] = []
     monday: Optional[MondayLinkState] = None
+    making: Optional[List[MakingLine]] = None
     staff: bool
 
 
@@ -322,8 +346,29 @@ class SageOverview(V):
     last_export: Optional[Dict[str, Any]] = None
     history: List[Dict[str, Any]] = []
     unmark: List[Dict[str, Any]] = []
+    not_ready: List[Dict[str, Any]] = []        # [{kind, sales_order_number, customer, reason, text}] e.g. "PO 9260: no prices"
+    not_ready_text: str = ""
     text: Optional[str] = None
     how: Optional[Dict[str, Any]] = None
+
+
+# ---- job timeline
+class TimelineEvent(V):
+    at: str
+    kind: str                       # change | comment | note | file | mail
+    who: Optional[str] = None
+    sentence: str
+    ref: Optional[str] = None
+    link: Optional[str] = None
+
+
+class JobTimeline(V):
+    ref: str
+    total: int
+    count: int
+    events: List[TimelineEvent] = []
+    staff: bool = False
+    note: Optional[str] = None
 
 
 # ---- job automation
@@ -366,7 +411,15 @@ class MyDay(V):
     need_action: int
     badge: int
     counts: Dict[str, int] = {}
+    totals: Optional[Dict[str, Any]] = None   # THE one set of numbers for header, tabs and badges (same as /me/counts and /chase `totals`)
     items: List[DayItem] = []
+    time_saved: Optional[Dict[str, Any]] = None   # managers only: about how many minutes of typing the app saved across the open jobs (an estimate, no money)
+    computed_at: Optional[str] = None      # when this answer was built; null while the very first build is still running
+    partial: bool = False                  # true = not worked out yet (show "loading", never "all clear")
+    loading: bool = False
+    stale: bool = False                    # true = the last good answer, a fresh one is being built
+    as_of: Optional[str] = None            # same as computed_at: "as of" time for the screen
+    scanning: bool = False                 # true while a rebuild is under way (stale, loading or partial): say "Checking", never "All clear"
 
 
 class Brief(V):
@@ -398,7 +451,10 @@ class ChaseItem(V):
 class Chase(V):
     total: int
     with_draft: int
+    already_above: int = 0
+    totals: Optional[Dict[str, Any]] = None
     items: List[ChaseItem] = []
+    above_items: List[ChaseItem] = []
 
 
 # ---- bills checked, automation scorecard, my counts, my notification choices
@@ -455,6 +511,12 @@ class MyCounts(V):
     email_drafts_waiting: int = 0
     total: int
     need_action: int
+    need_you: int = 0                 # the same number as need_action (the Needs-you list, the badge)
+    waiting_others: int = 0           # everyone's waiting list, one count per item (waiting_everyone.open)
+    ready: bool = True                     # false while the first build is still running: the numbers are the last good ones (or zeros): show a spinner, never "all clear"
+    loading: bool = False
+    scanning: bool = False
+    totals: Optional[Dict[str, Any]] = None   # THE one set of numbers (same as /my-day and /chase `totals`)
 
 
 class NotificationPrefs(V):

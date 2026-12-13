@@ -1,8 +1,11 @@
 'use client';
 
+import { CopyAllButton } from './mirror-jobs';
+import { BoardsStatus } from './boards-status';
 import { SinceStrip } from '@/components/data/since-strip';
 import { BoardChanges } from './board-changes';
 import { BoardHealth } from './board-health';
+import { useLocalFlag } from '@/hooks/use-local-flag';
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { parseAsBoolean, parseAsString, parseAsStringLiteral, useQueryState, useQueryStates } from 'nuqs';
 import { Loader2, RefreshCw, Search } from 'lucide-react';
@@ -112,6 +115,7 @@ export function BoardsView() {
 
   return (
     <div className="grid min-w-0 grid-cols-1 gap-3">
+      <BoardsStatus />
       <div role="group" aria-label="Board" className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1">
         {list
           .filter((b) => b.board_id === boardId || !isIdle(b))
@@ -207,6 +211,9 @@ function BoardScreen({
   // Filtering trails the typing slightly on big boards (Engineering has hundreds of items).
   const deferredQ = useDeferredValue(q);
   const isJobs = board.board_id === 'jobs';
+  // The Jobs list is a plain list first: the board, calendar and timeline views, saved views, download and grouping wait behind "More views".
+  const [moreViews, setMoreViews] = useLocalFlag('allied.jobs.moreViews');
+  const folded = isJobs && !moreViews;
   const [notJobs, setNotJobs] = useQueryState('notjobs', parseAsBoolean.withDefault(false));
   // The Jobs board shows real jobs; monday items that are not jobs yet wait behind one chip.
   const pool = isJobs ? board.items.filter((i) => (notJobs ? !i.job : i.job)) : board.items;
@@ -232,25 +239,31 @@ function BoardScreen({
           onChange={(v) => void setView(v === 'table' ? null : v)}
           tabs={[
             ['table', 'Table'],
-            ...(hasRole('OPERATOR')
+            ...(hasRole('OPERATOR') && !folded
               ? ([
                   ['kanban', 'Board view'],
                   ['calendar', 'Calendar'],
                 ] as const)
               : []),
-            ...(hasRole('MANAGER') ? ([['timeline', 'Timeline']] as const) : []),
+            ...(hasRole('MANAGER') && !folded ? ([['timeline', 'Timeline']] as const) : []),
             ['late', 'Late or urgent'],
           ]}
         />
         <div className="flex flex-wrap items-center gap-2 pb-1">
-          <SavedViews screen="boards" />
+          {!folded && <SavedViews screen="boards" />}
           {readRole && hasRole(readRole) && (
             <Button variant="ghost" size="sm" disabled={readNow.isPending} onClick={() => readNow.mutate()}>
               {readNow.isPending ? <Loader2 className="animate-spin" /> : <RefreshCw />}
               Read from monday<span className="max-sm:hidden"> now</span>
             </Button>
           )}
-          <DownloadMenu list={`boards/${board.board_id}`} />
+          {!folded && <DownloadMenu list={`boards/${board.board_id}`} />}
+          {isJobs && !folded && hasRole('MANAGER') && <CopyAllButton />}
+          {isJobs && (
+            <Button variant="ghost" size="sm" aria-expanded={moreViews} onClick={() => setMoreViews(!moreViews)}>
+              {moreViews ? 'Fewer views' : 'More views'}
+            </Button>
+          )}
           {tracked && hasRole('MANAGER') && <AutomateButton data={automations.data} onOpen={() => void setAutomate(true)} />}
         </div>
       </div>
@@ -277,6 +290,7 @@ function BoardScreen({
           </NativeSelect>
         )}
         {view === 'table' &&
+          !folded &&
           board.columns.some((c) => ['status', 'color', 'people', 'person', 'multiple-person', 'dropdown'].includes(c.type)) && (
             <NativeSelect
               aria-label="Group by"

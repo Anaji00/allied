@@ -18,6 +18,8 @@ from app.services.coordination import ball, rfqs
 
 _quote_lock = threading.RLock()      # one vendor quotation recorded at a time, so two clicks cannot make two
 _so_lock = threading.RLock()        # making a sales order for a job, and tying orders to jobs, never run twice at once
+_job_lock = threading.RLock()       # creating a job and generating its next JOB-YYYY-NNNN ref are one step
+OPTIONAL_STAGES = ("RESEARCH", "ENGINEERING")      # steps a job can honestly go without
 STAGES = ["RFQ", "RESEARCH", "ENGINEERING", "DESIGN_APPROVED", "VENDOR_QUOTE", "CUSTOMER_QUOTED", "CUSTOMER_ORDERED", "PO_ISSUED", "SO_CREATED", "SHIPPED", "CLOSED"]
 
 
@@ -40,7 +42,7 @@ def _next_ref(db) -> str:
 def from_rfq(rfq: Any, user: Dict[str, Any]) -> Dict[str, Any]:
     """The job for an RFQ; made once, then the same one is returned."""
     r = rfqs.get(rfq)
-    with SessionLocal() as db:
+    with _job_lock, SessionLocal() as db:
         row = db.query(JobDB).filter(JobDB.rfq_id == r["id"]).first()
         if row is None:
             row = JobDB(ref=_next_ref(db), title=r.get("subject") or r["number"], customer=r.get("customer"), rfq_id=r["id"],
@@ -48,12 +50,66 @@ def from_rfq(rfq: Any, user: Dict[str, Any]) -> Dict[str, Any]:
             db.add(row)
             db.commit()
             db.refresh(row)
+            made = True
+        else:
+            made = False
         jid = row.id
+    if made:
+        _claim_request(r, user)                                                    # the person who made the job owns the request: it leaves "nobody owns it yet" and its new/acknowledge alerts are resolved
     return get(jid)
 
 
+def _claim_request(r: Dict[str, Any], user: Dict[str, Any]) -> None:
+    """Whoever makes the job from a request takes it over only when it was nobody's (or already theirs), and then its new/acknowledge alerts are resolved. When ANOTHER person owns it, its alerts stay open
+    and that owner is told who made a job from their request."""
+    me = (user.get("email") or "").strip().casefold()
+    owner = (r.get("owner_email") or "").strip().casefold()
+    try:
+        from app.services.coordination import notify as _alerts
+
+        if me and "@" in me and (not owner or owner == me):
+            if not owner:
+                rfqs.update(r["id"], {"owner_email": me}, user)
+            _alerts.resolve([f"rfq-new:{r['id']}:", f"rfq-ack:{r['id']}:"])
+        elif owner and "@" in owner:
+            _alerts.notify("job_from_your_request", f"job-from-request:{r['id']}", f"A job was made from your request {r['number']}",
+                           f"{user.get('name') or user.get('email') or 'A manager'} made a job from {r['number']}, which you own. Its alerts are still open for you.", to=[owner], link=f"/rfqs?id={r['id']}")
+    except Exception as exc:  # noqa: BLE001 - the job is made either way
+        logger.warning(f"Could not settle the request for the new job: {type(exc).__name__}")
+
+
+def from_rfq_preview(rfq: Any) -> Dict[str, Any]:
+    """What making the job for this request would do, WITHOUT making it: the job that already exists (then nothing is made), or what will be created. A version ties the confirm to this preview."""
+    import hashlib
+
+    r = rfqs.get(rfq)
+    with SessionLocal() as db:
+        row = db.query(JobDB).filter(JobDB.rfq_id == r["id"]).first()
+        have = row.ref if row else None
+    contact, status = str(r.get("contact_email") or ""), str(r.get("status") or "")
+    will = {"title": r.get("subject") or r["number"], "customer": r.get("customer"), "request": r["number"], "sales_order": None, "purchase_orders": 0, "note": "A job is made from this request. No sales order and no purchase order is made."}
+    version = hashlib.sha256(f"{r['id']}|{will['title']}|{will['customer']}|{have}|{contact}|{status}".encode()).hexdigest()[:12]
+    out = {"preview": True, "exists": bool(have), "job_ref": have, "will_create": None if have else will, "version": version}
+    out["confirm"] = (None if have else {"label": "Make the job", "method": "POST", "path": f"/api/v1/jobs/from-rfq/{r['id']}", "body": {"confirm": True, "version": version}})
+    out["message"] = f"{r['number']} already has the job {have}." if have else f"This makes a job for {r['number']}. Nothing is made until you confirm."
+    return out
+
+
+def from_rfq_confirmed(rfq: Any, version: Any, user: Dict[str, Any]) -> Dict[str, Any]:
+    """Makes the job only for the preview the person saw (same version); once only (an existing job is simply returned)."""
+    pre = from_rfq_preview(rfq)
+    if pre["exists"]:
+        return get(pre["job_ref"])
+    if str(version or "") != pre["version"]:
+        raise JobError("The request changed since you looked. Preview again before making the job.")
+    return from_rfq(rfq, user)
+
+
 def _find(db, job: Any) -> JobDB:
-    row = db.get(JobDB, int(job)) if str(job).isdigit() and len(str(job)) < 10 else db.query(JobDB).filter(JobDB.ref == str(job).strip().upper()).first()
+    text = str(job)
+    if not text.isascii():                                                       # a Unicode digit (Arabic-Indic and so on) is never a job number: int() would accept it
+        raise LookupError(f"No job {job}.")
+    row = db.get(JobDB, int(text)) if text.isdigit() and len(text) < 10 else db.query(JobDB).filter(JobDB.ref == text.strip().upper()).first()
     if row is None:
         raise LookupError(f"No job {job}.")
     return row
@@ -87,6 +143,30 @@ def approve_design(job: Any, user: Dict[str, Any]) -> Dict[str, Any]:
     return get(jid)
 
 
+def approval_candidates() -> List[Dict[str, Any]]:
+    """Jobs that may be waiting for a design approval, found WITHOUT working out every job: the design is not approved and the vendor's price is in (a vendor_quote document). Only those few are
+    worked out in full (their next steps decide), so Today does not cost a job's worth of work for every job in the database."""
+    with SessionLocal() as db:
+        ids = [i for (i,) in db.query(JobDocumentDB.job_id).filter(JobDocumentDB.kind == "vendor_quote").distinct()]
+        rows = db.query(JobDB).filter(JobDB.id.in_(ids), JobDB.retired_at.is_(None), JobDB.design_approved_at.is_(None)).order_by(JobDB.id.desc()).limit(100).all() if ids else []
+        db.expunge_all()
+    out = [_view(r, full=False) for r in rows]
+    return [j for j in out if any(n.get("key") == "approve_design" for n in j.get("next_steps", []))]
+
+
+def ordering_facts(job_ids: List[int]) -> Dict[int, Dict[str, bool]]:
+    """For many jobs at once, with a few queries and no per-job work: is the design approved, has the customer ordered (a customer PO document, a sales order number or a won request: the same evidence the stage uses)."""
+    ids = sorted({int(i) for i in job_ids if i is not None})
+    if not ids:
+        return {}
+    with SessionLocal() as db:
+        rows = db.query(JobDB.id, JobDB.design_approved_at, JobDB.sales_order_number, JobDB.rfq_id).filter(JobDB.id.in_(ids)).all()
+        po_docs = {i for (i,) in db.query(JobDocumentDB.job_id).filter(JobDocumentDB.job_id.in_(ids), JobDocumentDB.kind == "customer_po").distinct()}
+        rfq_ids = [r[3] for r in rows if r[3]]
+        won = {i for (i,) in db.query(RfqDB.id).filter(RfqDB.id.in_(rfq_ids), RfqDB.status == "WON")} if rfq_ids else set()
+    return {r[0]: {"design_approved": bool(r[1]), "customer_ordered": r[0] in po_docs or bool(r[2]) or (r[3] in won if r[3] else False)} for r in rows}
+
+
 def design_approved(job_id: int) -> bool:
     with SessionLocal() as db:
         row = db.get(JobDB, job_id)
@@ -112,15 +192,36 @@ def _self_approved(r: PurchaseOrderDB) -> bool:
     return (ok - made).total_seconds() >= 60
 
 
+def _action_facts() -> List[Dict[str, Any]]:
+    """The newest 1000 drafts (the system's and the ones people queued) as plain facts, read ONCE per screen build and shared by every job's view (read only: do not change them)."""
+    from app.core import memo
+
+    def load() -> List[Dict[str, Any]]:
+        from app.services.assistant import agent as _agent
+        from app.services.coordination import workdays as _wd
+
+        out: List[Dict[str, Any]] = []
+        with SessionLocal() as db:
+            for a in db.query(AssistantActionDB).filter((AssistantActionDB.user_role == "AUTOPILOT") | (AssistantActionDB.tool == "send_email")).order_by(AssistantActionDB.created_at.desc()).limit(1000):
+                args = a.args or {}
+                live = a.status != "PENDING" or _wd.as_utc(a.created_at) >= _wd.now() - _agent._ttl(a)      # a draft past its time is no longer in the inbox: not "waiting" here either
+                out.append({"id": a.id, "status": a.status, "summary": a.summary, "args": args, "org": args.get("_origin") if isinstance(args.get("_origin"), dict) else {}, "live": live})
+        return out
+
+    return memo.kept("jobs.action_facts", load, readonly=True)
+
+
 def _parts(row: JobDB) -> Dict[str, Any]:
+    from app.services.coordination import purchase_orders
+
     with SessionLocal() as db:
         rfq = db.get(RfqDB, row.rfq_id) if row.rfq_id else None
         rfq_d = {"id": rfq.id, "number": rfq.number, "status": rfq.status} if rfq else None
-        pos = [{"id": r.id, "po_number": r.po_number, "vendor": r.vendor, "status": r.status, "pdf_url": f"/api/v1/purchase-orders/{r.id}/pdf",
-                "incoterm": r.incoterm, "revision_mismatch": [x["line"] for x in _po_revisions(r) if x["mismatch"]],
+        pos = [{"id": r.id, "po_number": r.po_number, "vendor": r.vendor, "status": r.status, "status_word": ("Waiting to send" if purchase_orders.send_queued(r) else status_words.word("po", r.status)), "pdf_url": f"/api/v1/purchase-orders/{r.id}/pdf",
+                "incoterm": r.incoterm, "send_queued": bool(purchase_orders.send_queued(r)), "revision_mismatch": [x["line"] for x in _po_revisions(r) if x["mismatch"]],
                 "lines_missing_overseas": sum(1 for ln in (r.lines or []) if isinstance(ln, dict) and (not ln.get("hts_code") or not ln.get("origin"))),
                 "cert_lines": sum(1 for ln in (r.lines or []) if isinstance(ln, dict) and ln.get("cert_required")),
-                "approved_by_creator": _self_approved(r)}
+                "line_count": sum(1 for ln in (r.lines or []) if isinstance(ln, dict)), "approved_by_creator": _self_approved(r), "sent_at": r.sent_at.isoformat() if r.sent_at else None}
                for r in db.query(PurchaseOrderDB).filter(PurchaseOrderDB.job_id == row.id).order_by(PurchaseOrderDB.id)]
         if rfq:
             for j in db.query(VendorJobDB).filter(VendorJobDB.description.like(f"{rfq.number}:%")).all():
@@ -138,15 +239,11 @@ def _parts(row: JobDB) -> Dict[str, Any]:
                 ships.append({"id": s.id, "reference": s.reference, "mode": s.mode, "forwarder": s.forwarder, "status": s.status, "eta": s.eta_current or s.eta_original})
         thread = rfq is not None and db.query(ItemUpdateDB).filter(ItemUpdateDB.item_type == "rfq", ItemUpdateDB.item_ref == rfq.number).count() > 0
         drafts = []
-        if True:
-            for a in db.query(AssistantActionDB).filter(AssistantActionDB.user_role == "AUTOPILOT").order_by(AssistantActionDB.created_at.desc()).limit(500):
-                args = a.args or {}
-                if (rfq is not None and args.get("_rfq_id") == rfq.id) or (rfq is not None and args.get("rfq_number") == rfq.number) or args.get("_job_id") == row.id:
-                    from app.services.assistant import agent as _agent
-                    from app.services.coordination import workdays as _wd
-
-                    live = a.status != "PENDING" or _wd.as_utc(a.created_at) >= _wd.now() - _agent._ttl(a)      # a draft past its time is no longer in the inbox: not "waiting" here either
-                    drafts.append({"id": a.id, "kind": args.get("_play"), "status": a.status if live else "EXPIRED", "summary": a.summary})
+        for a in _action_facts():                                         # the system's drafts AND the ones a person queued (take-and-reply, a snippet, a chase) for this job or its RFQ
+            args, org = a["args"], a["org"]
+            if (rfq is not None and args.get("_rfq_id") == rfq.id) or (rfq is not None and args.get("rfq_number") == rfq.number) or args.get("_job_id") == row.id                         or (rfq is not None and org.get("kind") == "rfq" and str(org.get("ref")) == str(rfq.number)) or (org.get("kind") == "job" and str(org.get("ref")) == str(row.ref)):
+                drafts.append({"id": a["id"], "kind": args.get("_play") or (args.get("_origin") or {}).get("kind") or "email", "status": a["status"] if a["live"] else "EXPIRED", "summary": a["summary"],
+                               "to": args.get("to"), "subject": args.get("subject"), "audience": args.get("_audience")})
         research = [{"id": n.id, "title": n.title, "url": n.url, "note": n.note, "source": n.source, "at": _iso(n.created_at)}
                     for n in db.query(JobResearchDB).filter(JobResearchDB.job_id == row.id).order_by(JobResearchDB.id)]
         design_files = [{"id": f.id, "name": f.filename, "size": f.size, "design": bool(f.design), "at": _iso(f.created_at), "url": f"/api/v1/files/{f.id}"}
@@ -167,7 +264,9 @@ def _stage(row: JobDB, p: Dict[str, Any]) -> Tuple[str, List[str]]:
     kinds = {k for k, _ in p["docs"]}
     so_in_docs = bool(p.get("so_confirmed"))              # a printed number counts only when it is a real order: a misread digit proves nothing
     rfq_status = (p["rfq"] or {}).get("status") or ""
-    numbered = any(po.get("po_number") for po in p["purchase_orders"] if po.get("status") != "CANCELLED")
+    numbered = any(po.get("po_number") for po in p["purchase_orders"] if po.get("status") != "CANCELLED" and not po.get("send_queued"))          # a purchase order that was only queued (email off) has not been issued
+    pos_live = [po for po in p["purchase_orders"] if po.get("status") != "CANCELLED"]
+    queued_only = any(po.get("send_queued") for po in pos_live) and not any(po.get("status") in ("SENT", "ACKNOWLEDGED") for po in pos_live)      # approved and queued, nothing has gone to a vendor
     ok = {
         "RFQ": bool(p["rfq"] or row.sales_order_number or kinds),
         "RESEARCH": bool(p["research"]),
@@ -176,7 +275,7 @@ def _stage(row: JobDB, p: Dict[str, Any]) -> Tuple[str, List[str]]:
         "VENDOR_QUOTE": "vendor_quote" in kinds,
         "CUSTOMER_QUOTED": "allied_quote" in kinds or rfq_status in ("QUOTE_SENT", "WON"),
         "CUSTOMER_ORDERED": "customer_po" in kinds or bool(row.sales_order_number) or rfq_status == "WON",
-        "PO_ISSUED": numbered or "allied_po" in kinds,
+        "PO_ISSUED": numbered or ("allied_po" in kinds and not queued_only),          # the PO paper exists once it is approved, but it is "issued" only when it has gone out
         "SO_CREATED": bool(row.sales_order_number) or so_in_docs,
         "SHIPPED": bool(p["shipments"]) or str(p["order_status"] or "").upper() == "SHIPPED",
         "CLOSED": bool(row.closed_at),
@@ -222,7 +321,8 @@ def stage_history(row: JobDB, p: Dict[str, Any], done: List[str]) -> List[Dict[s
     d = set(done)
     reasons = {
         "VENDOR_QUOTE": "Waiting for the vendor's price." if waiting_on == "vendor" else None,
-        "PO_ISSUED": ("The design needs a manager's approval before a purchase order can be approved." if "VENDOR_QUOTE" in d and "DESIGN_APPROVED" not in d
+        "PO_ISSUED": ("Waiting to send the purchase order: it was queued, but email is off here, so nothing has gone to the vendor." if any(po.get("send_queued") for po in p["purchase_orders"]) else
+                      "The design needs a manager's approval before a purchase order can be approved." if "VENDOR_QUOTE" in d and "DESIGN_APPROVED" not in d
                       else "The purchase order is drafted and waiting for approval." if draft_po and "DESIGN_APPROVED" in d else None),
         "SO_CREATED": "The customer's order is in, but the sales order has not been made." if "CUSTOMER_ORDERED" in d else None,
         "SHIPPED": "Made and waiting to ship." if "SO_CREATED" in d else None,
@@ -234,26 +334,78 @@ def stage_history(row: JobDB, p: Dict[str, Any], done: List[str]) -> List[Dict[s
         at, by = when.get(st, (None, None))
         reason = None
         if st == first_open:
-            reason = reasons.get(st) or (f"A draft is waiting for a reviewer: {pending[0]['summary']}" if pending else None)                 or (f"Waiting for {waiting_on}." if waiting_on and waiting_on not in ("us", "") else None)
-        out.append({"stage": st, "stage_word": status_words.word("job_stage", st), "done": st in d, "entered_at": _iso(at) if st in d or at else None, "by": by if (st in d or at) else None, "blocked_reason": reason})
+            reason = reasons.get(st) or (f"Waiting for {waiting_on}." if waiting_on and waiting_on not in ("us", "") else None)
+        later_done = any(x in d for x in STAGES[STAGES.index(st) + 1:] if x != "CLOSED")
+        queued = st == "PO_ISSUED" and st not in d and any(po.get("send_queued") for po in p["purchase_orders"])
+        out.append({"stage": st, "stage_word": "Waiting to send the purchase order" if queued else status_words.word("job_stage", st), "done": st in d,
+                    "skipped": bool(st not in d and later_done and st in OPTIONAL_STAGES),                      # only a step that may be left out can be "skipped"; others are just not recorded
+                    "not_recorded": bool(st not in d and later_done and st not in OPTIONAL_STAGES), "entered_at": _iso(at) if st in d or at else None, "by": by if (st in d or at) else None, "blocked_reason": reason})
     return out
+
+
+def _deposit_waiting(job_id: int) -> List[Dict[str, Any]]:
+    """"Record the deposit payment", waiting on us, for each purchase order whose first payment is due and not yet paid. `amount_due` and `currency` are for roles that may see money (the job routes remove them below a manager)."""
+    from app.models.db_models import PaymentScheduleDB, PaymentTrancheDB, PurchaseOrderDB
+
+    out: List[Dict[str, Any]] = []
+    try:
+        with SessionLocal() as db:
+            for sch in db.query(PaymentScheduleDB).filter(PaymentScheduleDB.job_id == job_id, PaymentScheduleDB.status == "ACTIVE"):
+                t = db.query(PaymentTrancheDB).filter(PaymentTrancheDB.schedule_id == sch.id).order_by(PaymentTrancheDB.seq).first()
+                po = db.get(PurchaseOrderDB, sch.po_id) if sch.po_id else None
+                if t is None or t.status != "DUE" or po is None or po.status == "CANCELLED":
+                    continue
+                out.append({"what": f"Record the deposit payment{' for PO ' + str(po.po_number) if po.po_number else ''}", "who": "us", "since": _iso(t.triggered_at),
+                            "kind": "record_deposit", "po_id": po.id, "tranche_id": t.id, "amount_due": float(t.amount), "currency": po.currency})
+    except Exception:  # noqa: BLE001 - the job opens even if payments cannot be read
+        return []
+    return out
+
+
+def sections_for(stage: str) -> Dict[str, bool]:
+    """Which parts of a job a screen should show at this stage. At the quote-request stage (a request with no design, price or order yet) there are no vendor orders and no forwarder to show;
+    vendor orders appear once a price is being asked for, the forwarder once a purchase order is out. The data is never removed, only flagged."""
+    at = STAGES.index(stage) if stage in STAGES else 0
+    return {"vendor_orders": at >= STAGES.index("DESIGN_APPROVED"), "forwarder": at >= STAGES.index("PO_ISSUED"), "ask_vendors": at < STAGES.index("CUSTOMER_ORDERED")}
 
 
 def _next_steps(row: JobDB, p: Dict[str, Any], done: List[str]) -> List[Dict[str, str]]:
     """What a person would do next on this job, in plain words, from what is and is not there (at most three)."""
     d = set(done)
+    if any(isinstance(x, dict) and x.get("send_queued") for x in p.get("purchase_orders") or []):
+        d.add("PO_ISSUED")                                    # the purchase order is made and approved; only the sending waits: the steps are about sending, not about asking or approving again
     out: List[Dict[str, str]] = []
-    if "VENDOR_QUOTE" not in d and "PO_ISSUED" not in d and "SO_CREATED" not in d:
-        out.append({"key": "ask_vendor", "text": "Draft the CAD drawings and ask the vendor for a price."})
+    if "VENDOR_QUOTE" not in d and "PO_ISSUED" not in d and "SO_CREATED" not in d and "CUSTOMER_ORDERED" not in d:      # asking for a price is for the quote stages: once the customer has ordered it only gets in the way
+        out.append({"key": "ask_vendor", "text": ("The design is approved: ask the vendor for a price." if "DESIGN_APPROVED" in d else "Draft the CAD drawings and ask the vendor for a price.")})
     if "VENDOR_QUOTE" in d and "PO_ISSUED" not in d:
-        out.append({"key": "approve_design" if "DESIGN_APPROVED" not in d else "approve_po",
+        empty = any(isinstance(x, dict) and x.get("status") == "DRAFT" and not x.get("line_count") for x in p.get("purchase_orders") or [])
+        out.append({"key": "approve_design" if "DESIGN_APPROVED" not in d else ("add_po_lines" if empty else "approve_po"),
                     "text": ("The vendor's price is in. When you agree it, approve the design, then the purchase order." if "DESIGN_APPROVED" not in d
+                             else "The vendor's price is in and the design is approved, but the purchase order has no lines yet: add the lines, then approve it." if empty
                              else "The vendor's price is in and the design is approved: approve the purchase order.")})
+    if any(isinstance(x, dict) and x.get("status") == "APPROVED" and x.get("id") for x in p.get("purchase_orders") or []):
+        if any(isinstance(x, dict) and x.get("status") == "APPROVED" and x.get("send_queued") for x in p.get("purchase_orders") or []):
+            out.append({"key": "waiting_to_send", "text": "Waiting to send: you already confirmed, but email is off here, so nothing has gone to the vendor yet."})
+        else:
+            out.append({"key": "send_po", "text": "The purchase order is approved. Send it to the vendor: you will see the email first."})
+        out.append({"key": "mark_po_sent", "text": "The purchase order is approved but not sent. Send it, or record that you already sent it yourself."})
+    if any(isinstance(x, dict) and x.get("status") in ("SENT", "ACKNOWLEDGED") for x in p.get("purchase_orders") or []) and "SHIPPED" not in d:
+        out.append({"key": "order_info_sheet", "text": "The purchase order is sent: make the Sales Order Information sheet."})
     if "CUSTOMER_ORDERED" in d and "SO_CREATED" not in d:
         out.append({"key": "make_sales_order", "text": "The customer's order is in: make the sales order."})
     if "SO_CREATED" in d and "SHIPPED" not in d:
         out.append({"key": "ship", "text": "The order is made and waiting to ship."})
     return out[:3]
+
+
+def _checklist(row: JobDB, p: Dict[str, Any], done: List[str]) -> List[Dict[str, Any]]:
+    from app.services import job_checklist
+
+    try:
+        return job_checklist.build(row, p, done)
+    except Exception:  # noqa: BLE001 - the job page works without the checklist
+        logger.warning("Could not build the job checklist", exc_info=True)
+        return []
 
 
 def _amount(fields: Dict[str, Any]) -> Tuple[Optional[float], Optional[str]]:
@@ -380,17 +532,42 @@ def job_checks(p: Dict[str, Any], today: Optional[Any] = None) -> List[Dict[str,
 
 
 def _reviewer_name() -> str:
-    """Who a waiting draft waits on, by name (the first reviewer), never the word "reviewer"."""
+    from app.core import memo
+
+    return memo.kept("jobs.reviewer_name", _reviewer_name_now)
+
+
+def _reviewer_name_now() -> str:
+    """Who a waiting draft waits on, by name (the first reviewer), never the word "reviewer" and never an email address."""
     try:
+        from app.services import staff_names
         from app.services.coordination import notify
         from app.services.coordination.autopilot import reviewers
 
         people = reviewers()
         first = people[0] if people else ""
-        name = (notify.contacts().get(first.lower()) or {}).get("name") or first
-        return name + (f" and {len(people) - 1} more" if len(people) > 1 else "") if name else "a reviewer"
+        name = (notify.contacts().get(first.lower()) or {}).get("name") or staff_names.name_of(first)
+        if "@" in str(name or ""):
+            name = ""
+        if not name:
+            return staff_names.who_to_ask()
+        return name + (f" and {len(people) - 1} more" if len(people) > 1 else "")
     except Exception:  # noqa: BLE001 - a name is a nicety
-        return "a reviewer"
+        return "a manager"
+
+
+def _po_chip(p: Dict[str, Any]) -> Optional[str]:
+    """The words for the job's purchase order chip, from the same fields as the waiting bar (queued or sent), so a chip never says "issued" while the bar says "waiting to send"."""
+    pos = [po for po in p["purchase_orders"] if isinstance(po, dict) and po.get("status") != "CANCELLED"]
+    if not pos:
+        return None
+    if any(po.get("send_queued") for po in pos) and not any(po.get("status") in ("SENT", "ACKNOWLEDGED") for po in pos):
+        return "Waiting to send"
+    if any(po.get("status") in ("SENT", "ACKNOWLEDGED") for po in pos):
+        return "Purchase order issued"
+    if any(po.get("status") == "APPROVED" for po in pos):
+        return "Approved, not sent yet"
+    return "Purchase order drafted"
 
 
 def _view(row: JobDB, full: bool = True, staff: bool = True) -> Dict[str, Any]:
@@ -400,19 +577,74 @@ def _view(row: JobDB, full: bool = True, staff: bool = True) -> Dict[str, Any]:
     waiting = [{"what": d["summary"], "who": _reviewer_name(), "action_id": d["id"]} for d in p["drafts"] if d["status"] == "PENDING"]
     if b and b.get("ball_with"):
         waiting.append({"what": b.get("note") or "waiting", "who": b.get("ball_with"), "since": b.get("since")})
-    out = {"id": row.id, "ref": row.ref, "title": row.title, "customer": row.customer, "stage": stage, "stage_word": status_words.word("job_stage", stage), "done": done, "waiting": waiting,
-           "next_steps": _next_steps(row, p, done), "checks": job_checks(p),
+    waiting += _deposit_waiting(row.id)
+    for po in p["purchase_orders"]:
+        if isinstance(po, dict) and po.get("send_queued"):
+            waiting.append({"what": f"Waiting to send the purchase order to {po.get('vendor')}: queued, but email is off here, so nothing has gone to the vendor", "who": "us", "kind": "send_po", "po_id": po.get("id")})
+    waiting_line = " · ".join(f"Waiting on {w['who']}: {str(w['what']).splitlines()[0][:140]}" for w in waiting[:3] if w.get("who") and w.get("what")) or None       # one plain line, apart from any stage's own text
+    out = {"id": row.id, "ref": row.ref, "title": row.title, "customer": row.customer, "stage": stage, "stage_word": status_words.word("job_stage", stage), "po_chip": _po_chip(p), "done": done, "waiting": waiting, "waiting_line": waiting_line,
+           "next_steps": _next_steps(row, p, done), "checklist": _checklist(row, p, done) if staff else None, "checks": job_checks(p), "show": sections_for(stage),
            "ball": b, "updated_at": _iso(row.closed_at or row.design_approved_at or row.created_at)}
     if full:
         if staff:                                                                  # the route the goods take is for staff, like the sales order number beside it
             out.update(fulfilment_path(row.id))
         out["stages"] = stage_history(row, p, done)
+        if staff:
+            try:
+                out["suggested_vendors"] = suggested_vendors(row, p)
+            except Exception as exc:  # noqa: BLE001 - a suggestion is a help, never a reason to lose the job
+                logger.warning(f"Suggested vendors unavailable: {type(exc).__name__}")
+                out["suggested_vendors"] = []
         so = ({"number": row.sales_order_number if staff else None, "customer_reference": p["order_ref"]}
               if row.sales_order_number else None)      # our own sales order number is internal: staff see it, nobody else
         out.update({"rfq": p["rfq"], "research": p["research"], "thread": {"entity": "rfq", "id": row.rfq_id} if row.rfq_id else None,
                     "design": {"approved_by": row.design_approved_by, "approved_at": _iso(row.design_approved_at), "files": p["design_files"]},
                     "purchase_orders": p["purchase_orders"], "sales_order": so, "shipments": p["shipments"], "drafts": p["drafts"],
                     "documents": _documents(row.id, staff)})
+    return out
+
+
+_WORD = re.compile(r"[a-z0-9]{3,}")
+_STOP = {"the", "and", "for", "with", "per", "each", "pcs", "piece", "pieces", "plate", "plates"} - {"plate", "plates"}
+
+
+def suggested_vendors(row: JobDB, p: Optional[Dict[str, Any]] = None, limit: int = 5) -> List[Dict[str, Any]]:
+    """Vendors that were used on this customer's earlier jobs, the ones for similar parts first: [{vendor, email, why}], no prices. The address comes from the vendor list (else a saved vendor contact);
+    none is guessed. For staff only. A person still chooses: nothing is asked or sent from here."""
+    from app.services import contact_book, master_vendors
+    from app.models.db_models import VendorContactDB
+
+    key = contact_book.norm(row.customer)
+    if not key:
+        return []
+    mine = set(_WORD.findall(" ".join([str(row.title or "")] + [str(i.get("description") or "") for i in ((p or {}).get("rfq") or {}).get("items", [])]).casefold())) - _STOP
+    seen_here = {contact_book.norm(po.get("vendor")) for po in ((p or {}).get("purchase_orders") or []) if isinstance(po, dict)}
+    found: Dict[str, Dict[str, Any]] = {}
+    with SessionLocal() as db:
+        others = [j for j in db.query(JobDB).filter(JobDB.id != row.id, JobDB.retired_at.is_(None)).order_by(JobDB.id.desc()).limit(400) if contact_book.norm(j.customer) == key][:15]
+        for j in others:
+            words = set(_WORD.findall(str(j.title or "").casefold())) - _STOP
+            for po in db.query(PurchaseOrderDB).filter(PurchaseOrderDB.job_id == j.id, PurchaseOrderDB.status != "CANCELLED"):
+                vend = (po.vendor or "").strip()
+                if not vend or master_vendors.is_internal(vend):
+                    continue
+                pw = words | {w for ln in (po.lines or []) if isinstance(ln, dict) for w in _WORD.findall(str(ln.get("description") or "").casefold())} - _STOP
+                similar = sorted(mine & pw)
+                rec = found.setdefault(contact_book.norm(vend), {"vendor": vend, "jobs": [], "similar": set(), "n": 0})
+                rec["n"] += 1
+                rec["similar"] |= set(similar)
+                if len(rec["jobs"]) < 3:
+                    rec["jobs"].append(j.ref)
+        contacts = {contact_book.norm(c.company): c.email for c in db.query(VendorContactDB).filter(VendorContactDB.email.isnot(None)).limit(5000)}
+    out = []
+    for k, rec in sorted(found.items(), key=lambda kv: (-len(kv[1]["similar"]), -kv[1]["n"], kv[1]["vendor"].casefold())):
+        if k in seen_here:
+            continue                                                                  # already on this job
+        email = master_vendors.email_for(rec["vendor"]) or contacts.get(k) or None
+        why = f"Used on {rec['n']} earlier job(s) for this customer ({', '.join(rec['jobs'])})" + (f"; similar parts: {', '.join(sorted(rec['similar'])[:4])}" if rec["similar"] else "") + "."
+        out.append({"vendor": rec["vendor"], "email": email, "why": why})
+        if len(out) >= limit:
+            break
     return out
 
 
@@ -543,6 +775,73 @@ def _plain_number(value: Any) -> Optional[Any]:
     return d if d.is_finite() else None
 
 
+def sales_order_items(lines: List[Dict[str, Any]]) -> List[Dict[str, str]]:
+    """The checks on a sales order's lines (whole-number quantity, a plain price to the cent), shared by the preview and the confirm of Make the job."""
+    items = []
+    for n, ln in enumerate(lines, 1):
+        qty, price = _plain_number(ln.get("quantity", 1)), _plain_number(ln.get("unit_price"))
+        if qty is None or qty <= 0 or qty > 1_000_000 or qty != qty.to_integral_value():
+            raise JobError(f"Line {n}: the quantity must be a whole number of pieces above zero, like 2.")
+        if price is None:
+            raise JobError(f"Line {n}: give the unit price as a plain number like 3772.91 (no $ or commas).")
+        if price < 0 or price > 10_000_000:
+            raise JobError(f"Line {n}: the unit price must be between 0 and 10,000,000.")
+        if price != price.quantize(price.__class__("0.01")):
+            raise JobError(f"Line {n}: the unit price must be to the cent (two decimals at most), like 3772.91.")
+        text = _clean_line(ln.get("raw_item_text") or ln.get("description"), 300)
+        if not text:
+            raise JobError(f"Line {n}: give a description of what the customer ordered.")
+        one = {"raw_item_text": text, "quantity": str(qty), "unit_price": str(price)}
+        raw_part = ln.get("part")
+        if raw_part not in (None, "") and not isinstance(raw_part, str):
+            raise JobError(f"Line {n}: the part must be text, one of the offered part names.")
+        part = _clean_line(raw_part, 100) if raw_part else ""
+        if part:
+            one["item_id"] = part                                   # the catalog part a person picked for this line
+        items.append(one)
+    return items
+
+
+def sales_order_checks(customer: Any, lines: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """EVERYTHING the sales order checks before it is made, run without making anything: the lines (sales_order_items), the customer being on the customer list, and every line matching a catalog part
+    (the part a person picked, else the typed words). Raises JobError in the confirm's own words for a line or customer problem; a line that matches no part is not an error here but is returned with
+    `needs_part` and `part_candidates` [{name, description, why}] so a person can pick; `ok` is true only when nothing is left to fix. The preview and the confirm both use this."""
+    from app.core.container import get_entity_matcher
+    from app.core.exceptions import EntityNotFoundError
+
+    items = sales_order_items(lines)
+    matcher = get_entity_matcher()
+    try:
+        matcher.match_customer(str(customer or ""))
+    except EntityNotFoundError as exc:
+        raise JobError(f"{str(customer or '').strip()[:120]} isn't on the customer list; add them first.") from exc
+    out, ok = [], True
+    cache = matcher.items_cache
+    for n, it in enumerate(items, 1):
+        picked = it.get("item_id")
+        text = it["raw_item_text"]
+        cands = [{"name": c["item_id"], "description": c["description"], "why": "closest catalog part to what was typed"} for c in catalog_search(text, 3)]
+        if picked:                                                             # a pick is EXACTLY a catalog part id (an offered one or any other real one): never matched loosely, never "the closest to what was typed"
+            rec = cache.get(picked) or cache.get(str(picked).upper())
+            if rec is not None:
+                out.append({"line": n, "matched": {"item_id": rec.get("item_id") or picked, "description": rec.get("description")}, "needs_part": False, "part_candidates": []})
+                continue
+            ok = False
+            out.append({"line": n, "matched": None, "needs_part": True, "part_candidates": cands, "pick_refused": True,
+                        "ask": "That is not one of the offered parts. Pick one of the parts listed for this line."})
+            continue
+        try:
+            rec, _conf = matcher.match_item(text)
+            out.append({"line": n, "matched": {"item_id": rec.get("item_id"), "description": rec.get("description")}, "needs_part": False, "part_candidates": []})
+        except EntityNotFoundError:
+            ok = False
+            out.append({"line": n, "matched": None, "needs_part": True, "part_candidates": cands,
+                        "ask": "Pick one of these parts, or ask for the part to be added (nothing is added to the catalog from here)."})
+    bad = [(o["line"], items[o["line"] - 1]["raw_item_text"]) for o in out if o["needs_part"]]
+    unresolved = "Some lines do not match a catalog part yet: " + "; ".join(f"line {n} (\"{t[:80]}\")" for n, t in bad) + ". Pick the part for each line and preview again. Nothing was made." if bad else ""
+    return {"ok": ok, "lines": out, "unresolved": unresolved, "unresolved_lines": [n for n, _ in bad]}
+
+
 def create_sales_order(job: Any, data: Dict[str, Any], user: Dict[str, Any]) -> Dict[str, Any]:
     """Allied's internal sales order for this job, from the customer's own reference and lines. Vendors that already have a PO on
     this job keep that PO number on the order (no second PO). One at a time, so two clicks make one order."""
@@ -563,18 +862,7 @@ def create_sales_order(job: Any, data: Dict[str, Any], user: Dict[str, Any]) -> 
             raise JobError("The customer's reference is too long (at most 100 characters).")
         if len(address) > 500 or len(lines) > 100:
             raise JobError("The ship-to address is too long (at most 500 characters) or there are more than 100 lines.")
-        items = []
-        for n, ln in enumerate(lines, 1):
-            qty, price = _plain_number(ln.get("quantity", 1)), _plain_number(ln.get("unit_price"))
-            if qty is None or qty <= 0 or qty > 1_000_000 or qty != qty.to_integral_value():
-                raise JobError(f"Line {n}: the quantity must be a whole number of pieces above zero, like 2.")
-            if price is None:
-                raise JobError(f"Line {n}: give the unit price as a plain number like 3772.91 (no $ or commas).")
-            if price < 0 or price > 10_000_000:
-                raise JobError(f"Line {n}: the unit price must be between 0 and 10,000,000.")
-            if price != price.quantize(price.__class__("0.01")):
-                raise JobError(f"Line {n}: the unit price must be to the cent (two decimals at most), like 3772.91.")
-            items.append({"raw_item_text": _clean_line(ln.get("raw_item_text") or ln["description"], 300), "quantity": str(qty), "unit_price": str(price)})
+        items = sales_order_items(lines)
         try:
             req = InboundOrderRequest(customer_name=j["customer"] or "", customer_po_number=ref, shipping_address=address, line_items=items, job=j["ref"])
         except ValueError as exc:                 # a pydantic complaint is told in plain words, never as "ValidationError"
@@ -655,20 +943,75 @@ def sales_order_sheet(job: Any) -> bytes:
 
 
 def catalog_search(q: str, limit: int = 8) -> List[Dict[str, Any]]:
-    """Catalog parts whose id or description looks like the text (for a pick-list)."""
+    """Catalog parts whose id or description looks like the text (for a pick-list). The exact part comes FIRST (its id or its description is exactly the text), then ids that start with it, then ids or
+    descriptions that contain it, then the closest spelling."""
     import difflib
 
     from app.core.container import get_entity_matcher
 
     t = (q or "").strip().casefold()
+    flat = lambda x: re.sub(r"\s+", "", str(x or "")).casefold()  # noqa: E731 - case and spaces never matter
+    tf = flat(t)
     rows = []
     for item_id, rec in get_entity_matcher().items_cache.items():
         desc = str(rec.get("description") or rec.get("item_description") or rec.get("name") or "")
-        hay = f"{item_id} {desc}".casefold()
-        score = 1.0 if t and t in hay else difflib.SequenceMatcher(None, t, hay).ratio()
-        rows.append((score, {"item_id": item_id, "description": desc}))
+        iid, d = str(item_id).casefold(), desc.casefold()
+        is_exact = bool(tf) and (flat(item_id) == tf or flat(desc) == tf)                       # exact ONLY when the whole id or the whole description is what was typed: a prefix is a candidate, never a pick
+        if t and (iid == t or flat(item_id) == tf):
+            score = 4.0
+        elif t and (d == t or flat(desc) == tf):
+            score = 3.5
+        elif t and iid.startswith(t):
+            score = 3.0 + 0.49 * len(t) / (len(iid) + 1)
+        elif t and t in iid:
+            score = 2.5 + len(t) / (len(iid) + 1)
+        elif t and t in d:
+            score = 2.0 + len(t) / (len(d) + 1)
+        else:
+            score = difflib.SequenceMatcher(None, t, f"{iid} {d}").ratio()
+        rows.append((score, {"item_id": item_id, "description": desc, "exact": is_exact}))
     rows.sort(key=lambda x: -x[0])
     return [r for _, r in rows[:max(1, min(int(limit), 25))]]
+
+
+def sales_order_prefill(job: Any, user: Dict[str, Any]) -> Dict[str, Any]:
+    """What the "Make the sales order" dialog starts with, so nothing is retyped: the lines and prices from the job's approved quote sheet (else the customer's last order, line by line), the customer's own
+    reference from the customer PO on the job, and the ship-to and terms from the customer record (else the last order's). Every line comes with its best catalog part, the exact one first. Nothing is saved."""
+    from app.core.container import get_entity_matcher
+    from app.models.db_models import JobDB, JobDocumentDB, OrderDB
+    from app.services import make_the_job
+
+    j = get(job)
+    ref = None
+    with SessionLocal() as db:
+        doc = db.query(JobDocumentDB).filter(JobDocumentDB.job_id == j["id"], JobDocumentDB.kind == "customer_po").order_by(JobDocumentDB.id.desc()).first()
+        if doc is not None:
+            ref = str((doc.fields or {}).get("customer_reference") or "").strip() or None
+        last = (db.query(OrderDB).filter(OrderDB.customer_name == (j["customer"] or ""), OrderDB.retired_at.is_(None)).order_by(OrderDB.id.desc()).first()) if j["customer"] else None
+        last_lines = [dict(x) for x in (last.line_items or []) if isinstance(x, dict)] if last is not None else []
+        last_ship, last_terms, last_so = (last.shipping_address, last.payment_terms, last.sales_order_number) if last is not None else (None, None, None)
+    lines, source = [], None
+    for ln in make_the_job._quote_lines(j, None):
+        lines.append({**ln, "source": "quote_sheet"})
+    if lines:
+        source = "quote_sheet"
+    for ln in lines:
+        c = catalog_search(ln["description"], 3)
+        ln["part"] = c[0]["item_id"] if c and c[0].get("exact") else None
+        ln["part_candidates"] = c
+    if not lines and last_lines:
+        source = "last_order"
+        for x in last_lines:
+            desc = str(x.get("description") or x.get("raw_item_text") or "")
+            c = catalog_search(str(x.get("item_id") or desc), 3)
+            lines.append({"description": desc, "quantity": x.get("quantity"), "unit_price": x.get("unit_price"), "source": "last_order", "last_sales_order": last_so,
+                          "part": str(x.get("item_id")) if x.get("item_id") else (c[0]["item_id"] if c and c[0].get("exact") else None), "part_candidates": c})
+    cust = next((r for r in get_entity_matcher().customers_cache.values() if norm_name(str(r.get("customer_name") or "")) == norm_name(j["customer"] or "")), None) if j["customer"] else None
+    ship = (str(cust.get("shipping_address") or "").strip() if cust else "") or (last_ship or "")
+    return {"job": j["ref"], "customer": j["customer"], "customer_reference": ref, "lines": lines, "lines_source": source,
+            "ship_to": {"address": ship or None, "source": "customer_record" if cust and str(cust.get("shipping_address") or "").strip() else ("last_order" if last_ship else None)},
+            "payment_terms": (str(cust.get("payment_terms") or "").strip() if cust else "") or last_terms or None,
+            "message": "Filled in from what Allied already knows. Check it, change anything, then create. Nothing was saved."}
 
 
 _CORPORATE = {"ltd", "limited", "llc", "inc", "incorporated", "co", "corp", "corporation", "company", "gmbh", "sa", "lp", "llp", "pty", "plc",
@@ -689,6 +1032,8 @@ def norm_name(name: str) -> str:
     t = "".join(ch for ch in t if not unicodedata.combining(ch))
     t = re.sub(r"\b([^\W\d_])\.", r"\1", t)            # "K.W.S." is "KWS" (a single letter followed by a dot; "4.5" is not an abbreviation)
     words = re.sub(r"[\W_]+", " ", t).split()
+    if len(words) > 1 and words[0] == "the":
+        words.pop(0)
     while len(words) > 1 and words[-1] in _CORPORATE:  # "Ltd", "LLC", "Co" only count at the end, and never empty a name
         words.pop()
     if words and words[-1] not in _CORPORATE:         # a Chinese ending written without a space ("淄博陶瓷有限公司", "股份有限公司", traditional 責) is the ending too, if a name is left
@@ -862,7 +1207,9 @@ def record_vendor_quote(job: Any, vendor: str, fields: Dict[str, Any], user: Dic
     from app.services import order_documents
     from app.services.coordination import notify, packets, purchase_orders
 
-    vendor = _clean_text(vendor, 120)
+    import unicodedata
+
+    vendor = " ".join("".join(ch for ch in unicodedata.normalize("NFKC", _clean_text(vendor, 120)) if unicodedata.category(ch) not in ("Cc", "Cf", "Cs", "Co", "Cn") or ch == " ").split())
     if not vendor:
         raise JobError("Say which vendor the quotation is from.")
     keep: Dict[str, str] = {}

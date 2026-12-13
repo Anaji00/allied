@@ -8,6 +8,7 @@ import inspect
 import io
 import json
 import re
+import re
 import smtplib
 import socket
 import threading
@@ -57,6 +58,15 @@ def api(auth_enforced, client):
     heads = {r: {"Authorization": "Bearer " + staff_token(f"a52-{r.lower()}-{TAG}@alliedweldingsystems.com", r)} for r in ROLES}
 
     def call(method, path, role="OPERATOR", **kw):
+        noversion = kw.pop("noversion", False)
+        m = re.search(r"/monday-push/changes/(\d{1,9})$", path)
+        if method.lower() == "patch" and m and isinstance(kw.get("json"), dict) and "version" not in kw["json"] and not noversion:
+            from app.services import monday_push
+
+            with SessionLocal() as db:
+                row = db.get(monday_push.MondayChangeDB, int(m.group(1)))
+                if row is not None and row.updated_at is not None:
+                    kw["json"] = {**kw["json"], "version": row.updated_at.isoformat()}          # the screen sends the version it last saw (owner decision: required)
         return client.request(method, path if path.startswith("/api") else "/api/v1" + path, headers=({} if role is None else heads[role]), **kw)
 
     call.email = lambda role: f"a52-{role.lower()}-{TAG}@alliedweldingsystems.com"
@@ -273,8 +283,8 @@ def test_m7_an_edit_with_no_version_cannot_overwrite_someone_elses_edit(api, cli
     cid = _stage_update(api, a)
     url = _path(client, "/changes/{change_id}").replace("{change_id}", str(cid))
     api("patch", url, role="MANAGER", json={"columns": {"Notes": "manager corrected this"}})
-    out = api("patch", url, role="OPERATOR", json={"columns": {"Notes": "operator overwrites blindly"}})
-    assert out.status_code in (403, 409)
+    out = api("patch", url, role="OPERATOR", json={"columns": {"Notes": "operator overwrites blindly"}}, noversion=True)
+    assert out.status_code == 428 and "version" in out.json()["detail"]                       # owner decision: a missing version is told to send one
 
 
 def test_m5_the_audit_line_names_the_real_role_of_the_editor(api, client, trap):

@@ -23,7 +23,7 @@ Sources: CEO walkthrough, allied-scholar (monday boards, 17 Nov counts), researc
 7. **Defect, remake and credit log** as fields instead of notes. S. (scholar 5)
 8. **Data-quality sweep and engineer workload view** (rows shown twice, stale rows, 5 reviews on one person). S. (scholar 10)
 9. **Secretary's day page** from routes that exist; call note saved on the job. M. (researcher 8)
-10. **Wording leftovers** ("1 days late", dates, "ball"), the flaky test tag, 200 instead of 404 for no pipeline. S. (researcher 9, AFTER_MEETING.md)
+10. **Wording leftovers** ("1 days late", dates, "ball"), the flaky test tag, 200 instead of 404 for no pipeline. S. (researcher 9, docs/AFTER_MEETING.md)
 
 ## C. Needs something from Allied
 1. **Fix the Sage export files** (sales order, PO, invoice) to Sage's real templates. M. Data: the owner's real exports; `SALES.CSV` (supplied 26 Nov) is being studied now. (researcher 1)

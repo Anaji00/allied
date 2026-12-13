@@ -48,9 +48,9 @@ export function Nudge() {
   const [result, setResult] = useState<NudgeResult | null>(null);
   const info = useQuery({
     queryKey: ['nudges', 'info'],
-    queryFn: async (): Promise<{ can_send?: boolean; senders_set?: boolean } | null> => {
+    queryFn: async (): Promise<{ can_send?: boolean; senders_set?: boolean; who_can?: string[] } | null> => {
       const res = await authFetch('/api/v1/nudges', { cache: 'no-store' }).catch(() => null);
-      return res?.ok ? ((await res.json()) as { can_send?: boolean; senders_set?: boolean }) : null;
+      return res?.ok ? ((await res.json()) as { can_send?: boolean; senders_set?: boolean; who_can?: string[] }) : null;
     },
     retry: false,
     staleTime: 120_000,
@@ -78,7 +78,7 @@ export function Nudge() {
         }),
       });
       const out = (await res.json().catch(() => null)) as ({ detail?: string } & NudgeResult) | null;
-      if (res.status === 404) throw new Error('This isn’t switched on yet. Tell your administrator.');
+      if (res.status === 404) throw new Error('This isn’t turned on yet. Ask whoever looks after the app.');
       if (!res.ok)
         throw Object.assign(new Error(typeof out?.detail === 'string' ? out.detail : `That didn’t go through (${res.status}).`), {
           status: res.status,
@@ -110,7 +110,15 @@ export function Nudge() {
     },
   });
 
-  if (!hasRole('MANAGER') || info.data?.can_send === false) return null;
+  if (!hasRole('MANAGER')) return null;
+  if (info.data?.can_send === false) {
+    const who = info.data.who_can ?? [];
+    return (
+      <p className="text-sm text-muted-foreground">
+        Only {who.length > 1 ? `${who.slice(0, -1).join(', ')} and ${who[who.length - 1]}` : who[0] || 'administrators'} can send nudges.
+      </p>
+    );
+  }
   const ready = recipients.length > 0 && message.trim().length > 0 && channels.length > 0 && (mode === 'nudge' || milestone.trim());
   const how = CHANNELS.filter(([c]) => channels.includes(c))
     .map(([, l]) => l.toLowerCase())

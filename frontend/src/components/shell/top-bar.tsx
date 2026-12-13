@@ -22,10 +22,10 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { Kbd } from '@/components/ui/kbd';
 import { Separator } from '@/components/ui/separator';
 import { SidebarTrigger } from '@/components/ui/sidebar';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { T } from '@/components/t';
 import { useAuth } from '@/context/AuthContext';
 import { navLabel, useLanguage } from '@/lib/language';
 import { pageFor } from '@/lib/nav';
@@ -34,8 +34,9 @@ import { LanguageMenuGroup, LanguagePrompt } from './language-menu';
 import { cn } from '@/lib/utils';
 import { NewMenu } from '@/components/quick-create';
 import { BrandMark } from './brand-mark';
+import { BigTextItem, useBigTextOnLoad } from './text-size';
 
-export function TopBar({ onOpenPalette, shortcut }: { onOpenPalette: () => void; shortcut: string }) {
+export function TopBar({ onOpenPalette }: { onOpenPalette: () => void }) {
   const pathname = usePathname();
   const page = pageFor(pathname);
   const { language } = useLanguage();
@@ -51,18 +52,17 @@ export function TopBar({ onOpenPalette, shortcut }: { onOpenPalette: () => void;
         {page.description && <p className="hidden truncate text-xs text-muted-foreground 2xl:block">{page.description}</p>}
       </div>
 
-      <div className="ml-auto flex items-center gap-2">
+      <div className="ml-auto flex shrink-0 items-center gap-2">
         <NewMenu />
         <Button
           variant="outline"
           size="sm"
           onClick={onOpenPalette}
-          className="justify-start gap-2 text-muted-foreground sm:w-60"
-          aria-label="Search and commands"
+          className="justify-start gap-2 text-muted-foreground sm:w-56 lg:w-72"
+          aria-label="Search a customer, job, PO, part or email"
         >
-          <Search />
-          <span className="hidden flex-1 text-left sm:inline">Search everything</span>
-          <Kbd className="hidden sm:inline-flex">{shortcut}</Kbd>
+          <Search className="shrink-0" />
+          <span className="hidden flex-1 truncate text-left sm:inline">Search customers, jobs, POs…</span>
         </Button>
         <Link
           href="/help"
@@ -96,7 +96,7 @@ function StatusPill() {
         render={
           <Link
             href="/health"
-            className="hidden items-center gap-2 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground md:inline-flex"
+            className="hidden shrink-0 items-center gap-2 rounded-md px-2 py-1 text-xs whitespace-nowrap text-muted-foreground hover:bg-accent hover:text-foreground md:inline-flex"
           />
         }
       >
@@ -119,6 +119,7 @@ function initials(name: string) {
 function UserMenu() {
   const { employeeName, employeeEmail, userRole, facility, logoutEmployee } = useAuth();
   const { theme, setTheme } = useTheme();
+  useBigTextOnLoad();
   const [pwOpen, setPwOpen] = useState(false);
   const role = String(userRole || '').toLowerCase();
 
@@ -163,12 +164,15 @@ function UserMenu() {
           <DropdownMenuSeparator />
           <LanguageMenuGroup />
           <DropdownMenuSeparator />
-          <DropdownMenuItem render={<Link href="/toolkit?tab=notifications" />}>My notifications</DropdownMenuItem>
+          <BigTextItem />
+          <DropdownMenuItem render={<Link href="/toolkit?tab=notifications" />}>
+            <T>My notifications</T>
+          </DropdownMenuItem>
           <DropdownMenuItem onClick={() => setPwOpen(true)}>
-            <KeyRound /> Change password
+            <KeyRound /> <T>Change password</T>
           </DropdownMenuItem>
           <DropdownMenuItem onClick={logoutEmployee}>
-            <LogOut /> Sign out
+            <LogOut /> <T>Sign out</T>
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>

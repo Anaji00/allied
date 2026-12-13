@@ -160,6 +160,77 @@ def changes(user: Dict[str, Any], since: Optional[str] = None, limit: int = 100)
 
 
 # ------------------------------------------------------------------------------------------------------------------------------------ B5: a caller asks where their order is
+def _po_matches(db, q: str, like: str, already: set, limit: int) -> list:
+    """Our purchase orders to vendors found by PO number, vendor name or job reference (the customer's order was not found by that), each saying it is a purchase order and where it stands. No prices."""
+    from app.core import status_words
+    from app.models.db_models import JobDB, PurchaseOrderDB, ShipmentDB, VendorJobDB
+    from app.services.coordination import purchase_orders
+
+    refs = {j.id: j.ref for j in db.query(JobDB).filter(JobDB.ref.ilike(like))}
+    found = {}
+    for p in db.query(PurchaseOrderDB).filter((PurchaseOrderDB.po_number.ilike(like)) | (PurchaseOrderDB.vendor.ilike(like)) | (PurchaseOrderDB.job_id.in_(list(refs) or [-1]))
+                                              ).order_by(PurchaseOrderDB.id.desc()).limit(limit):
+        if str(p.po_number or "") not in already:
+            found[p.id] = p
+    out = []
+    for p in found.values():
+        job = db.get(JobDB, p.job_id) if p.job_id else None
+        vj = db.query(VendorJobDB).filter((VendorJobDB.purchase_order_id == p.id) | ((VendorJobDB.po_number == p.po_number) & (VendorJobDB.po_number.isnot(None)))).first()
+        sh = db.query(ShipmentDB).filter(ShipmentDB.reference.ilike(f"%{p.po_number}%")).first() if p.po_number else None
+        bit = f"Our purchase order {p.po_number or '(not numbered yet)'} to {p.vendor}" + (f" for job {job.ref}" if job is not None else "") + f" is {str(p.status).lower().replace('_', ' ')}"
+        if vj is not None and vj.shipped_on:
+            bit += f"; the vendor shipped it on {vj.shipped_on}"
+        elif vj is not None and vj.promised_on:
+            bit += f"; the vendor promised {vj.promised_on}"
+        if sh is not None:
+            bit += f"; the shipment is {str(sh.status).lower().replace('_', ' ')}" + (f", expected {sh.eta_current}" if sh.eta_current else "")
+        out.append({"kind": "purchase order", "customer": job.customer if job is not None else None, "customer_po_number": None, "sales_order_number": None, "po_number": p.po_number, "vendor": p.vendor,
+                    "job_ref": job.ref if job is not None else None, "status": str(p.status), "status_word": status_words.word("po", p.status),
+                    "stage": "Shipped" if vj is not None and vj.shipped_on else "With the vendor", "who_has_it": f"The vendor: {p.vendor}" if p.vendor else "The vendor",
+                    "next_date": str(sh.eta_current)[:10] if sh is not None and sh.eta_current else (str(vj.promised_on)[:10] if vj is not None and vj.promised_on and not vj.shipped_on else None),
+                    "link": purchase_orders.po_link(p.id, p.po_number, known=True), "text": bit + "."})
+    return out
+
+
+def job_status_fields(job: Any, staff: bool = True) -> Dict[str, Any]:
+    """status_word, stage, who_has_it and next_date for a job, in plain words (the same fields an order or purchase order match carries). Vendor names only for staff; no prices."""
+    from app.services.coordination import jobs as job_svc
+
+    try:
+        v = job_svc.get(job, staff=staff)
+    except Exception:  # noqa: BLE001 - a match is still useful without them
+        return {"status_word": None, "stage": None, "who_has_it": None, "next_date": None}
+    waiting = [w for w in (v.get("waiting") or []) if isinstance(w, dict)]
+    who = None
+    if waiting:
+        w0 = waiting[0]
+        who = str(w0.get("who") or "") or None
+        who = ("Allied: " if who in ("us", "Allied") else (who + ": " if staff and who else "")) + str(w0.get("what") or "").splitlines()[0][:100] if staff or who in ("us", "Allied") else "Allied is working on it"
+    next_date = None
+    for st in v.get("stages") or []:
+        if isinstance(st, dict) and not st.get("done") and st.get("due_on"):
+            next_date = str(st["due_on"])[:10]
+            break
+    return {"status_word": v.get("stage_word"), "stage": v.get("stage_word"), "who_has_it": who or "Allied", "next_date": next_date}
+
+
+def _job_matches(db, q: str, like: str, skip_so: set, limit: int, staff: bool = True) -> list:
+    """Jobs found by reference, title or customer (the customer's order was not found by that): each with where it stands, like an order match."""
+    from app.models.db_models import JobDB
+
+    out = []
+    for j in db.query(JobDB).filter((JobDB.ref.ilike(like)) | (JobDB.title.ilike(like)) | (JobDB.customer.ilike(like))).order_by(JobDB.id.desc()).limit(limit * 2):
+        if j.sales_order_number and str(j.sales_order_number) in skip_so:
+            continue
+        f = job_status_fields(j.id, staff)
+        out.append({"kind": "job", "customer": j.customer, "customer_po_number": None, "sales_order_number": None, "job_ref": j.ref, "title": j.title, **f,
+                    "next_date_label": "Next date" if f["next_date"] else "No date yet", "link": f"/jobs/{j.ref}",
+                    "text": f"Job {j.ref} {j.title or ''}".strip() + (f" is at: {f['stage']}." if f["stage"] else ".")})
+        if len(out) >= limit:
+            break
+    return out
+
+
 def status_lookup(q: str, limit: int = 10) -> Dict[str, Any]:
     """Orders found by the customer's PO number, our sales order number or the customer's name, each with a plain sentence of where it stands (made, with the vendor, shipped, late). No prices."""
     from app.models.db_models import OrderDB, PurchaseOrderDB, ShipmentDB, VendorJobDB
@@ -173,11 +244,15 @@ def status_lookup(q: str, limit: int = 10) -> Dict[str, Any]:
         rows = db.query(OrderDB).filter((OrderDB.customer_po_number.ilike(like)) | (OrderDB.sales_order_number.ilike(like)) | (OrderDB.customer_name.ilike(like))).order_by(OrderDB.id.desc()).limit(max(1, min(int(limit), 25))).all()
         for o in rows:
             lines = [f"Order received for {o.customer_name}, customer PO {o.customer_po_number}."]
+            dates: list = []                                                            # every date this order's lines are heading for: ONE expected date comes from here, once
+            shipped_all = bool(o.purchase_orders)
+            holders: list = []                                                          # who has the goods now, by name (staff only; the customer draft uses the headline alone)
             for vendor, po_no in (o.purchase_orders or {}).items():
                 po = db.query(PurchaseOrderDB).filter(PurchaseOrderDB.po_number == str(po_no)).first()
                 vj = db.query(VendorJobDB).filter((VendorJobDB.po_number == str(po_no)) | (VendorJobDB.purchase_order_id == (po.id if po else -1))).first()
                 sh = db.query(ShipmentDB).filter(ShipmentDB.reference.ilike(f"%{po_no}%")).first()
                 bit = f"Our order {po_no} with the vendor"
+                holders.append(str((po.vendor if po is not None and po.vendor else (vj.vendor if vj is not None and vj.vendor else vendor)) or "").strip())
                 if vj is not None and vj.shipped_on:
                     bit += f" shipped on {vj.shipped_on}"
                 elif vj is not None and vj.promised_on:
@@ -187,7 +262,28 @@ def status_lookup(q: str, limit: int = 10) -> Dict[str, Any]:
                 if sh is not None:
                     bit += f"; the shipment is {str(sh.status).lower().replace('_', ' ')}" + (f", expected {sh.eta_current}" if sh.eta_current else "")
                 lines.append(bit + ".")
-            out.append({"customer": o.customer_name, "customer_po_number": o.customer_po_number, "sales_order_number": o.sales_order_number, "status": str(o.status), "text": " ".join(lines)})
+                day = (sh.eta_current if sh is not None and sh.eta_current else None) or (vj.eta_on if vj is not None and vj.eta_on else None) or (vj.promised_on if vj is not None else None)
+                if vj is None or not vj.shipped_on:
+                    shipped_all = False
+                if day:
+                    dates.append(str(day)[:10])
+            expected_on = max(dates) if dates else None                                 # the last piece decides when the order is complete
+            headline = "All shipped." if shipped_all else f"Expected {expected_on}." if expected_on else "Being made; no date yet."
+            from app.core import status_words
+
+            vendors = sorted({h for h in holders if h})
+            if not o.purchase_orders:
+                stage, who = "Order received", "Allied: nothing has been ordered from a vendor yet"
+            elif shipped_all:
+                stage, who = "Shipped", "On its way (the carrier or forwarder)"
+            else:
+                stage, who = "With the vendor", "The vendor: " + ", ".join(vendors) if vendors else "The vendor"
+            out.append({"kind": "order", "headline": headline, "expected_on": expected_on, "status_word": status_words.word("order", o.status), "stage": stage, "who_has_it": who,
+                        "next_date": expected_on, "next_date_label": ("Expected" if expected_on and not shipped_all else "Shipped" if shipped_all else "No date yet"),
+                        "tell_customer": {"label": "Tell the customer", "method": "POST", "path": f"/api/v1/status/customer/{o.sales_order_number}/tell-customer", "body": {}},
+                        "customer": o.customer_name, "customer_po_number": o.customer_po_number, "sales_order_number": o.sales_order_number, "status": str(o.status), "text": " ".join(lines)})
+        out += _po_matches(db, q, like, {str(po) for o in rows for po in (o.purchase_orders or {}).values()}, max(1, min(int(limit), 25)))
+        out += _job_matches(db, q, like, {str(o.sales_order_number) for o in rows}, max(1, min(int(limit), 10)))
     return {"query": q, "matches": out, "note": "" if out else "Nothing was found for that. Check the PO number, or try part of the customer's name."}
 
 
@@ -285,7 +381,7 @@ def secretary_day(user: Dict[str, Any]) -> Dict[str, Any]:
 
     def after():
         a = follow_ups.listing()
-        return a["total"], [{"reference": r["reference"], "next": r["next_step_text"], "days": r["days_since_delivery"]} for r in a["items"][:6]]
+        return a["total"], [{"reference": r["reference"], "next": r["next_step_text"], "days": r["days_since_delivery"], "invoice": r.get("invoice")} for r in a["items"][:6]]
 
     def quiet_quotes():
         from app.models.db_models import RfqDB
@@ -305,3 +401,70 @@ def secretary_day(user: Dict[str, Any]) -> Dict[str, Any]:
         count, items = _safe(fn, (0, []))
         sections.append({"key": key, "label": label, "count": count, "items": items, "link": link})
     return {"sections": sections, "total": sum(s["count"] for s in sections)}
+
+
+def _replace_pending(job_ref: str, subject: str, to: Any) -> None:
+    """Cancel the customer 'where your order stands' drafts for this job that still wait for a person (same subject; same address when one is given), so a second ask leaves one."""
+    from app.models.db_models import AssistantActionDB
+
+    with SessionLocal() as db:
+        for a in db.query(AssistantActionDB).filter(AssistantActionDB.status == "PENDING", AssistantActionDB.tool == "send_email").all():
+            args = a.args if isinstance(a.args, dict) else {}
+            if str(args.get("subject") or "") == subject and args.get("_audience") == "customer" and (not to or str(args.get("to") or "").lower() == str(to).lower()):
+                a.status = "CANCELLED"
+        db.commit()
+
+
+def tell_customer(sales_order: str, user: Dict[str, Any], email: Any = None, confirm: Any = False, name: Any = "") -> Dict[str, Any]:
+    """A DRAFT note to the customer saying where their order stands, from the same headline the lookup shows. Customer-blind: no vendor, no cost, no sales order number. Nothing is sent."""
+    from app.models.db_models import JobDB
+    from app.services import actions
+
+    sales_order = str(sales_order or "").strip()
+    found = status_lookup(sales_order, 5)["matches"]
+    o = next((m for m in found if m.get("kind") == "order" and str(m.get("sales_order_number")) == sales_order), None)
+    if o is None:
+        raise LookupError("No such order.")
+    with SessionLocal() as db:
+        job = db.query(JobDB).filter(JobDB.sales_order_number == sales_order).first()
+        ref = job.ref if job else None
+    add = {"label": f"Add a quote contact for {o['customer']}", "method": "POST", "path": "/api/v1/customers/quote-contact", "body": {"company": o["customer"], "name": "", "email": "", "phone": ""}, "needs_input": ["name", "email"], "role": "OPERATOR"}
+    to_addr = None
+    again = {"label": "Save the address and draft the note", "method": "POST", "path": f"/api/v1/status/customer/{sales_order}/tell-customer", "body": {"email": "", "name": "", "confirm": False}, "needs_input": ["email"]}
+    add = {**add, "resend": again}
+    if str(email or "").strip():
+        from app.services import contact_book, customer_suggest, master_vendors
+
+        em = str(email).strip().lower()
+        if not contact_book.valid_address(em):
+            raise ValueError("Give one plain email address (name@company.com).")
+        if master_vendors.is_internal({"email": em}):
+            raise ValueError("That is one of Allied's own addresses, not the customer's.")
+        if contact_book.mailbox(em) in contact_book.vendor_addresses():
+            raise ValueError("That address belongs to a vendor, so it cannot be the customer's.")
+        who = " ".join(str(name or "").split())[:120] or "Order contact"
+        try:
+            pre = customer_suggest.add_quote_contact(o["customer"], who, em, "", user, False)
+        except customer_suggest.CustomerError as exc:
+            raise ValueError(str(exc))
+        if confirm is not True:
+            return {"drafted": False, "needs_confirm": True, "email": em, "name": who, "headline": o["headline"], "message": f"This saves {em} as the quote contact for {o['customer']}, then drafts the note. Nothing is sent.",
+                    "confirm": {"label": "Save the address and draft the note", "method": "POST", "path": f"/api/v1/status/customer/{sales_order}/tell-customer", "body": {"email": em, "name": who, "confirm": True}}}
+        try:
+            customer_suggest.add_quote_contact(o["customer"], who, em, "", user, True, pre["version"])
+        except customer_suggest.CustomerError as exc:
+            raise ValueError(str(exc))
+        to_addr = em
+    if not ref:
+        return {"drafted": False, "needs_address": True, "action": add, "save_action": add, "headline": o["headline"], "message": "This order is not tied to a job, so there is no customer contact to write to. Nothing was drafted."}
+    body = (f"Hello,\n\nA quick update on your order (your PO {o['customer_po_number']}): {o['headline']}\n\n"
+            "Please tell us if anything has changed on your side.\n\nBest regards,\nAllied Welding Systems")
+    subject = f"Update on your order {o['customer_po_number']}"
+    _replace_pending(ref, subject, to_addr)                                                  # asking again replaces the waiting draft: never two identical ones
+    try:
+        out = actions.email_draft("job", ref, user, to=to_addr, subject=f"Update on your order {o['customer_po_number']}", body=body, audience="customer", include_summary=False)
+    except actions.ActionError as exc:
+        if "address" in str(exc).lower() or "contact" in str(exc).lower() or "who it goes to" in str(exc).lower():          # no usable customer address: say what to save, never a bare error
+            return {"drafted": False, "needs_address": True, "action": add, "save_action": add, "headline": o["headline"], "message": f"No customer address is on file for {o['customer']}. Add one, then ask again. Nothing was drafted."}
+        raise
+    return {**out, "headline": o["headline"], "expected_on": o["expected_on"]}

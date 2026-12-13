@@ -15,6 +15,16 @@ def page(job: str, user: Dict[str, Any], since: str = "yesterday") -> Dict[str, 
     staff = role in ("ADMIN", "MANAGER", "OPERATOR")
     manager = role in ("ADMIN", "MANAGER")
     j = jobs.get(job, staff=staff)                                            # unknown job: LookupError, the route says 404
+    if j.get("checklist"):
+        from app.services import job_checklist
+
+        j["checklist"] = job_checklist.for_role(j["checklist"], manager)       # manager-only actions and the override are not handed to anyone else
+    from app.services import job_actions
+
+    from app.core.money_view import hide_job_documents
+
+    hide_job_documents(j.get("documents"), user)
+    job_actions.decorate(j, user)                                             # version, and a role-filtered action on each next step
     out: Dict[str, Any] = {"job": j, "thread": [], "since": None, "prep": None, "actions": None, "errors": []}
 
     def part(name: str, fn) -> None:
@@ -26,12 +36,22 @@ def page(job: str, user: Dict[str, Any], since: str = "yesterday") -> Dict[str, 
 
     if j.get("rfq"):
         part("thread", lambda: updates.thread("rfq", j["rfq"]["number"], user.get("email", ""))[-30:])
+    if manager and j.get("checklist"):
+        from app.services import time_saved
+
+        j["time_saved"] = time_saved.for_checklist(j["checklist"])
     if staff:
+        def making() -> Any:
+            from app.services import sailing_view
+
+            return sailing_view.for_job(j)
+
+        part("making", making)
         part("since", lambda: my_day.since("job", j["ref"], since, manager))
         part("prep", lambda: my_day.prep("job", j["ref"], manager))
         part("actions", lambda: actions.available("job", j["ref"]))
     if not staff:                                                                  # a viewer gets the job itself: no vendors, purchase orders, drafts, internal comments or documents
-        for k in ("purchase_orders", "drafts", "documents", "research", "checks", "waiting", "shipments", "next_steps", "ball"):
+        for k in ("purchase_orders", "drafts", "documents", "research", "checks", "waiting", "waiting_line", "shipments", "next_steps", "checklist", "time_saved", "ball"):
             j.pop(k, None)
         out["thread"] = []
     out["files"] = (j.get("design") or {}).get("files", []) if staff else []

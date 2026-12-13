@@ -21,7 +21,7 @@ def _hit(kind, title, ref):
 def fake_search(monkeypatch):
     seen = []
 
-    def fake(q, limit=8, staff=True):
+    def fake(q, limit=8, staff=True, manager=False):
         seen.append((q, staff))
         hits = [_hit("job", "JOB-1 Acme Steel liners", "JOB-1")] if "acme steel" in q.casefold() else []
         return {"query": q, "total": len(hits), "groups": [{"type": "job", "label": "Jobs", "hits": hits}] if hits else []}
@@ -273,7 +273,7 @@ def test_close_names_never_treats_a_different_site_as_a_typo(typed, names, close
 def test_a_swapped_direction_word_never_shows_the_other_companys_records(monkeypatch):
     seen = []
 
-    def fake(q, limit=8, staff=True):
+    def fake(q, limit=8, staff=True, manager=False):
         seen.append(q)
         hit = _hit("job", "JOB-9 IKO Southwest liners", "JOB-9")
         return {"query": q, "total": 1, "groups": [{"type": "job", "label": "Jobs", "hits": [hit]}]} if "southwest" in q.casefold() else {"query": q, "total": 0, "groups": []}

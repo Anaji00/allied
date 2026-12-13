@@ -1,7 +1,8 @@
 'use client';
 
+import { SageHistory } from './sage-history';
 import { ask } from '@/lib/ask';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { parseAsStringLiteral, useQueryState } from 'nuqs';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -62,15 +63,15 @@ const SAGE_LAST_KEY = 'allied.sage.last';
 function SageFiles() {
   const client = useQueryClient();
   const { data: health } = useHealth();
-  const [last, setLastState] = useState<{ kind: Kind; orders: string[] } | null>(() => {
+  const [last, setLastState] = useState<{ kind: Kind; orders: string[]; batchId?: number | null } | null>(() => {
     try {
       const raw = typeof window !== 'undefined' ? sessionStorage.getItem(SAGE_LAST_KEY) : null;
-      return raw ? (JSON.parse(raw) as { kind: Kind; orders: string[] }) : null;
+      return raw ? (JSON.parse(raw) as { kind: Kind; orders: string[]; batchId?: number | null }) : null;
     } catch {
       return null;
     }
   });
-  const setLast = (next: { kind: Kind; orders: string[] } | null) => {
+  const setLast = (next: { kind: Kind; orders: string[]; batchId?: number | null } | null) => {
     setLastState(next);
     try {
       if (next) sessionStorage.setItem(SAGE_LAST_KEY, JSON.stringify(next));
@@ -84,15 +85,20 @@ function SageFiles() {
     queryFn: async () => (await fetchSageExportSummary()) as Summary,
     refetchInterval: 30_000,
   });
-  const refresh = () => void client.invalidateQueries({ queryKey: ['sage', 'summary'] });
+  useEffect(() => {
+    const clear = () => setLast(null);
+    window.addEventListener('allied:sage-imported', clear);
+    return () => window.removeEventListener('allied:sage-imported', clear);
+  }, []);
+  const refresh = () => void client.invalidateQueries({ queryKey: ['sage'] });
 
   const download = useMutation({
-    mutationFn: async (kind: Kind) => ({ kind, marked: (await downloadSageCsv(kind)) as string[] }),
-    onSuccess: ({ kind, marked }) => {
-      setLast(marked.length ? { kind, orders: marked } : null);
+    mutationFn: async (kind: Kind) => ({ kind, ...((await downloadSageCsv(kind)) as { orders: string[]; batchId: number | null }) }),
+    onSuccess: ({ kind, orders: marked, batchId }) => {
+      setLast(marked.length ? { kind, orders: marked, batchId } : null);
       toast.success(
         marked.length
-          ? `${FILE[kind]} downloaded: ${marked.length} order(s), now marked as sent to Sage`
+          ? `${FILE[kind]} downloaded: ${marked.length} order(s), now listed as taken. Load the file into Sage, then press “Mark as imported” under Files taken.`
           : `${FILE[kind]} downloaded. Nothing new since the last file.`,
       );
       refresh();
@@ -100,7 +106,8 @@ function SageFiles() {
     onError: (e) => toast.error('The file wasn’t downloaded', { description: e.message }),
   });
   const putBack = useMutation({
-    mutationFn: async () => (last ? ((await unmarkSageExport(last.kind, last.orders)) as { reset: string[] }) : { reset: [] }),
+    mutationFn: async () =>
+      last ? ((await unmarkSageExport(last.kind, last.orders, last.batchId)) as { reset: string[] }) : { reset: [] },
     onSuccess: (res) => {
       toast.success(`${res.reset.length} order(s) will be in the next ${last ? FILE[last.kind] : 'file'}`);
       setLast(null);
@@ -130,36 +137,34 @@ function SageFiles() {
             ['Ready', String(s.sales_orders_count ?? 0)],
             ['Total', plainUsd(s.sales_label) ?? 'Totals not ready'],
           ]}
-          label="Download and mark as sent to Sage: sales orders"
+          label="Step 1: download the sales orders file"
           busy={download.isPending && download.variables === 'sales-orders'}
-          disabled={download.isPending}
-          onDownload={() => {
-            void ask(`This marks ${s.sales_orders_count ?? 0} sales order(s) as sent to Sage. Continue?`).then((yes) => {
-              if (yes) download.mutate('sales-orders');
-            });
-          }}
+          disabled={download.isPending || (s.sales_orders_count ?? 0) === 0}
+          onDownload={() => download.mutate('sales-orders')}
         />
         <FileCard
-          title="Supplier POs"
+          title="Vendor orders"
           facts={[
             ['Lines ready', String(s.purchase_orders_count ?? 0)],
             ['Payable', plainUsd(s.purchase_label) ?? 'Totals not ready'],
           ]}
-          label="Download and mark as sent to Sage: supplier POs"
+          label="Step 1: download the vendor orders file"
           busy={download.isPending && download.variables === 'purchase-orders'}
-          disabled={download.isPending}
-          onDownload={() => {
-            void ask(`This marks ${s.purchase_orders_count ?? 0} supplier PO line(s) as sent to Sage. Continue?`).then((yes) => {
-              if (yes) download.mutate('purchase-orders');
-            });
-          }}
+          disabled={download.isPending || (s.purchase_orders_count ?? 0) === 0}
+          onDownload={() => download.mutate('purchase-orders')}
         />
       </div>
 
+      {(s.sales_orders_count ?? 0) === 0 && (s.purchase_orders_count ?? 0) === 0 && (
+        <p className="rounded-md bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+          Nothing is ready. An order shows up here once it has a sales order and its vendor orders are approved with prices. A job with
+          vendor orders but no sales order yet is not here: open the job and press “Make the sales order”.
+        </p>
+      )}
       {last && (
         <div role="status" className="grid gap-2 rounded-md bg-info-soft p-3 text-[13px]">
           <p className="font-medium">
-            {FILE[last.kind]}: {last.orders.length} order(s) marked as sent to Sage
+            {FILE[last.kind]}: {last.orders.length} order(s) taken for Sage
           </p>
           <p className="font-mono text-xs break-words">{last.orders.join(', ')}</p>
           <Button size="sm" variant="outline" className="justify-self-start" disabled={putBack.isPending} onClick={() => putBack.mutate()}>
@@ -168,6 +173,8 @@ function SageFiles() {
           </Button>
         </div>
       )}
+
+      <SageHistory />
 
       <div className="grid gap-2 rounded-lg border bg-card p-4">
         <div className="flex flex-wrap items-center gap-2">
@@ -219,8 +226,8 @@ function FileCard({
         {label}
       </Button>
       <p className="text-xs text-muted-foreground">
-        Pressing this makes the file and records these orders as sent to Sage, so they are not in the next file. To only look, use the
-        preview below.
+        Pressing this makes the file and lists these orders as taken, so they are not in the next file. Nothing is sent to Sage from here.
+        To only look, use the preview below.
       </p>
     </section>
   );

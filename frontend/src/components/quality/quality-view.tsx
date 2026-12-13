@@ -187,7 +187,8 @@ function Certificates({ heat, setHeat }: { heat: string; setHeat: (heat: string)
 
       {!heat ? (
         <EmptyState title="Look up a heat number">
-          See a mill certificate’s chemistry and test results, and whether they’re within the part’s limits.
+          Type the heat number (the batch number on the mill certificate). See its chemistry and test results, and whether they’re within
+          the part’s limits.
         </EmptyState>
       ) : isFetching && !mtr ? (
         <RowsSkeleton rows={4} />

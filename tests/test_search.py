@@ -50,7 +50,7 @@ def test_one_search_finds_an_order_an_rfq_a_vendor_job_a_shipment_a_board_row_a_
         res = search.search(word)
         k = _kinds(res)
         assert set(k) == {"order", "rfq", "vendor_job", "shipment", "comment", "board_item", "person"}, set(k)
-        assert k["order"][0]["ref"] == so and k["order"][0]["title"].startswith(f"PO PO-{word}")
+        assert k["order"][0]["ref"] == so and k["order"][0]["title"].startswith(f"PO-{word}")
         assert k["board_item"][0]["link"].startswith("/boards?board=") and k["rfq"][0]["link"].startswith("/rfqs?id=")
         assert k["order"][0]["link"] == f"/orders?order={so}" and k["vendor_job"][0]["link"].startswith("/vendors?job=")
         assert k["shipment"][0]["link"].startswith("/shipments?id=") and k["comment"][0]["link"] == f"/orders?order={so}"

@@ -15,7 +15,7 @@ from app.core.database import SessionLocal
 from app.models.db_models import ItemUpdateDB, OrderDB, RfqDB, ShipmentDB, StaffContactDB, UserDB, VendorJobDB  # noqa: F401
 from app.services.coordination import notify
 
-ITEM_TYPES = ("order", "rfq", "vendor_job", "shipment", "milestone", "board_item")
+ITEM_TYPES = ("order", "rfq", "job", "project", "vendor_job", "shipment", "milestone", "board_item")
 MAX_BODY = 4000
 _MENTION = re.compile(r"(?<![A-Za-z0-9_.@])@([^\W\d_][\w.'\-]{0,40})")      # any letters: Nguyễn, 李明, Müller
 MAX_MENTIONS = 20
@@ -34,7 +34,13 @@ def _now() -> datetime:
 # ------------------------------------------------------------------ people
 
 def people() -> List[Dict[str, str]]:
-    """Everyone who can be named: active staff contacts and active accounts, one row per email."""
+    """Everyone who can be named: active staff contacts and active accounts, one row per email. Kept a few seconds inside a Today build (see app.core.memo)."""
+    from app.core import memo
+
+    return memo.kept("updates.people", _people)
+
+
+def _people() -> List[Dict[str, str]]:
     out: Dict[str, Dict[str, str]] = {}
     with SessionLocal() as db:
         for u in db.query(UserDB).filter(UserDB.is_active.is_(True)):
@@ -100,7 +106,8 @@ def resolve_mentions(body: str, picked: Optional[List[str]] = None) -> Tuple[Lis
 
 def link_for(item_type: str, ref: str) -> str:
     """The screen an item lives on, worked out without touching the database (so it works for an item that has since been deleted)."""
-    return {"order": "/orders", "rfq": "/rfqs", "vendor_job": "/vendors", "shipment": "/shipments",
+    return {"order": "/orders", "rfq": "/rfqs", "job": f"/jobs/{ref}", "project": f"/projects?project={ref}",
+            "vendor_job": "/vendors", "shipment": "/shipments",
             "milestone": f"/projects?milestone={ref}"}.get(item_type, "/boards")
 
 
@@ -133,6 +140,15 @@ def _resolve_item(item_type: str, ref: str) -> Tuple[str, str, str]:
             if s is None:
                 raise LookupError(f"There is no shipment {ref}.")
             return str(s.id), f"shipment {s.reference or s.container_no or s.id}", "/shipments"
+        if item_type == "job":
+            from app.models.db_models import JobDB
+
+            j = db.query(JobDB).filter(JobDB.ref == ref.upper()).first()
+            if j is None:
+                raise LookupError(f"There is no job {ref}.")
+            return j.ref, f"job {j.ref}", f"/jobs/{j.ref}"
+    if item_type == "project":
+        return ref, f"project {ref}", f"/projects?project={ref}"
     if item_type == "milestone":
         return ref, "a project milestone", f"/projects?milestone={ref}"
     return ref, "a board item", "/boards"
@@ -158,6 +174,23 @@ def _tell(update: ItemUpdateDB, label: str, link: str, people_to_tell: List[str]
     for email in people_to_tell:
         notify.notify(kind, f"{kind}:{update.id}:{email}", f"{update.author_name or update.author_email} {why} {label}",
                       excerpt, to=[email], link=link)
+
+
+SYSTEM_EMAIL = "system@allied.invalid"
+SYSTEM_NAME = "Allied system"
+
+
+def system_note(item_type: str, item_ref: str, body: str) -> Dict[str, Any]:
+    """A line the app wrote itself (a draft is waiting, a draft was sent or cancelled, nobody is waiting any more). Stored under the reserved system author, `kind:"system"`, so a screen can show it as a
+    grey line instead of as a person's comment. It alerts nobody, mentions nobody and cannot be edited by a person."""
+    text = _clean(body)
+    ref, _label, _link = _resolve_item(item_type, item_ref)
+    with SessionLocal() as db:
+        row = ItemUpdateDB(item_type=item_type, item_ref=ref, parent_id=None, author_email=SYSTEM_EMAIL, author_name=SYSTEM_NAME, body=text, mentions=[])
+        db.add(row)
+        db.commit()
+        db.refresh(row)
+    return _as_dict(row, "")
 
 
 def post(item_type: str, item_ref: str, body: str, user: Dict[str, Any], parent_id: Optional[int] = None,
@@ -228,6 +261,8 @@ def delete(update_id: int, user: Dict[str, Any]) -> None:
         row = db.get(ItemUpdateDB, update_id)
         if row is None or row.deleted_at:
             raise LookupError("That comment is gone.")
+        if row.author_email == SYSTEM_EMAIL:
+            raise PermissionError("This line is the app's own record of what happened. It cannot be removed.")
         if row.author_email != me and user.get("role") not in ("ADMIN", "MANAGER"):
             raise PermissionError("Only the author or a manager can remove a comment.")
         row.deleted_at = _now()
@@ -245,7 +280,8 @@ def _as_dict(r: ItemUpdateDB, me: str = "", names: Optional[Dict[str, str]] = No
             "body": "(removed)" if gone else r.body, "removed": gone,
             "mentions": [] if gone else [{"email": e, "name": names.get(e, e)} for e in (r.mentions or [])],
             "created_at": r.created_at.isoformat() if r.created_at else None,
-            "edited_at": r.edited_at.isoformat() if r.edited_at else None, "mine": r.author_email == me.lower()}
+            "edited_at": r.edited_at.isoformat() if r.edited_at else None, "mine": bool(me) and r.author_email == me.lower(),
+            "system": r.author_email == SYSTEM_EMAIL, **({"kind": "system"} if r.author_email == SYSTEM_EMAIL else {})}
 
 
 def _translate_thread(out: List[Dict[str, Any]], lang: str, me: str, budget: int = 8) -> None:
@@ -270,29 +306,40 @@ def _translate_thread(out: List[Dict[str, Any]], lang: str, me: str, budget: int
 
 
 def _notes_for(item_type: str, ref: str, me: str, lang: Optional[str]) -> List[Dict[str, Any]]:
-    """Management's engineering notes on this job, shaped like comments so one thread shows both."""
+    """Management and engineering voice memos / notes on this job, project, RFQ, order, or monday item, shaped like comments so one thread shows both."""
     from app.services.coordination import eng_notes
 
-    item_id = ref
-    if item_type == "vendor_job":
+    keys = [f"{item_type}:{ref}"]
+    if item_type in ("board_item", "milestone", "project", "job", "rfq"):
+        keys.append(ref)
+    if item_type == "vendor_job" and ref.isdigit():
         with SessionLocal() as db:
-            j = db.get(VendorJobDB, int(ref)) if ref.isdigit() else None
-            item_id = j.monday_item_id if j and j.monday_item_id else ""
-    elif item_type not in ("board_item", "milestone"):
-        return []
-    if not item_id:
-        return []
+            j = db.get(VendorJobDB, int(ref))
+            if j and j.monday_item_id:
+                keys.append(str(j.monday_item_id))
+    elif item_type == "job":
+        from app.models.db_models import JobDB
+
+        with SessionLocal() as db:
+            j = db.query(JobDB).filter(JobDB.ref == ref.upper()).first()
+            if j and j.monday_item_id:
+                keys.append(str(j.monday_item_id))
     names = {p["email"]: p["name"] for p in people()}
+    seen_ids: set = set()
     out = []
-    for n in eng_notes.list_notes(item_id=item_id):
-        tr = ((n.get("translations") or {}).get(lang or "") or {}).get("text") if lang and lang != "en" else None
-        out.append({"kind": "note", "id": f"note-{n['id']}", "note_id": n["id"], "item_type": item_type, "item_ref": ref,
-                    "parent_id": None, "author_email": n["author"], "author_name": names.get(n["author"], n["author"]),
-                    "body": n["text"], "removed": False, "mentions": [{"email": e, "name": names.get(e, e)} for e in n["recipients"]],
-                    "created_at": n["created_at"], "edited_at": None, "mine": n["author"].lower() == me.lower(),
-                    "urgent": n["urgent"], "unread": me.lower() in [u.lower() for u in n["unread"]], "voice": n["voice"],
-                    "author_language": "en", "translation": {"text": tr, "unsure": [], "to": lang} if tr else None,
-                    "needs_translation": False, "replies": []})
+    for key in dict.fromkeys(k for k in keys if k):
+        for n in eng_notes.list_notes(item_id=key):
+            if n["id"] in seen_ids:
+                continue
+            seen_ids.add(n["id"])
+            tr = ((n.get("translations") or {}).get(lang or "") or {}).get("text") if lang and lang != "en" else None
+            out.append({"kind": "note", "id": f"note-{n['id']}", "note_id": n["id"], "item_type": item_type, "item_ref": ref,
+                        "parent_id": None, "author_email": n["author"], "author_name": names.get(n["author"], n["author"]),
+                        "body": n["text"], "removed": False, "mentions": [{"email": e, "name": names.get(e, e)} for e in n["recipients"]],
+                        "created_at": n["created_at"], "edited_at": None, "mine": n["author"].lower() == me.lower(),
+                        "urgent": n["urgent"], "unread": me.lower() in [u.lower() for u in n["unread"]], "voice": n["voice"],
+                        "author_language": "en", "translation": {"text": tr, "unsure": [], "to": lang} if tr else None,
+                        "needs_translation": False, "replies": []})
     return out
 
 

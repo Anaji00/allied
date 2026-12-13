@@ -80,7 +80,7 @@ def _job(ref: str) -> Dict[str, Any]:
     contact, thread = None, None
     if j.get("rfq"):
         r = rfqs.get(j["rfq"]["number"])
-        contact, thread = r.get("contact_email"), ("rfq", j["rfq"]["number"])
+        contact, thread = r.get("contact_email") or _saved_customer_email(r), ("rfq", j["rfq"]["number"])
     files = [{"type": "design_file", "id": f["id"], "name": f["name"]} for f in j["design"]["files"] if f.get("design")]
     files += [{"type": "po_pdf", "id": p["id"], "name": f"PO {p['po_number']}"} for p in (j.get("purchase_orders") or []) if p.get("id")]
     files += _overlay_pairs(j["design"]["files"])
@@ -164,7 +164,8 @@ def _rfq(ref: str) -> Dict[str, Any]:
     for i, it in enumerate(r.get("items") or [], 1):
         if isinstance(it, dict):
             rows.append(_row(f"Item {i}", f"{it.get('quantity') or ''} {it.get('unit') or ''} {it.get('description') or ''}", frozenset({"internal", "customer"})))
-    return {"title": f"{r['number']} {r.get('subject') or ''}".strip(), "rows": [x for x in rows if x], "to": {"customer": r.get("contact_email")}, "thread": ("rfq", r["number"]), "files": [],
+    contact = r.get("contact_email") or _saved_customer_email(r)                                 # never asked twice: the address saved for this customer on another request is used
+    return {"title": f"{r['number']} {r.get('subject') or ''}".strip(), "rows": [x for x in rows if x], "to": {"customer": contact}, "thread": ("rfq", r["number"]), "files": [],
             "default_audience": "internal", "link": f"/orders?kind=rfq&ref={r['number']}"}
 
 
@@ -204,6 +205,15 @@ def _board_row(ref: str) -> Dict[str, Any]:
 
 
 _BUILD = {"job": _job, "product": _product, "rfq": _rfq, "po": _po, "shipment": _shipment, "order": _order, "row": _board_row}
+
+
+def _saved_customer_email(r: Dict[str, Any]) -> Optional[str]:
+    from app.services import contact_book
+
+    try:
+        return contact_book.saved_customer_address(r.get("customer"), r.get("id")).get("email")
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def context(kind: str, ref: str) -> Dict[str, Any]:
@@ -506,7 +516,7 @@ def _thread_note(origin: Any, line: str, user: Dict[str, Any]) -> None:
     try:
         t = (origin or {}).get("thread")
         if t:
-            updates.post(t[0], t[1], line, user)
+            updates.system_note(t[0], t[1], line)
     except Exception as exc:  # noqa: BLE001
         logger.warning(f"Could not note a draft in the item's thread: {type(exc).__name__}")
 

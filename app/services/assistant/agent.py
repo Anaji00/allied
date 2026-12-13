@@ -10,6 +10,7 @@ anything without the user's click.
 """
 
 import json
+import math
 import re
 import threading
 import time
@@ -23,7 +24,7 @@ from app.core import money_view, status_words
 from app.core.logging import logger
 from app.models.db_models import AssistantActionDB
 from app.services.ai.providers import AIUnavailableError, get_provider
-from app.services.assistant import mcp
+from app.services.assistant import mcp, screen
 from app.services.assistant.tools import Tool, all_tools, for_message, for_user, start_cards, take_cards
 from app.services.coordination import notify as alerts
 from app.services.coordination import workdays
@@ -47,7 +48,9 @@ _RULES = (
         "- Answer in the language the user wrote in (Spanish, Mandarin, Vietnamese...), but keep names, references and tool arguments exactly as they are.\n"
         "- 'do that again', 'the other one', 'same for ...': use the conversation above. If it is still not clear which one, ask one short question; never guess.\n"
         "- If a tool says your role cannot see a number, say so in one line and name who can (a manager); never estimate it.\n"
-        "- You never create or change login accounts or roles. Say an administrator does that on the Admin page."
+        "- You never create or change login accounts or roles. Say an administrator does that on the Admin page.\n"
+        "- When you cannot or may not do something (the person's role, an outbound rule, hidden data): say so in ONE plain sentence, then name the screen or the person who can. "
+        "No long apology, and never a way round the rule."
 )
 
 
@@ -84,6 +87,9 @@ def _check_args(tool: Tool, args: Dict[str, Any]) -> tuple:
             else:
                 problems.append(f"{key} should be {spec.get('type')}")
                 continue
+        if spec.get("type") in ("integer", "number") and (isinstance(value, float) and not math.isfinite(value) or abs(value) > 10 ** 15):
+            problems.append(f"{key} is not a usable number")                  # NaN, infinity or a number no database holds: asked about, never passed on
+            continue
         if spec.get("enum") and value not in spec["enum"]:
             same = [e for e in spec["enum"] if isinstance(value, str) and str(e).casefold() == value.strip().casefold()]
             if not same:
@@ -129,6 +135,9 @@ def _precheck(tool: Tool, args: Dict[str, Any], user: Dict[str, Any]) -> str:
         tool.check(args, user)  # type: ignore[misc]
     except (LookupError, ValueError, PermissionError) as exc:
         return str(exc)
+    except Exception as exc:  # noqa: BLE001 - a value the check cannot make sense of is a question to the person, never a crash of the chat
+        logger.warning(f"Assistant check {tool.name} failed: {exc}")
+        return "One of those values is not something I can use. Check the details and tell me again."
     return ""
 
 
@@ -239,7 +248,7 @@ def run_tool(tool: Tool, args: Dict[str, Any], user: Dict[str, Any]) -> str:
         result, outcome = f"Could not: {exc}", "refused"
     except Exception as exc:  # noqa: BLE001 - a failing connector is reported, not raised
         logger.warning(f"Assistant tool {tool.name} failed: {exc}")
-        result, outcome = f"The {tool.connector} lookup failed ({type(exc).__name__}).", "error"
+        result, outcome = f"The {tool.connector} lookup did not work this time. Say so in one line and offer to try again; do not guess the answer.", "error"
     _audit(user, tool.name, args, f"{outcome} {time.monotonic() - started:.1f}s")
     return result if isinstance(result, str) else json.dumps(result, default=str)
 
@@ -259,8 +268,37 @@ def _plan_cards(actions: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                 buttons.insert(0, {"label": "Edit & Send Draft", "action": "edit", "action_id": a["id"]})
             buttons.append({"label": "Cancel", "action": "cancel", "action_id": a["id"]})
             kind = "proposal"
-        cards.append({"kind": kind, "title": first[:200], "summary": a["summary"][:600], "buttons": buttons, "action_id": a["id"], "version": a.get("version")})
+        tool = all_tools().get(a["tool"])
+        fields = [k for k, v in (tool.params if tool else {}).items() if not k.startswith("_") and v.get("type") in ("string", "number", "integer")]
+        if fields and a["tool"] not in ("send_email", "post_monday_update"):
+            buttons.insert(0, {"label": "Edit", "action": "edit", "action_id": a["id"]})            # the same version-checked edit as an email's, for the fields listed in editable_fields
+        cards.append({"kind": kind, "title": first[:200], "summary": a["summary"][:600], "buttons": buttons, "action_id": a["id"], "version": a.get("version"),
+                      "will_do": first[:200], "will_not": _will_not(a["tool"]), "undo": _undo(a["tool"]), "editable_fields": fields,
+                      "delivery": delivery_note() if a["tool"] in _MAIL else None})
     return cards
+
+
+_MAIL = ("send_email", "send_vendor_price_request", "send_vendor_po")
+_MONDAY = ("add_rfq_to_monday", "post_monday_update")
+_REVERSIBLE = ("edit_record", "edit_po_lines", "edit_rfq_items", "snooze_alert", "assign_alert", "hand_ball", "update_rfq", "update_vendor_job", "update_shipment", "add_anything")
+
+
+def _will_not(tool_name: str) -> List[str]:
+    """What confirming does NOT do, in plain words, so a person can see the limits before pressing Confirm."""
+    if tool_name in _MAIL:
+        return ["Does not send to anyone but the address shown", "Does not change any other record", "Does not pay anything or touch Sage"]
+    if tool_name in _MONDAY:
+        return ["Does not change Allied's own records", "Does not run unless the monday connection allows changes", "Does not pay anything or touch Sage"]
+    return ["Does not send any message to anyone", "Does not pay anything or move money", "Does not import into or change Sage, and does not change monday"]
+
+
+def _undo(tool_name: str) -> Dict[str, Any]:
+    """Whether a confirmed change can be put back, and how. A sent email or a push cannot be taken back, so the card says to cancel before confirming."""
+    if tool_name in _MAIL or tool_name in _MONDAY:
+        return {"possible": False, "how": "This cannot be taken back once confirmed. Cancel it here if it is not right."}
+    if tool_name in _REVERSIBLE:
+        return {"possible": True, "how": "Change it back on the record's own page; nothing else depends on it."}
+    return {"possible": False, "how": "Cancel it here before you confirm; afterwards fix it on the record's own page."}
 
 
 # Where an answer came from, in the words a person uses; a read that worked is listed under the answer.
@@ -271,7 +309,7 @@ _SOURCE = {
     "sage_lookup": "Sage 50", "sage_export_preview": "Sage export queue", "list_boards": "monday boards (app copy)", "find_board_items": "monday boards (app copy)",
     "monday_staged": "Staged board changes", "mtr_lookup": "Material certificates", "lead_targets": "Target accounts", "exception_queue": "Review queue",
     "reconciliation_recent": "Supplier bills", "audit_recent": "Audit trail", "notes_list": "Engineering notes", "recipes_list": "Automations",
-    "recipes_preview": "Automations", "automation_status": "Automations",
+    "recipes_preview": "Automations", "automation_status": "Automations", "why_is_this_blocked": "The record's own next-step rules",
 }
 
 
@@ -290,8 +328,11 @@ def _finish(text: str, actions: List[Dict[str, Any]], steps: List[Dict[str, Any]
     """The reply, with the cards, and one plan when several changes wait: confirm them together."""
     out: Dict[str, Any] = {"reply": text, "actions": actions, "steps": steps, "model": model,
                            "cards": take_cards() + _plan_cards(actions), "sources": sources_of(steps)}
+    for c in out["cards"]:
+        if c.get("kind") in ("proposal", "push"):
+            c["source"] = out["sources"] or ["What you told me"]               # where the facts behind the draft came from
     if actions:
-        out["plan"] = {"action_ids": [a["id"] for a in actions], "count": len(actions), "confirm_all": len(actions) > 1}
+        out["plan"] ={"action_ids": [a["id"] for a in actions], "count": len(actions), "confirm_all": len(actions) > 1}
     return out
 
 
@@ -305,16 +346,32 @@ _STEP_TEXT = {
     "audit_recent": "Reading the audit trail", "notes_list": "Reading engineering notes", "recipes_list": "Checking the automations",
     "recipes_preview": "Seeing what the automations would do", "sage_export_preview": "Checking what is waiting for Sage",
     "search_knowledge": "Searching the documents", "sage_lookup": "Looking in Sage", "automation_status": "Checking what runs on its own",
-    "save_email_draft": "Writing the draft",
+    "save_email_draft": "Writing the draft", "why_is_this_blocked": "Checking what is holding it up",
 }
+
+
+_WHERE = (("approve", "the job or purchase order page, by a manager"), ("sales_order", "the job page, by a manager"), ("po", "the purchase order page"), ("vendor", "the Chase page"),
+          ("rfq", "the quote request page"), ("shipment", "the shipping page"), ("mail", "the Inbox"), ("email", "the Inbox"), ("sage", "the Sage export page, by a manager"),
+          ("monday", "the monday board page, by a manager"), ("owe", "the Money page, by a manager"), ("recipe", "the Automations page, by an administrator"),
+          ("audit", "the Admin page, by an administrator"), ("customer", "the Contacts page"), ("lead", "the Leads page"))
+
+
+def _no_access(tool: Tool, user: Dict[str, Any]) -> str:
+    """What the model is told when it asks for a tool it cannot use. Two different things, said differently: the person's role is too low (say so, name who can and the screen),
+    or the tool was simply not switched on for this question (never say 'not allowed': ask what they want)."""
+    where = next((w for key, w in _WHERE if key in tool.name), "the matching screen in the menu")
+    if tool.allowed(user):
+        return f"That tool is not switched on for this question. Do not tell the user they are not allowed. Ask what they want in a few more words, or point to {where}."
+    need = {"MANAGER": "a manager", "ADMIN": "an administrator"}.get(tool.min_role, "a team member with more access")
+    return f"Not allowed for this person's role: it needs {need}. Tell the user in one plain sentence, name who can do it, and point to {where}. Do not offer a way round."
 
 
 def _step_text(tool_name: str, write: bool) -> str:
     return (_STEP_TEXT.get(tool_name) or ("Lining up a change" if write else "Looking that up")) + "…"
 
 
-def chat(messages: List[Dict[str, Any]], user: Dict[str, Any], progress=None) -> Dict[str, Any]:
-    """progress, if given, is called with a short plain sentence as each step starts."""
+def chat(messages: List[Dict[str, Any]], user: Dict[str, Any], progress=None, context: Any = None) -> Dict[str, Any]:
+    """progress, if given, is called with a short plain sentence as each step starts. context is what the screen shows ({page, ref, id, filters}): a hint, never a permission."""
     if not settings.ASSISTANT_ENABLED:
         raise AIUnavailableError("The assistant is switched off (ASSISTANT_ENABLED).")
     provider = get_provider()
@@ -327,10 +384,16 @@ def chat(messages: List[Dict[str, Any]], user: Dict[str, Any], progress=None) ->
     if not history or history[-1]["role"] != "user":
         raise ValueError("Send a question.")
     start_cards()
+    ctx = screen.set_screen(context)
     wanted = " ".join(m["content"] for m in history if m["role"] == "user")[-1500:]
     tools = for_message(user, wanted)
+    for name in screen.extra_tool_names(ctx):                       # what the screen is about is offered even when the words do not name it
+        extra = for_user(user).get(name)
+        if extra is not None:
+            tools.setdefault(name, extra)
     specs = [t.spec() for t in tools.values()]
-    convo: List[Dict[str, Any]] = _system(user) + history
+    here = screen.note(ctx)
+    convo: List[Dict[str, Any]] = _system(user) + ([{"role": "system", "content": here}] if here else []) + history
     steps: List[Dict[str, Any]] = []
     actions: List[Dict[str, Any]] = []
     proposed: set = set()
@@ -359,7 +422,7 @@ def chat(messages: List[Dict[str, Any]], user: Dict[str, Any], progress=None) ->
                 steps.append({"tool": tool.name, "ok": False})
             elif tool is None:
                 known = all_tools().get(c["name"])
-                content = ("You are not allowed to use that tool." if known else f"There is no tool called {c['name']}.")
+                content = _no_access(known, user) if known else f"There is no tool called {c['name']}."
                 steps.append({"tool": c["name"], "ok": False})
             elif tool.write:
                 if progress:
@@ -375,7 +438,7 @@ def chat(messages: List[Dict[str, Any]], user: Dict[str, Any], progress=None) ->
                 elif key in proposed:
                     content = "Already proposed in this plan. Do not repeat it."
                 elif tool.check is not None and (bad := _precheck(tool, args, user)):
-                    content = "Not proposed: " + bad + " Ask the user, do not guess."
+                    content = "Not proposed: " + bad + " Ask the user, do not guess. If it is a rule, say so in one plain sentence and name the screen or person that can."
                     steps.append({"tool": tool.name, "ok": False})
                 else:
                     proposed.add(key)
@@ -472,16 +535,16 @@ def _yours(row: AssistantActionDB, user: Dict[str, Any]) -> bool:
     return False
 
 
-def _action(action_id: str, user: Dict[str, Any], db) -> AssistantActionDB:
+def _action(action_id: str, user: Dict[str, Any], db, anyone_for_po: bool = False) -> AssistantActionDB:
     row = db.get(AssistantActionDB, action_id)
-    if row is None or not _yours(row, user):
+    if row is None or not (_yours(row, user) or (anyone_for_po and row.tool == "send_vendor_po")):         # the one-step "Send the purchase order" lets the person who pressed it send that PO's draft (the tool's own role rule still applies)
         raise LookupError("No such proposal.")
     return row
 
 
-def decide(action_id: str, confirm: bool, user: Dict[str, Any], version: Optional[str] = None) -> Dict[str, Any]:
+def decide(action_id: str, confirm: bool, user: Dict[str, Any], version: Optional[str] = None, anyone_for_po: bool = False) -> Dict[str, Any]:
     with SessionLocal() as db:
-        row = _action(action_id, user, db)
+        row = _action(action_id, user, db, anyone_for_po)
         if row.status != "PENDING":
             raise ValueError(f"This proposal is already {row.status.lower()}.")
         if version and version != draft_version(row):
@@ -529,7 +592,9 @@ def decide(action_id: str, confirm: bool, user: Dict[str, Any], version: Optiona
             status = "FAILED"  # the mail server refused it; say so rather than "done"
     except Exception as exc:  # noqa: BLE001 - the user is told why, in plain words
         status, result = "FAILED", {"error": str(exc)[:300] if isinstance(exc, (LookupError, ValueError, PermissionError))
-                                    else f"It failed ({type(exc).__name__}); nothing else was changed."}
+                                    else "It did not go through, and nothing else was changed. Check the details and ask me again."}
+        if not isinstance(exc, (LookupError, ValueError, PermissionError)):
+            logger.warning(f"Assistant action {tool_name} failed: {type(exc).__name__}: {exc}")
     # Stored as JSON: money (Decimal) and dates become text, so saving the outcome can't fail
     # after the change itself has already happened.
     stored = json.loads(json.dumps(result if isinstance(result, dict) else {"done": str(result)[:500]}, default=str))

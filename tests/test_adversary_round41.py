@@ -180,11 +180,11 @@ def test_a_bad_vendor_job_id_is_a_plain_4xx(api, job_id):
 def test_a_vendor_with_no_address_on_file_is_refused_and_a_lookalike_vendor_gets_no_other_vendors_address(api):
     jid, v = _vendor_job(vendor="Totally Unknown Fabricators 41")
     out = _draft(api, jid, kind="shipped")
-    assert out.status_code == 422 and "no email address" in out.json()["detail"].lower()
+    assert out.status_code == 200 and out.json()["needs_address"] is True and out.json()["drafted"] is False and "to" not in out.json()
     jid2, v2 = _vendor_job(vendor=str(v["vendor_name"]).upper() + " ")
     ok = _draft(api, jid2, kind="shipped")
     assert ok.status_code in (200, 422)
-    if ok.status_code == 200:
+    if ok.status_code == 200 and ok.json().get("drafted"):
         assert ok.json()["to"].lower() == str(v2["email"]).strip().lower()
 
 

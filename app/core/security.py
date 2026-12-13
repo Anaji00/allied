@@ -88,6 +88,7 @@ def decode_token(token: str) -> dict:
 
 async def get_current_user(
     credentials: Optional[HTTPAuthorizationCredentials] = Security(_bearer_scheme),
+    request: Request = None,
 ) -> dict:
     """Extracts and validates the current user from the JWT Bearer token.
 
@@ -120,6 +121,11 @@ async def get_current_user(
 
     email = payload.get("sub", "")
     role = await run_in_threadpool(_live_role, email, payload.get("pv"), payload.get("iat"))  # may query the database on a cache miss
+    if request is not None:
+        from app.services import account_safety
+
+        if await run_in_threadpool(account_safety.blocks, email, request.url.path):                # a new or reset account must choose its own password first
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Choose your own password before you go on.", headers={"X-Auth-Code": "must_change_password"})
 
     return {
         "email": email,

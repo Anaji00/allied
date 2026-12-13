@@ -58,10 +58,10 @@ def _fresh():
 def test_the_busy_wait_comes_first_and_wal_is_only_set_when_it_is_not_already_on():
     c = FakeConn(mode="delete")
     database._configure_connection(c, sleep=lambda s: None)
-    assert c.statements == ["PRAGMA busy_timeout=5000", "PRAGMA journal_mode", "PRAGMA journal_mode=WAL", "PRAGMA foreign_keys=ON"]
+    assert c.statements == ["PRAGMA busy_timeout=15000", "PRAGMA journal_mode", "PRAGMA journal_mode=WAL", "PRAGMA foreign_keys=ON"]
     already = FakeConn(mode="wal")
     database._configure_connection(already, sleep=lambda s: None)
-    assert "PRAGMA journal_mode=WAL" not in already.statements and already.statements[0] == "PRAGMA busy_timeout=5000"
+    assert "PRAGMA journal_mode=WAL" not in already.statements and already.statements[0] == "PRAGMA busy_timeout=15000"
     assert database.connection_health()["retries_last_hour"] == 0
 
 

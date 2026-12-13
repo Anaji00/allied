@@ -1,9 +1,12 @@
 'use client';
 
 import { ask } from '@/lib/ask';
+import { makeJobsWithPreview } from './mirror-jobs';
+import { useAuth } from '@/context/AuthContext';
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
+import { jobsCall } from '@/components/jobs/job-types';
 import { ArrowDown, ArrowUp, ChevronRight, Calculator, MoreHorizontal, PanelRight } from 'lucide-react';
 import {
   DropdownMenu,
@@ -116,26 +119,21 @@ export function BoardTable({
 }) {
   const router = useRouter();
   const client = useQueryClient();
+  // Making jobs from monday items is for managers only; the server asks for a yes first.
+  const { hasRole } = useAuth();
+  const canMakeJobs = hasRole('MANAGER');
   const isJobs = board.board_id === 'jobs';
   const [putting, setPutting] = useState<Item | null>(null);
   // Monday items that are not jobs yet can be ticked and turned into jobs together.
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
   const [making, setMaking] = useState(false);
-  const bulk = isJobs && items.length > 0 && items.every((i) => !i.job);
+  const bulk = canMakeJobs && isJobs && items.length > 0 && items.every((i) => !i.job);
   const makeMany = async () => {
-    setMaking(true);
     const ids = items.filter((i) => picked.has(i.id)).map((i) => i.id.replace(/^monday:/, ''));
-    const res = await authFetch('/api/v1/board-edit/jobs/from-monday/bulk', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ids }),
-    }).catch(() => null);
-    const out = (await res?.json().catch(() => null)) as { made?: number; failed?: number; message?: string; detail?: string } | null;
+    setMaking(true);
+    await makeJobsWithPreview('/api/v1/board-edit/jobs/from-monday/bulk', { ids }, 'ticked items');
     setMaking(false);
     setPicked(new Set());
-    if (!res?.ok) toast.error('The jobs weren’t made', { description: typeof out?.detail === 'string' ? out.detail : undefined });
-    else if ((out?.failed ?? 0) > 0) toast.warning(out?.message ?? `${out?.failed} could not be made into jobs`);
-    else toast.success(out?.message ?? `Made ${out?.made ?? ids.length} jobs`);
     void client.invalidateQueries({ queryKey: ['boards'] });
   };
   // On the Jobs board only the title and customer can be typed; the rest is worked out. Elsewhere the server says per cell.
@@ -144,6 +142,8 @@ export function BoardTable({
       ? Boolean(item.job) && (c.id === 'title' || c.id === 'customer')
       : EDITABLE_TYPES.has(c.type) && (item.cells?.[c.id]?.editable ?? true);
   const makeJob = async (a: { label: string; path: string; method: string; body?: unknown }) => {
+    if (/job/i.test(a.label) && !(await ask('Make a job from this monday item? Nothing is sent to monday.', { yes: 'Yes, make it' })))
+      return;
     const res = await authFetch(a.path, {
       method: a.method,
       headers: a.body ? { 'Content-Type': 'application/json' } : undefined,
@@ -153,6 +153,15 @@ export function BoardTable({
     if (!res.ok) return toast.error('That didn’t work', { description: typeof out?.detail === 'string' ? out.detail : `(${res.status})` });
     toast.success(out?.message ?? (a.label === 'Make a job' ? 'Made a job from it' : 'Done'));
     void client.invalidateQueries({ queryKey: ['boards'] });
+  };
+  // Pointing at a job's row starts loading its page, so it opens at once when clicked.
+  const warmJob = (item: Item) => {
+    if (isJobs && item.job && !item.pending)
+      void client.prefetchQuery({
+        queryKey: ['jobs', item.id],
+        queryFn: () => jobsCall(`/${encodeURIComponent(item.id)}`),
+        staleTime: 30_000,
+      });
   };
   const openItem = (item: Item) => {
     if (item.pending) return;
@@ -291,7 +300,7 @@ export function BoardTable({
         >
           {allCollapsed ? 'Expand all groups' : 'Collapse all groups'}
         </button>
-        {drag.can && (
+        {drag.can && !isJobs && (
           <span className="rounded-full bg-muted px-2.5 py-1 text-foreground max-sm:hidden">
             Tip: drag a value onto another cell in the same column to copy it
           </span>
@@ -373,6 +382,8 @@ export function BoardTable({
                         tabIndex={0}
                         aria-current={selected === item.id || undefined}
                         onClick={() => openItem(item)}
+                        onMouseEnter={() => warmJob(item)}
+                        onFocus={() => warmJob(item)}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' && e.target === e.currentTarget) openItem(item);
                         }}
@@ -425,7 +436,7 @@ export function BoardTable({
                                   {item.link_state === 'suggested' ? 'maybe on monday' : item.on_monday ? 'on monday' : 'not on monday yet'}
                                 </span>
                               )}
-                              {(item.actions?.length ?? 0) > 0 && (
+                              {(item.actions ?? []).filter((a) => canMakeJobs || !/job/i.test(a.label)).length > 0 && (
                                 <DropdownMenu>
                                   <DropdownMenuTrigger
                                     aria-label={`More for ${item.name}`}
@@ -435,11 +446,13 @@ export function BoardTable({
                                     <MoreHorizontal className="size-3.5" />
                                   </DropdownMenuTrigger>
                                   <DropdownMenuContent align="start" onClick={(e) => e.stopPropagation()}>
-                                    {item.actions!.map((a) => (
-                                      <DropdownMenuItem key={a.label} onClick={() => void makeJob(a)}>
-                                        {a.label}
-                                      </DropdownMenuItem>
-                                    ))}
+                                    {item
+                                      .actions!.filter((a) => canMakeJobs || !/job/i.test(a.label))
+                                      .map((a) => (
+                                        <DropdownMenuItem key={a.label} onClick={() => void makeJob(a)}>
+                                          {a.label}
+                                        </DropdownMenuItem>
+                                      ))}
                                   </DropdownMenuContent>
                                 </DropdownMenu>
                               )}
@@ -453,13 +466,20 @@ export function BoardTable({
                                   type="button"
                                   aria-label={`Open ${item.name}`}
                                   title="Open this row"
-                                  className="ml-auto shrink-0 rounded p-1 text-muted-foreground opacity-0 outline-none group-hover/row:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
+                                  className={cn(
+                                    'ml-auto shrink-0 rounded text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
+                                    // On the Jobs list the way in is always visible and says what it does; elsewhere it appears on hover.
+                                    isJobs
+                                      ? 'flex items-center gap-1 border px-2 py-0.5 text-xs font-medium text-foreground'
+                                      : 'p-1 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100',
+                                  )}
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     openItem(item);
                                   }}
                                 >
                                   <PanelRight className="size-3.5" />
+                                  {isJobs && 'Open'}
                                 </button>
                               )}
                               {drag.can && isJobs && item.job && !item.on_monday && (
@@ -540,7 +560,7 @@ export function BoardTable({
                                 ? {}
                                 : drag.dragProps(item, c, item.values[c.id] ?? ''))}
                               onClick={
-                                drag.can && canType(item, c)
+                                drag.can && !isJobs && canType(item, c)
                                   ? (e) => {
                                       e.stopPropagation();
                                       setActive({ itemId: item.id, columnId: c.id });

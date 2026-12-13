@@ -23,7 +23,7 @@ _sent_at: Dict[str, Deque[float]] = defaultdict(deque)
 _pair_at: Dict[str, Deque[float]] = defaultdict(deque)
 OUTSIDE_MESSAGE = "Nudges go to Allied staff only; use a draft for anyone outside."
 MONEY_MESSAGE = "A nudge never carries prices, payment terms or customer names. Say which PO or job it is about, and nothing more."
-_MONEY = re.compile(r"([$€£¥]|\b(?:usd|cad|cny|rmb)\b|\b\d[\d,]*\.\d{2}\b|\bnet\s*\d+\b|\b(?:markup|deposit|proforma|wire|price|prices|pricing)\b|\bquote[ds]?\s+at\b|\bper\s+(?:unit|piece|each)\b|\d\s*%)", re.I)
+_MONEY = re.compile(r"([$€£¥]|\b(?:usd|cad|cny|rmb)\b|\b\d[\d,]*\.\d{2}\b|\bnet\s*\d+\b|\b(?:markup|deposit|proforma|wire|price|prices|pricing)\b|\bquote[ds]?\s+at\b|\bper\s+(?:unit|piece|each)\b|\d\s*%|\b\d[\d.,]*\s?[km]\b|\b\d[\d.,]*[.,]\d{2}\b|\b(?:hundred|thousand|million|dollars?|euros?|bucks|percent|margin|margins|cost|costs|costing|total|totals|pays?|paid|owes?|owed|amount|worth|invoice[ds]?\s+for)\b)", re.I)
 _lock = threading.Lock()
 
 
@@ -118,7 +118,10 @@ def send(user: Dict[str, Any], kind: str, to: List[str], message: str, channels:
     try:
         from app.services.coordination import blind
 
-        if blind.found(text + " " + str((milestone or {}).get("name") or ""), blind.customer_names()):
+        from app.services import quote_ai
+
+        both, cust = text + " " + str((milestone or {}).get("name") or ""), blind.customer_names()
+        if blind.found(both, cust) or quote_ai._name_word_in(both, cust) or any(k in quote_ai._skeleton(both) for k in quote_ai._customer_keys(cust)):      # also a bare distinctive word ("the Starr account")
             raise NudgeError(422, MONEY_MESSAGE)
     except NudgeError:
         raise

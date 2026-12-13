@@ -1,5 +1,6 @@
 'use client';
 
+import { DuplicateNote } from '@/components/data/duplicate-note';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -77,7 +78,7 @@ export function VendorContacts() {
     });
   }
   if (q.isPending) return <RowsSkeleton rows={4} />;
-  if (!q.data) return <EmptyState title="Not switched on yet">This isn’t switched on yet. Tell your administrator.</EmptyState>;
+  if (!q.data) return <EmptyState title="Not switched on yet">This isn’t turned on yet. Ask whoever looks after the app.</EmptyState>;
   return (
     <div className="grid gap-3">
       <Input
@@ -136,6 +137,9 @@ export function VendorContacts() {
               <Input value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} className={w} />
             </Field>
           ))}
+          <div className="basis-full empty:hidden">
+            <DuplicateNote kind="contact" fields={{ name: form.name, company: form.company, email: form.email, phone: form.phone }} />
+          </div>
           <Button type="submit" size="sm" disabled={!form.name.trim() || add.isPending}>
             Add the contact
           </Button>

@@ -37,10 +37,13 @@ export function BoardKanban({
   if (!column)
     return <EmptyState title="This board has no status column to lay out as cards">Use the Table view to see its rows.</EmptyState>;
 
-  const labels = Object.keys(column.labels ?? {});
+  const rawLabels = column.labels ?? {};
+  const labels = Array.isArray(rawLabels)
+    ? rawLabels.map((l) => (typeof l === 'string' ? l : '')).filter(Boolean)
+    : Object.keys(rawLabels);
   // Labels removed from the column's settings can still be on items; they get a lane too, after monday's.
-  const stray = [...new Set(items.map((i) => i.values[column.id] ?? ''))].filter((l) => l && !labels.includes(l));
-  const lanes = [...labels, ...stray, ''].map((label) => [label, items.filter((i) => (i.values[column.id] ?? '') === label)] as const);
+  const stray = [...new Set(items.map((i) => String(i.values[column.id] ?? '')))].filter((l) => l && !labels.includes(l));
+  const lanes = [...labels, ...stray, ''].map((label) => [label, items.filter((i) => String(i.values[column.id] ?? '') === label)] as const);
   const people = board.columns.find(isPeople);
   const date = board.columns.find((c) => isDateColumn(c, board.items));
   const tracked = TRACKED_ROLES.includes(board.role);
@@ -63,7 +66,8 @@ export function BoardKanban({
         {lanes
           .filter(([label, rows]) => rows.length > 0 || label)
           .map(([label, rows]) => {
-            const colour = column.labels?.[label] || '#c4c4c4';
+            const rawColour = Array.isArray(column.labels) ? undefined : column.labels?.[label];
+            const colour = typeof rawColour === 'string' && rawColour.trim() ? rawColour : '#c4c4c4';
             return (
               <section key={label || '-'} aria-label={label || 'No status'} className="grid w-64 shrink-0 gap-2 rounded-lg bg-muted/40 p-2">
                 <h3

@@ -32,6 +32,8 @@ def due(horizon_days: int = HORIZON_DAYS, customer_id: str = "", engine: Optiona
     for p in out:
         p["parts"].sort(key=lambda x: x["days_remaining"])
         p["soonest_days"] = p["parts"][0]["days_remaining"]
+        p["item_key"] = f"reorder:{p['customer_id']}:{p['plant']}"
+        p["open_link"] = f"/accounts/customer:{p['customer_id']}"
     return {"horizon_days": horizon, "plants": out, "total_parts": sum(len(p["parts"]) for p in out),
             "note": "Dates are estimates from how long each part lasted before. A reminder is a draft for a person to send; nothing goes out by itself."}
 

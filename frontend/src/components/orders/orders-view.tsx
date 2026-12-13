@@ -2,8 +2,10 @@
 
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
+import { LinkedRecord } from './linked-record';
 import { parseAsBoolean, parseAsInteger, parseAsString, parseAsStringLiteral, useQueryState, useQueryStates } from 'nuqs';
 import { useQueryClient } from '@tanstack/react-query';
+import { RowActions, useServerRowActions, withNext } from '@/components/data/row-actions';
 import { useHotkeys } from 'react-hotkeys-hook';
 import { Plus, Printer, Search } from 'lucide-react';
 import { toast } from 'sonner';
@@ -20,10 +22,11 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Kbd } from '@/components/ui/kbd';
 import { useAuth } from '@/context/AuthContext';
+import { useLetterKeys } from '@/hooks/use-letter-keys';
 import { useListNav } from '@/hooks/use-list-nav';
 import { useMediaQuery } from '@/hooks/use-media-query';
 import { openDocument } from '@/lib/assistant-api';
-import { date, money, moneyNamed, pct, kindWord, words } from '@/lib/format';
+import { date, money, moneyNamed, pct, kindWord, poLabel, words } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { useQuery } from '@tanstack/react-query';
 import { authFetch } from '@/lib/api';
@@ -100,15 +103,17 @@ export function OrdersView() {
   const [mode, setMode] = useQueryState('mode', parseAsStringLiteral(['table', 'edit'] as const).withDefault('table'));
   return (
     <div className="grid gap-4">
+      <LinkedRecord />
       <TabsWithMore
         label="Orders sections"
         show={4}
         moreHint={hidden > 0 ? `${hidden} need you` : undefined}
         value={tab}
         onChange={(t) => void setTab(t === 'orders' ? null : t)}
-        tabs={([...SHOWN, 'emails', 'bills', 'suppliers'] as const).map((t) => [t, label(t)] as const)}
+        tabs={([...SHOWN, 'emails', 'bills'] as const).map((t) => [t, label(t)] as const)}
       />
-      {tab === 'orders' && (
+      {/* The spreadsheet view is for managers; everyone else just sees the table. */}
+      {tab === 'orders' && (hasRole('MANAGER') || mode === 'edit') && (
         <div className="flex gap-1.5" role="group" aria-label="How to show orders">
           {(
             [
@@ -186,6 +191,9 @@ function OrderList() {
   const wide = useMediaQuery('(min-width: 1280px)');
   const [q, setQ] = useQueryState('q', parseAsString.withDefault(''));
   const [view, setView] = useQueryState('view', parseAsStringLiteral(VIEWS).withDefault('all'));
+  // The two Sage filters are for the person who sends files to Sage; everyone else sees All and Needs attention.
+  const [sageChips, setSageChips] = useState(false);
+  const [thinOnly, setThinOnly] = useState(false);
   const [vendor, setVendor] = useQueryState('vendor', parseAsString.withDefault(''));
   const [page, setPage] = useQueryState('page', parseAsInteger.withDefault(1));
   const [so, setSo] = useQueryState('order');
@@ -212,8 +220,14 @@ function OrderList() {
 
   const { data, isPending, isFetching, error, refetch } = useOrders({ q, view, vendor, page });
   const { data: suppliers } = useSuppliers();
-  const rows = data?.items ?? [];
+  const allRows = data?.items ?? [];
   const floor = data?.min_margin_pct ?? 15;
+  const thinCount = allRows.filter(
+    (o) => Number(o.total_expense) > 0 && Number(o.total_revenue) > 0 && Number(o.gross_margin_pct) < floor,
+  ).length;
+  const rows = thinOnly
+    ? allRows.filter((o) => Number(o.total_expense) > 0 && Number(o.total_revenue) > 0 && Number(o.gross_margin_pct) < floor)
+    : allRows;
   const total = data?.total ?? 0;
   const index = rows.findIndex((o) => o.sales_order_number === so);
   const comments = useCommentCounts(
@@ -221,19 +235,32 @@ function OrderList() {
     rows.map((o) => o.sales_order_number),
   ).data;
 
+  const serverActions = useServerRowActions(() => void client.invalidateQueries({ queryKey: ['orders'] }));
   const columns = col.columns([
     col.accessor('sales_order_number', {
       header: 'Order',
-      cell: (c) => (
-        <span className="whitespace-nowrap">
-          <span className="font-mono text-xs">{c.getValue()}</span>
-          <CommentCount n={comments?.[c.getValue()]} />
-        </span>
-      ),
+      meta: { className: 'min-w-[140px] pr-4' },
+      cell: (c) => {
+        const po = poLabel(c.row.original.customer_po_number);
+        return (
+          <span className="grid gap-0.5 whitespace-nowrap">
+            <span>
+              <span className="font-mono text-xs">{c.getValue()}</span>
+              <CommentCount n={comments?.[c.getValue()]} />
+            </span>
+            {po && (
+              <span className="max-w-[160px] truncate font-mono text-[11px] text-muted-foreground" title={po}>
+                {po}
+              </span>
+            )}
+          </span>
+        );
+      },
     }),
     col.display({
       id: 'print',
       header: 'Packing slip',
+      meta: { className: 'whitespace-nowrap' },
       cell: ({ row }) => {
         const o = row.original;
         if (!o.has_packing_slip) return <span className="text-xs text-muted-foreground">{o.packing_slip_note ?? 'None yet'}</span>;
@@ -287,6 +314,7 @@ function OrderList() {
       : []),
     col.accessor('status', {
       header: 'Status',
+      meta: { className: 'min-w-[140px] max-w-[200px]' },
       cell: (c) => {
         const s = STATUS[c.getValue()] ?? { label: kindWord(c.getValue()), tone: 'neutral' as const };
         const word = (c.row.original as Order & { status_word?: string }).status_word;
@@ -301,7 +329,9 @@ function OrderList() {
                 : '';
         return (
           <span className="grid gap-0.5">
-            <ToneBadge tone={s.tone}>{word || s.label}</ToneBadge>
+            <ToneBadge tone={s.tone} className="w-fit whitespace-normal text-left leading-snug">
+              {word || s.label}
+            </ToneBadge>
             {paid && (
               <span className="text-xs text-muted-foreground">
                 {paid}
@@ -320,12 +350,29 @@ function OrderList() {
       cell: (c) => (c.getValue() ? date(c.getValue()) : '–'),
     }),
     col.accessor('created_at', { header: 'Received', meta: { hideBelow: '2xl' }, cell: (c) => date(c.getValue()) }),
+    col.display({
+      id: 'next',
+      header: () => <span className="sr-only">Next step</span>,
+      meta: { align: 'right' },
+      cell: (c) => {
+        const o = c.row.original;
+        const list = serverActions(withNext(o), o.sales_order_number, () => open(o));
+        return (
+          <RowActions
+            rowLabel={o.sales_order_number}
+            main={list[0] ?? null}
+            more={[...list.slice(1), { label: 'Open details', onClick: () => open(o) }]}
+          />
+        );
+      },
+    }),
   ]);
 
   const open = (o?: Order) => void setSo(o ? o.sales_order_number : null);
   useListNav(rows, index, open);
-  useHotkeys('slash', () => searchRef.current?.focus(), { preventDefault: true });
-  useHotkeys('n', () => hasRole('OPERATOR') && setCreating(true), [hasRole]);
+  const [keysOn] = useLetterKeys();
+  useHotkeys('slash', () => searchRef.current?.focus(), { preventDefault: true, enabled: keysOn }, [keysOn]);
+  useHotkeys('n', () => hasRole('OPERATOR') && setCreating(true), { enabled: keysOn }, [hasRole, keysOn]);
 
   return (
     <div className="grid gap-3">
@@ -343,11 +390,12 @@ function OrderList() {
           />
         </div>
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Show">
-          {VIEWS.map((v) => (
+          {VIEWS.filter((v) => v === 'all' || v === 'attention' || sageChips || view === v).map((v) => (
             <button
               key={v}
               type="button"
               aria-pressed={view === v}
+              aria-label={VIEW_LABEL[v]}
               className={chipClass(view === v)}
               title={
                 v === 'not_in_sage' || v === 'in_sage'
@@ -362,6 +410,21 @@ function OrderList() {
               {VIEW_LABEL[v]}
             </button>
           ))}
+          {!sageChips && view !== 'not_in_sage' && view !== 'in_sage' && (
+            <button type="button" className={chipClass(false)} onClick={() => setSageChips(true)}>
+              By Sage status…
+            </button>
+          )}
+          {hasRole('MANAGER') && (thinCount > 0 || thinOnly) && (
+            <button
+              type="button"
+              aria-pressed={thinOnly}
+              className={cn(chipClass(thinOnly), !thinOnly && 'border-bad/40 text-bad')}
+              onClick={() => setThinOnly((v) => !v)}
+            >
+              Thin / loss margin ({thinCount})
+            </button>
+          )}
         </div>
         <select
           aria-label="Supplier"

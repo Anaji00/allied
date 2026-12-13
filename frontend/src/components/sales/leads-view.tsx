@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
+import { InlineAiBar } from '@/components/ai/inline-ai-bar';
 import { useAuth } from '@/context/AuthContext';
 import { useMediaQuery } from '@/hooks/use-media-query';
 import { useListNav } from '@/hooks/use-list-nav';
@@ -200,6 +201,7 @@ function AccountDetail({ account: a }: { account: Account }) {
             {draft ? (
               <>
                 <Textarea rows={10} value={draft} onChange={(e) => setDraft(e.target.value)} aria-label="Email draft" />
+                <InlineAiBar text={draft} onChange={setDraft} mode="email" recipient={a.key_contact} />
                 <div className="flex flex-wrap gap-2">
                   <Button size="sm" variant="outline" onClick={() => void copy(draft)}>
                     <Copy /> Copy text

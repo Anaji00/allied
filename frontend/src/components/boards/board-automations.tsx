@@ -8,6 +8,7 @@ import { PanelHeading } from '@/components/data/filters';
 import { ToneBadge, type Tone } from '@/components/data/tone-badge';
 import { CopyButton } from '@/components/tools/ai-output';
 import { Button } from '@/components/ui/button';
+import { Skeleton } from '@/components/ui/skeleton';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { useAuth } from '@/context/AuthContext';
 import { Input } from '@/components/ui/input';
@@ -122,7 +123,11 @@ export function AutomatePanel({
         </SheetHeader>
         <div className="grid min-h-0 gap-5 overflow-y-auto p-4">
           {!data ? (
-            <p className="text-sm text-muted-foreground">Loading…</p>
+            <div className="grid gap-2" aria-busy="true" aria-label="Loading">
+              <Skeleton className="h-9 w-full" />
+              <Skeleton className="h-9 w-full" />
+              <Skeleton className="h-9 w-full" />
+            </div>
           ) : (
             <>
               {!data.enabled && (

@@ -7,7 +7,7 @@ import { Copy, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { authFetch } from '@/lib/api';
-import { dateTime, money } from '@/lib/format';
+import { dateTime, money, day } from '@/lib/format';
 
 type Prep = {
   title: string;
@@ -88,7 +88,7 @@ export function PrepDialog({ kind, refId, onClose }: { kind: 'job' | 'customer' 
                 {p.shipments!.map((s) => (
                   <li key={s.reference}>
                     {s.reference}: {s.status}
-                    {s.eta ? `, arrives ${s.eta}` : ''}
+                    {s.eta ? `, arrives ${day(s.eta)}` : ''}
                     {s.forwarder ? ` (${s.forwarder})` : ''}
                   </li>
                 ))}

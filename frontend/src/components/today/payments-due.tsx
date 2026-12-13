@@ -1,7 +1,10 @@
 'use client';
 
+import { useState } from 'react';
 import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
+import { RecordPayment } from '@/components/jobs/gates-payments';
+import { Button } from '@/components/ui/button';
 import { useAuth } from '@/context/AuthContext';
 import { authFetch } from '@/lib/api';
 import { date, day, moneyOrig } from '@/lib/format';
@@ -20,9 +23,10 @@ type Due = {
   job_ref?: string | null;
 };
 
-/** For managers: every vendor payment step that is due and not yet paid, oldest first, in each vendor's own currency. It only reads. */
+/** For managers: every vendor payment step that is due and not yet paid, oldest first, in each vendor's own currency. */
 export function PaymentsDue({ hideEmpty = false }: { hideEmpty?: boolean } = {}) {
   const { hasRole } = useAuth();
+  const [paying, setPaying] = useState<Due | null>(null);
   const q = useQuery({
     queryKey: ['payments', 'due-list'],
     enabled: hasRole('MANAGER'),
@@ -48,7 +52,7 @@ export function PaymentsDue({ hideEmpty = false }: { hideEmpty?: boolean } = {})
       ) : (
         <>
           <p className="text-xs text-muted-foreground">
-            Press Open the job on a row to record the payment there. Recording it keeps the payment sheet in step.
+            Record a payment right here (keeps the payment sheet in step), or open the job to check details first.
           </p>
           <ul className="grid divide-y rounded-md border text-[13px]">
             {q.data.map((d) => (
@@ -57,16 +61,34 @@ export function PaymentsDue({ hideEmpty = false }: { hideEmpty?: boolean } = {})
                 <span className="text-xs text-muted-foreground">{d.label}</span>
                 {d.job_ref && (
                   <Link href={`/jobs/${encodeURIComponent(d.job_ref)}`} className="text-xs underline underline-offset-2">
-                    Open the job{d.po_number ? ` (PO ${d.po_number})` : ''}
+                    {d.po_number ? `PO ${d.po_number}` : d.job_ref}
                   </Link>
                 )}
                 <span className="ml-auto text-xs text-muted-foreground">
                   {d.due_on ? `due ${day(d.due_on)}` : d.triggered_at ? `since ${date(d.triggered_at)}` : ''}
                 </span>
-                <span className="tabular-nums">{moneyOrig(d.amount, d.currency)}</span>
+                <span className="tabular-nums font-medium">{moneyOrig(d.amount, d.currency)}</span>
+                <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => setPaying(d)}>
+                  Record payment
+                </Button>
               </li>
             ))}
           </ul>
+          {paying && (
+            <RecordPayment
+              tranche={{
+                id: paying.id,
+                seq: 0,
+                label: `${paying.vendor ?? 'Vendor'} · ${paying.label}`,
+                percent: '0',
+                amount: paying.amount,
+                trigger: paying.trigger ?? 'CUSTOM',
+                status: 'DUE',
+              }}
+              currency={paying.currency}
+              onClose={() => setPaying(null)}
+            />
+          )}
         </>
       )}
     </section>

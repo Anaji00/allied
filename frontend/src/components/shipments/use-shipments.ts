@@ -7,6 +7,18 @@ import { api, ok } from '@/lib/api/client';
 export type ShipmentEvent = { at: string; status: string; description?: string | null; source?: string | null; eta?: string | null };
 
 export type Shipment = {
+  editable?: boolean;
+  locked_reason?: string | null;
+  /** Ready-made actions the server offers on this row. */
+  actions?: { label: string; method: string; path: string; body?: unknown }[];
+  next_action?: {
+    label: string;
+    method?: string | null;
+    path?: string | null;
+    body?: unknown;
+    why?: string | null;
+    locked_reason?: string | null;
+  } | null;
   id: number;
   /** Added by the server: how long since the last update, and the owner's real name. */
   forwarder_label?: string | null;

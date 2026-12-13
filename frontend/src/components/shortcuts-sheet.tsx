@@ -3,14 +3,12 @@
 import { useEffect, useState } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Kbd } from '@/components/ui/kbd';
+import { useLetterKeys } from '@/hooks/use-letter-keys';
 
 const SECTIONS: { title: string; rows: [string, string][] }[] = [
   {
     title: 'Anywhere',
-    rows: [
-      ['Ctrl K', 'Search everything, or do something'],
-      ['?', 'Show this list'],
-    ],
+    rows: [['?', 'Show this list']],
   },
   {
     title: 'Today',
@@ -37,6 +35,7 @@ const SECTIONS: { title: string; rows: [string, string][] }[] = [
 /** Press ? anywhere (outside a box you are typing in) to see the keyboard shortcuts. */
 export function ShortcutsSheet() {
   const [open, setOpen] = useState(false);
+  const [letters, setLetters] = useLetterKeys();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
@@ -60,6 +59,10 @@ export function ShortcutsSheet() {
         <DialogHeader>
           <DialogTitle>Keyboard shortcuts</DialogTitle>
           <DialogDescription>Everything here can also be done with the mouse.</DialogDescription>
+          <label className="mt-2 flex items-center gap-2 text-[13px]">
+            <input type="checkbox" checked={letters} onChange={(e) => setLetters(e.target.checked)} />
+            Use the single-letter keys (J, K, E, H, N, /, space). Off, typing on a page never triggers anything.
+          </label>
         </DialogHeader>
         <div className="grid gap-4">
           {SECTIONS.map((s) => (

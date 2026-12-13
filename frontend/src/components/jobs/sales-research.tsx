@@ -12,8 +12,10 @@ import { Textarea } from '@/components/ui/textarea';
 import { useAuth } from '@/context/AuthContext';
 import { authFetch } from '@/lib/api';
 import { since } from '@/lib/format';
+import { sourceWords } from '@/lib/source-words';
 import { LinkOrder } from './link-order';
-import { downloadBlob, jobsCall, type Job } from './job-types';
+import { downloadBlob, isStale, jobsCall, type Job } from './job-types';
+import { T } from '@/components/t';
 
 type SoLine = { description: string; quantity: string; unit_price: string };
 
@@ -91,14 +93,26 @@ function PartInput({ value, onChange }: { value: string; onChange: (v: string) =
   const found = useQuery({
     queryKey: ['catalog', later],
     queryFn: async (): Promise<{ item_id: string; description: string }[]> => {
-      const res = await authFetch(`/api/v1/catalog/items?q=${encodeURIComponent(later)}&limit=6`, { cache: 'no-store' });
+      const res = await authFetch(`/api/v1/catalog/items?q=${encodeURIComponent(later)}&limit=15`, { cache: 'no-store' });
       return res.ok ? ((await res.json()) as { item_id: string; description: string }[]) : [];
     },
     enabled: focused && later.trim().length >= 2,
     staleTime: 60_000,
     retry: false,
   });
-  const options = (found.data ?? []).filter((o) => o.item_id !== value);
+  // Best matches first: the more of the typed words a part name or number holds, the higher it sits.
+  const words = later
+    .toLowerCase()
+    .split(/[\s,]+/)
+    .filter(Boolean);
+  const score = (o: { item_id: string; description: string }) => {
+    const hay = `${o.item_id} ${o.description}`.toLowerCase();
+    return words.filter((w) => hay.includes(w)).length + (o.item_id.toLowerCase() === later.trim().toLowerCase() ? 100 : 0);
+  };
+  const options = (found.data ?? [])
+    .filter((o) => o.item_id !== value)
+    .sort((a, b) => score(b) - score(a))
+    .slice(0, 6);
   return (
     <div className="relative">
       <Input
@@ -140,14 +154,63 @@ function PartInput({ value, onChange }: { value: string; onChange: (v: string) =
   );
 }
 
-function MakeSalesOrder({ job, onClose, onMade }: { job: Job; onClose: () => void; onMade: () => void }) {
-  const [reference, setReference] = useState(job.customer_reference ?? '');
-  const [address, setAddress] = useState('');
-  const [lines, setLines] = useState<SoLine[]>([{ description: '', quantity: '1', unit_price: '' }]);
+/** The server words a customer name it does not know like a part name; say what is really wrong. */
+const customerNotListed = (message: string, customer?: string | null) =>
+  Boolean(customer) && message.toLowerCase().includes(`${customer!.toLowerCase()}`) && /catalog|part/i.test(message);
+
+type SoPrefill = {
+  customer_reference?: string | null;
+  lines?: { description?: string; quantity?: number | string; unit_price?: number | string; part?: string | null }[];
+  ship_to?: { address?: string | null; source?: string | null } | null;
+  lines_source?: string | null;
+};
+
+/** Asks the server what the job already knows (their PO, the lines, the last ship-to) so the form opens filled in. Saves nothing. */
+function MakeSalesOrder(props: { job: Job; onClose: () => void; onMade: () => void }) {
+  const pre = useQuery({
+    queryKey: ['jobs', props.job.ref, 'so-prefill'],
+    queryFn: async (): Promise<SoPrefill | null> => {
+      const res = await authFetch(`/api/v1/jobs/${encodeURIComponent(props.job.ref)}/sales-order/prefill`, { cache: 'no-store' }).catch(
+        () => null,
+      );
+      return res?.ok ? ((await res.json()) as SoPrefill) : null;
+    },
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  });
+  if (pre.isPending) return null;
+  return <MakeSalesOrderForm {...props} prefill={pre.data ?? null} />;
+}
+
+function MakeSalesOrderForm({
+  job,
+  onClose,
+  onMade,
+  prefill,
+}: {
+  job: Job;
+  onClose: () => void;
+  onMade: () => void;
+  prefill: SoPrefill | null;
+}) {
+  const [reference, setReference] = useState(prefill?.customer_reference || job.customer_reference || '');
+  const [address, setAddress] = useState(prefill?.ship_to?.address ?? '');
+  const [lines, setLines] = useState<SoLine[]>(() => {
+    const fromServer = (prefill?.lines ?? [])
+      .filter((l) => l.description?.trim())
+      .map((l) => ({
+        description: (l.part || l.description) as string,
+        quantity: String(l.quantity ?? 1),
+        unit_price: l.unit_price ? String(l.unit_price) : '',
+      }));
+    return fromServer.length ? fromServer : [{ description: '', quantity: '1', unit_price: '' }];
+  });
   const setLine = (i: number, patch: Partial<SoLine>) => setLines((cur) => cur.map((l, j) => (j === i ? { ...l, ...patch } : l)));
   const make = useMutation({
     mutationFn: () =>
       jobsCall(`/${encodeURIComponent(job.ref)}/sales-order`, 'POST', {
+        ...(job.version != null ? { version: job.version } : {}),
         customer_reference: reference.trim(),
         shipping_address: address.trim(),
         lines: lines
@@ -158,7 +221,14 @@ function MakeSalesOrder({ job, onClose, onMade }: { job: Job; onClose: () => voi
       toast.success('Sales order made');
       onMade();
     },
-    onError: (e) => toast.error('The sales order wasn’t made', { description: e.message }),
+    onError: (e) =>
+      toast.error(isStale(e) ? 'Someone changed this job' : 'The sales order wasn’t made', {
+        description: isStale(e)
+          ? 'Close this and reopen it, then try again.'
+          : customerNotListed(e.message, job.customer)
+            ? `${job.customer} isn’t on the customer list. Pick a listed customer under Details, or add them in Contacts, then try again.`
+            : e.message,
+      }),
   });
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
@@ -177,14 +247,22 @@ function MakeSalesOrder({ job, onClose, onMade }: { job: Job; onClose: () => voi
             make.mutate();
           }}
         >
-          <Field label="Customer’s PO or reference">
+          <Field label="Customer’s PO or reference (required)">
             <Input required value={reference} onChange={(e) => setReference(e.target.value)} />
           </Field>
-          <Field label="Ship to">
+          <Field label="Ship to (required)">
             <Textarea required rows={3} value={address} onChange={(e) => setAddress(e.target.value)} />
+            {prefill?.ship_to?.address && prefill.ship_to.source && (
+              <span className="text-xs text-muted-foreground">
+                Filled in from {sourceWords(prefill.ship_to.source)}. Change it if it is wrong.
+              </span>
+            )}
           </Field>
           <div className="grid gap-2">
             <p className="text-sm font-medium">What the customer ordered</p>
+            {prefill?.lines?.length && prefill.lines_source ? (
+              <p className="-mt-1 text-xs text-muted-foreground">Filled in from {sourceWords(prefill.lines_source)}. Check each line.</p>
+            ) : null}
             {lines.map((l, i) => (
               <div key={i} className="grid grid-cols-[4.5rem_minmax(0,1fr)_6.5rem_auto] items-center gap-2">
                 <Input
@@ -223,9 +301,22 @@ function MakeSalesOrder({ job, onClose, onMade }: { job: Job; onClose: () => voi
             </Button>
           </div>
         </form>
+        {(!reference.trim() || !address.trim() || !lines.some((l) => l.description.trim())) && (
+          <p className="text-xs text-muted-foreground">
+            “Make it” is grey until you fill in:{' '}
+            {[
+              !reference.trim() && 'the customer’s PO',
+              !address.trim() && 'where it ships to',
+              !lines.some((l) => l.description.trim()) && 'at least one part',
+            ]
+              .filter(Boolean)
+              .join(', ')}
+            .
+          </p>
+        )}
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>
-            Cancel
+            <T>Cancel</T>
           </Button>
           <Button
             type="submit"
@@ -326,7 +417,7 @@ export function ResearchCard({ job }: { job: Job }) {
               />
             </label>
             <Button type="submit" size="sm" variant="outline" disabled={!query.trim() || search.isPending}>
-              {search.isPending ? <Loader2 className="animate-spin" /> : <Globe />} Search
+              {search.isPending ? <Loader2 className="animate-spin" /> : <Globe />} <T>Search</T>
             </Button>
             <Button type="button" size="sm" variant="ghost" onClick={() => setAdding((a) => !a)}>
               {adding ? 'Cancel' : 'Add a note'}

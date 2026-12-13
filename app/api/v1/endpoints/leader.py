@@ -1,7 +1,7 @@
 """Wave 2 pages: the leader's numbers and trust page, what changed, a caller's order status, repeat orders and past prices, the data-quality sweep, and the secretary's day. All read only."""
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Body, Depends, Query
 
 from app.core.security import require_manager, require_operator
 from app.services import leader_pages
@@ -28,6 +28,19 @@ def changes(since: Optional[str] = Query(None, max_length=40, description="An IS
 @router.get("/status/customer", summary="Where is this customer's order: search by their PO number, our sales order number or their name; a plain sentence per order, no prices")
 def customer_status(q: str = Query(..., min_length=1, max_length=80), limit: int = Query(10, ge=1, le=25), _user: dict = Depends(require_operator)) -> Dict[str, Any]:
     return leader_pages.status_lookup(q, limit)
+
+
+@router.post("/status/customer/{sales_order}/tell-customer", summary="Draft a note to the customer with where their order stands (the same headline as the lookup). A DRAFT: customer-blind, nothing is sent")
+def tell_customer(sales_order: str, body: Optional[Dict[str, Any]] = Body(None), user: dict = Depends(require_operator)) -> Dict[str, Any]:
+    from fastapi import HTTPException
+
+    b = body or {}
+    try:
+        return leader_pages.tell_customer(sales_order, user, b.get("email"), b.get("confirm") is True, b.get("name"))
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
 
 
 @router.get("/lookup/repeat-orders", summary="Earlier orders for a customer and/or an item; managers also get what vendors charged before")

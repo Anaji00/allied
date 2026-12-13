@@ -90,12 +90,12 @@ def find_anything(args: Dict[str, Any], user: Dict[str, Any]) -> str:
     if len(term) < 2:
         raise ValueError("Give a few letters to look for.")
     note = ""
-    found = search.search(term, limit=_PER_GROUP, staff=_staff(user))
+    found = search.search(term, limit=_PER_GROUP, staff=_staff(user), manager=str(user.get("role") or "").upper() in ("MANAGER", "ADMIN"))
     if not found["total"]:
         close = close_names(term, _names(user))
         if len(close) == 1:                                    # one clear resemblance: search for it, and say so
             note = f"No exact match for '{term}'; showing '{close[0]}' (close spelling).\n"
-            found = search.search(close[0], limit=_PER_GROUP, staff=_staff(user))
+            found = search.search(close[0], limit=_PER_GROUP, staff=_staff(user), manager=str(user.get("role") or "").upper() in ("MANAGER", "ADMIN"))
         elif close:
             return f"Nothing matches '{term}'. Did you mean: {', '.join(close)}? Ask the user which; do not guess."
     if not found["total"]:

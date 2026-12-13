@@ -72,7 +72,7 @@ Written 4 December 2026 (final update). Holds no secrets and no customer data. N
 
 **From prior Claude 51b/51c session (untouched by Gemini, except shared edits in `gates.py`, `payments.py`, `quote_sheet.py`, `quote-sheet.tsx`):**
 - `app/models/orders.py`, `app/services/backups.py`, `app/services/book.py`, `app/services/coordination/activity.py`, `app/services/customer_quote.py`, `app/services/exports.py`, `app/services/landed_cost.py`, `app/services/quote_sheets.py`, `app/services/reconciliation_service.py`, `app/services/redaction.py`, `app/services/sage_export_service.py`, `backend-shapes-gaps.md`, `tests/test_adversary_round51b.py`, `tests/test_adversary_round51c.py`, `tests/test_import_paperwork_round1.py`
-- Untracked: `app/core/cells.py` (keep), `tests/_patch_g.py` (check/remove scratch script before commit).
+- Untracked: `app/core/cells.py` (keep). (`tests/_patch_g.py` and the other scratch files were removed in the repo clean-up.)
 
 ---
 
@@ -85,6 +85,6 @@ Written 4 December 2026 (final update). Holds no secrets and no customer data. N
 ---
 
 ## 5. Suggested Next Steps for Claude
-1. **Quick wins before release**: Fix `ADV50-P1`, fix `test_autopilot.py:162` weekend flake, remove stray `tests/_patch_g.py`, and add adversary regression tests for Gemini's backend fixes (`send_vendor_price_request` guard, MCP masking, PO-scoped Gate 2 revoke, `can_override` drafter check, `can_verify`, `monday_push` `unskip`/`edit_staged`).
+1. **Quick wins before release**: Fix `ADV50-P1`, fix `test_autopilot.py:162` weekend flake, and add adversary regression tests for Gemini's backend fixes (`send_vendor_price_request` guard, MCP masking, PO-scoped Gate 2 revoke, `can_override` drafter check, `can_verify`, `monday_push` `unskip`/`edit_staged`).
 2. **After next backup-first Docker rebuild**: Run a second read-only browser verification pass on `http://localhost:3010` (confirming `/boards?view=kanban` no longer crashes, `/orders` currency prefixes, single `Money` tab on `/inbox`, `/logistics` header, and 4-tab `JobPage`).
 3. **Production deployment**: Follow `deploy/VERCEL_TAILSCALE_GUIDE.md` once real `.env` secrets and `APP_ENV=production` are set.

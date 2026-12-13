@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Textarea } from '@/components/ui/textarea';
+import { InlineAiBar } from '@/components/ai/inline-ai-bar';
 import { authFetch } from '@/lib/api';
 import { EmailDraftDialog } from '@/components/data/email-draft-dialog';
 import { Field, NativeSelect } from '@/components/data/filters';
@@ -11,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { jobsCall, type JobRow } from '@/components/jobs/job-types';
+import { T } from '@/components/t';
 
 const KINDS = [
   ['none', 'Nothing in particular (write it myself)', ''],
@@ -115,8 +117,18 @@ export function NewDraft({ onClose }: { onClose: () => void }) {
               <Field label="Subject">
                 <Input value={subject} onChange={(e) => setSubject(e.target.value)} />
               </Field>
-              <Field label="Message">
-                <Textarea rows={6} value={body} onChange={(e) => setBody(e.target.value)} />
+              <Field label="Message" hint="Tip: type rough bullet points and click Polish to write the email.">
+                <Textarea rows={6} value={body} onChange={(e) => setBody(e.target.value)} placeholder="e.g. Tell Helen PO 9326 needs finished product photos by Wednesday so we make Thursday's boat…" />
+                <InlineAiBar
+                  text={body}
+                  onChange={setBody}
+                  onSubject={(s) => {
+                    if (!subject.trim()) setSubject(s);
+                  }}
+                  mode="email"
+                  recipient={to}
+                  audience={audience}
+                />
               </Field>
             </>
           ) : (
@@ -142,7 +154,7 @@ export function NewDraft({ onClose }: { onClose: () => void }) {
         </div>
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>
-            Cancel
+            <T>Cancel</T>
           </Button>
           {kind === 'none' ? (
             <Button disabled={!to.trim() || !subject.trim() || !body.trim() || write.isPending} onClick={() => write.mutate()}>

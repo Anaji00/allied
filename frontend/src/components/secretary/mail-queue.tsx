@@ -18,6 +18,7 @@ import { useInbox } from '@/components/inbox/use-inbox';
 import { NewDraft } from './new-draft';
 import { ReplyDialog, type Draft } from './reply-dialog';
 import { useAiHealth, useMailSettings } from './use-mail-ai';
+import { T } from '@/components/t';
 
 type Mail = MailCompany & {
   id: number;
@@ -198,11 +199,11 @@ export function MailQueue() {
                   <div className="flex gap-1.5 sm:justify-end">
                     <Button size="sm" disabled={reply.isPending} onClick={() => reply.mutate(m.id)}>
                       {reply.isPending && reply.variables === m.id && <Loader2 className="animate-spin" />}
-                      Draft a reply
+                      <T>Draft a reply</T>
                     </Button>
                     {m.needs_action && !done && (
                       <Button size="sm" variant="outline" disabled={handled.isPending} onClick={() => handled.mutate(m.id)}>
-                        Done
+                        <T>Done</T>
                       </Button>
                     )}
                   </div>

@@ -22,6 +22,8 @@ type Unbilled = {
     customer_po_number?: string | null;
     why?: string;
     waiting_days?: number | null;
+    invoice_method?: string | null;
+    invoice_instructions?: string | null;
     amount_to_bill?: string | null;
   }[];
   sage_file_imported_at?: string | null;
@@ -61,6 +63,14 @@ export function UnbilledQueue() {
               </Link>
               <span className="text-xs text-muted-foreground">{i.customer}</span>
               {i.sales_order_number && <span className="text-xs text-muted-foreground">SO {i.sales_order_number}</span>}
+              {i.invoice_method && (
+                <span
+                  className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium"
+                  title={i.invoice_instructions || undefined}
+                >
+                  {i.invoice_method === 'email' ? 'AP email' : i.invoice_method}
+                </span>
+              )}
               {i.why && <span className="text-xs text-muted-foreground">{i.why}</span>}
               <span className="ml-auto text-xs text-muted-foreground">
                 {i.waiting_days != null ? `${i.waiting_days} day${i.waiting_days === 1 ? '' : 's'} waiting` : ''}

@@ -23,13 +23,14 @@ export function SeenBefore({ job }: { job: Job }) {
   const [text, setText] = useState('');
   const [asked, setAsked] = useState('');
   const [shown, setShown] = useState(false);
+  const [everyone, setEveryone] = useState(false);
   const q = useQuery({
-    queryKey: ['lookup', 'repeat', job.customer ?? '', asked],
+    queryKey: ['lookup', 'repeat', everyone ? '' : (job.customer ?? ''), asked],
     enabled: asked.length >= 2 && hasRole('OPERATOR'),
     retry: false,
     queryFn: async () => {
       const res = await authFetch(
-        `/api/v1/lookup/repeat-orders?customer=${encodeURIComponent(job.customer ?? '')}&item=${encodeURIComponent(asked)}&limit=15`,
+        `/api/v1/lookup/repeat-orders?customer=${encodeURIComponent(everyone ? '' : (job.customer ?? ''))}&item=${encodeURIComponent(asked)}&limit=15`,
         { cache: 'no-store' },
       ).catch(() => null);
       return res?.ok ? ((await res.json().catch(() => null)) as Out | null) : null;
@@ -66,7 +67,12 @@ export function SeenBefore({ job }: { job: Job }) {
         <Button type="submit" size="sm" variant="outline" disabled={text.trim().length < 2 || q.isFetching}>
           {q.isFetching && <Loader2 className="animate-spin" />} Look
         </Button>
-        {job.customer && <span className="text-xs text-muted-foreground">Looks at orders for {job.customer}</span>}
+        {job.customer && (
+          <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <input type="checkbox" checked={everyone} onChange={(e) => setEveryone(e.target.checked)} /> Look at every customer, not only{' '}
+            {job.customer}
+          </label>
+        )}
       </form>
       {asked && !q.isFetching && !d && <p className="text-xs text-muted-foreground">The look-up isn’t available right now.</p>}
       {d && (

@@ -116,6 +116,7 @@ FIELDS: Dict[str, Dict[str, List[str]]] = {
         "customer_po": _aliases("Customer PO", "Customer PO #", "Customer PO Number", "Reference", "P.O. Number", "PO Number"),
         "sales_order": _aliases("SO/Proposal Number", "Sales Order Number", "Sales Order #", "SO #", "SO Number", "Sales Order"),
         "credit_memo": _aliases("Credit Memo"),
+        "quote": _aliases("Quote"),
         "voided": _aliases("Voided by Transaction"),
         "total": _aliases("Accounts Receivable Amount", "Invoice Total", "Invoice Amount", "Total", "Original Amount"),      # not a bare "Amount": that is a payment's or a bill's column
         "amount_due": _aliases("Amount Due", "Balance", "Open Balance", "Balance Due", "Remaining Balance", "Outstanding"),
@@ -168,7 +169,7 @@ LABELS = {"parts": "Parts", "customers": "Customers", "vendors": "Vendors", "inv
           "open_sales_orders": "Open sales orders", "open_purchase_orders": "Open purchase orders", "bills": "Vendor bills"}
 MASTER = {"parts": "ITEMS", "customers": "CUSTOMERS", "vendors": "VENDORS"}
 DATE_FIELDS = {"date", "due_date"}
-BOOL_FIELDS = {"closed", "inactive", "credit_memo"}
+BOOL_FIELDS = {"closed", "inactive", "credit_memo", "quote"}
 MONEY_FIELDS = {"standard_cost", "base_price", "total", "amount_due", "amount", "open_amount"}
 
 
@@ -232,6 +233,78 @@ def _pick_delimiter(text: str) -> str:
     return max((",", "\t", ";", "|"), key=lambda d: first.count(d))
 
 
+def _split_sage_csv_line(line: str, delim: str = ",") -> List[str]:
+    """Tolerant single-line CSV splitter for Sage 50 exports that leave raw inch marks (") unescaped inside quoted descriptions,
+    such as `"1/8" ON 1/8" ALLIED"` or `"ALLIED 20-27T 1/8"",30100`."""
+    out: List[str] = []
+    i, n = 0, len(line)
+    while i <= n:
+        if i == n:
+            out.append("")
+            break
+        if line[i] == '"':
+            i += 1
+            buf: List[str] = []
+            while i < n:
+                ch = line[i]
+                if ch == '"':
+                    nxt = line[i + 1] if i + 1 < n else ""
+                    if nxt == delim:
+                        i += 2
+                        break
+                    if i + 1 == n:
+                        i += 1
+                        break
+                    if nxt == '"' and (i + 2 == n or line[i + 2] == delim):
+                        # Sage 50 inch mark right before closing quote: `1/8"",30100` -> keeps `1/8"` and ends the field
+                        buf.append('"')
+                        i += 3 if i + 2 < n else 2
+                        break
+                    if nxt == '"':
+                        buf.append('"')
+                        i += 2
+                        continue
+                    # Unescaped inch mark mid-description: keep it and stay inside the field
+                    buf.append('"')
+                    i += 1
+                    continue
+                buf.append(ch)
+                i += 1
+            out.append("".join(buf))
+            if i == n and line.endswith(delim):
+                out.append("")
+                break
+        else:
+            j = line.find(delim, i)
+            if j == -1:
+                out.append(line[i:])
+                break
+            out.append(line[i:j])
+            i = j + 1
+    return out
+
+
+def _read_csv_rows(text: str, delim: str) -> Tuple[List[List[str]], bool]:
+    """Read CSV rows; if Sage 50's unescaped inch marks (") cause a line to merge or shift columns, re-parse line-by-line with the tolerant Sage splitter."""
+    raw_lines = [ln for ln in text.splitlines() if ln.strip()]
+    expected = len(next(csv.reader([raw_lines[0]], delimiter=delim), [])) if raw_lines else 0
+    rows: List[List[str]] = []
+    repaired = False
+    for i, row in enumerate(csv.reader(io.StringIO(text), delimiter=delim)):
+        if i > MAX_ROWS + 20:
+            raise ImportRefused(f"More than {MAX_ROWS:,} rows. Export a shorter date range or split it.")
+        rows.append([_cell(c) for c in row[:MAX_COLUMNS + 1]])
+    if expected >= 5 and (len(rows) != len(raw_lines) or any(len(r) != expected for r in rows[1:])):
+        alt: List[List[str]] = []
+        for i, ln in enumerate(raw_lines):
+            if i > MAX_ROWS + 20:
+                raise ImportRefused(f"More than {MAX_ROWS:,} rows. Export a shorter date range or split it.")
+            alt.append([_cell(c) for c in _split_sage_csv_line(ln, delim)[:MAX_COLUMNS + 1]])
+        if sum(1 for r in alt if len(r) == expected) > sum(1 for r in rows if len(r) == expected):
+            return alt, True
+    return rows, repaired
+
+
 def _grid(data: bytes, filename: str) -> Tuple[List[List[str]], List[str]]:
     """The file as rows of text, and notes for the person. CSV (comma, tab, semicolon or bar) or an Excel .xlsx; size caps; control characters dropped."""
     if not data or not data.strip():
@@ -270,10 +343,9 @@ def _grid(data: bytes, filename: str) -> Tuple[List[List[str]], List[str]]:
             notes.append("This file mixes two text encodings (some lines UTF-8, some Windows-1252). Each line was read in its own encoding; check accented names, or export it again from Sage.")
         delim = _pick_delimiter(text)
         try:
-            for i, row in enumerate(csv.reader(io.StringIO(text), delimiter=delim)):
-                if i > MAX_ROWS + 20:
-                    raise ImportRefused(f"More than {MAX_ROWS:,} rows. Export a shorter date range or split it.")
-                rows.append([_cell(c) for c in row[:MAX_COLUMNS + 1]])
+            rows, repaired = _read_csv_rows(text, delim)
+            if repaired:
+                notes.append("Some descriptions had unescaped inch marks (\") from Sage 50; they were repaired automatically.")
         except csv.Error as exc:
             raise ImportRefused("The file could not be read as a table: " + str(exc)[:80]) from exc
     rows = [r for r in rows if any(c for c in r)]
@@ -458,6 +530,31 @@ def _key_of(kind: str, v: Dict[str, Any]) -> str:
     return f"{(v.get('vendor_id') or '').strip().upper()}|{v['bill_number']}"
 
 
+def _list_rules(kind: str, values: Dict[str, Any]) -> List[str]:
+    """The rules vendor-add and customer promote use, run on every row of a Sage customers or vendors file: one plain valid address, a customer is not a vendor (name or address) and the other way round,
+    and Allied's own name or address is never a vendor."""
+    from app.services import contact_book, master_vendors
+
+    out: List[str] = []
+    name = str(values.get("customer_name" if kind == "customers" else "vendor_name") or "")
+    email = str(values.get("email") or "").strip()
+    if email and not contact_book.valid_address(email):
+        out.append(f"'{email[:40]}' is not one plain email address: not imported")
+    if kind == "customers":
+        if contact_book.is_vendor_name(name):
+            out.append("this name is already a vendor on the vendor list: not imported as a customer")
+        if email and contact_book.valid_address(email) and contact_book.mailbox(email) in contact_book.vendor_addresses():
+            out.append("this address belongs to a vendor: not imported as a customer")
+    else:
+        if contact_book.is_customer_name(name):
+            out.append("this name is a customer, not a vendor: not imported")
+        if email and contact_book.valid_address(email) and contact_book.mailbox(email) in contact_book.customer_addresses():
+            out.append("this address belongs to a customer: not imported as a vendor")
+        if master_vendors.is_internal({"vendor_name": name, "email": email}):
+            out.append("Allied's own name or address is not a vendor: not imported")
+    return out
+
+
 def parse(data: bytes, filename: str, kind: str = "auto", date_order: Optional[str] = None) -> Dict[str, Any]:
     """The file read and checked, with nothing saved: {kind, mapping, rows: [{row, key, values, problems}]}. Raises ImportRefused for a file that cannot be used."""
     if date_order not in (None, "", "mdy", "dmy"):
@@ -511,14 +608,18 @@ def parse(data: bytes, filename: str, kind: str = "auto", date_order: Optional[s
             problems.append("marked inactive in Sage: not imported")
         if values.get("credit_memo"):
             problems.append("a credit memo, not an invoice or bill: not imported")
+        if values.get("quote"):
+            problems.append("a quote, not an invoice: not imported")
         if values.get("voided"):
             problems.append("voided in Sage: not imported")
+        if kind in ("customers", "vendors"):
+            problems.extend(_list_rules(kind, values))
         if kind in ("open_sales_orders", "open_purchase_orders"):
             if values.get("closed"):
                 values["open_amount"] = "0.00"                         # closed in Sage: kept, but nothing is open on it
             elif "open_amount" not in values and values.get("amount"):
                 values["open_amount"] = values["amount"]
-        for flag_field in ("closed", "inactive", "credit_memo", "voided"):
+        for flag_field in ("closed", "inactive", "credit_memo", "voided", "quote"):
             values.pop(flag_field, None)
         key = ""
         if not problems or all(values.get(f) for f in REQUIRED[kind] if f != "date"):
@@ -534,9 +635,14 @@ def parse(data: bytes, filename: str, kind: str = "auto", date_order: Optional[s
         if key:
             if key in seen:
                 first = next(r for r in rows if r["key"] == key and "extra line" not in " ".join(r["problems"]))
-                if kind != "payments" and not problems and first["values"] == values:
-                    merged += 1                                          # a Sage journal has one row per line: the same invoice again, with the same heading values
-                    continue
+                if kind != "payments" and not problems:
+                    conflict = [k for k in set(values) & set(first["values"]) if values.get(k) and first["values"].get(k) and values.get(k) != first["values"].get(k)]
+                    if not conflict:
+                        for k, v in values.items():
+                            if v and not first["values"].get(k):
+                                first["values"][k] = v
+                        merged += 1                                          # a Sage journal has one row per distribution line: fill in any heading fields blank on row 0 (e.g. SO/Proposal Number)
+                        continue
                 differ = sorted(k for k in set(values) | set(first["values"]) if values.get(k) != first["values"].get(k))
                 problems.append(f"appears twice in the file (first on row {seen[key]})" + (f", with different {', '.join(d.replace('_', ' ') for d in differ[:4])}" if differ and kind != "payments" else ""))
             else:

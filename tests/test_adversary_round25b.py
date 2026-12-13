@@ -10,6 +10,17 @@ from tests.test_adversary_round25 import REAL, R, refused
 ENC = R.replace(":", "%3A")
 
 
+@pytest.fixture(autouse=True)
+def _project_is_not_in_the_temp_folder(request, monkeypatch):
+    """A "file:" URI inside the temporary folder is allowed on purpose. A copy of the project run from the temp folder (a snapshot test run) would put the project's own files there, so the temp folder is
+    pinned to a place the project is never under: the decision then reads the same wherever the tests run."""
+    import tempfile
+
+    if "tmp_path" in request.fixturenames:                       # a test that works inside the real temp folder keeps it
+        return
+    monkeypatch.setattr(tempfile, "tempdir", os.path.join(os.path.abspath(os.sep), "allied_no_such_temp_folder"))
+
+
 @pytest.mark.parametrize("url", [f"sqlite:///FILE:{R}/data/allied_enterprise.db?uri=true", f"sqlite:///File:{R}/data/allied_enterprise.db?uri=TRUE", f"sqlite:///file:{R}/data/allied_enterprise.db?uri=1&mode=rwc",
                                  f"sqlite:///file:///{ENC}/data/allied_enterprise.db?uri=true", f"sqlite:///file://localhost/{R}/data/allied_enterprise.db?uri=true",
                                  f"sqlite:///file:{R}/data/%2E%2E/data/allied_enterprise.db?uri=true", f"sqlite:///file:{R}/data/allied_enterprise.db?mode=ro&immutable=1&uri=true",

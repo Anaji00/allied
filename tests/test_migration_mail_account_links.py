@@ -30,7 +30,7 @@ def _counts(db: Path):
 def test_there_is_a_single_head_and_it_is_the_new_revision():
     tmp = Path(tempfile.mkdtemp(prefix="mig_heads_")) / "t.db"
     out = _alembic(tmp, "heads")
-    assert out.count("(head)") == 1 and NEW in out
+    assert out.count("(head)") == 1 and NEW in _alembic(tmp, "history")                                        # one head, and the mail-link step is in its history (later steps may follow it)
 
 
 def test_upgrade_twice_downgrade_and_upgrade_again_on_a_temporary_database():
@@ -51,7 +51,7 @@ def test_upgrade_twice_downgrade_and_upgrade_again_on_a_temporary_database():
     _alembic(tmp, "upgrade", "head")                                                                                    # twice: a no-op
     up2, _, _ = _counts(tmp)
     assert up2 == up1
-    _alembic(tmp, "downgrade", "-1")
+    _alembic(tmp, "downgrade", PREV)                                                                                    # back to the revision before the mail-link step, whatever steps came after it
     down, cols_down, ic3 = _counts(tmp)
     assert "account_id" not in cols_down and "mail_account_rejections" not in down and ic3 == "ok" and all(down[k] == before[k] for k in before)
     _alembic(tmp, "upgrade", "head")

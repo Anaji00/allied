@@ -38,4 +38,15 @@ def patch(kind: str = KIND, ref: str = Path(..., max_length=80), body: Dict[str,
         v = body.get(k)
         if v is not None and (isinstance(v, bool) or not isinstance(v, (str, int, float))):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"'{k}' must be text.")
-    return _run(records.patch, kind, ref, str(body.get("field") or ""), "" if body.get("text") is None else str(body["text"]), user)
+    version = body.get("version")
+    if version is not None and (isinstance(version, bool) or not isinstance(version, (str, int))):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="'version' must be text.")
+    def go(*a):
+        try:
+            return records.patch(*a)
+        except records.VersionNeeded as exc:
+            raise HTTPException(status_code=428, detail=str(exc))
+        except records.StaleVersion as exc:
+            raise HTTPException(status_code=409, detail=str(exc))
+
+    return _run(go, kind, ref, str(body.get("field") or ""), "" if body.get("text") is None else str(body["text"]), user, None, None if version is None else str(version))

@@ -7,7 +7,7 @@ It reuses what the app already has and invents no second matcher:
   - plants come from the equipment register (the same one the reorder reminders read).
 Prices, margins and vendor cost are for managers and administrators only; everyone else gets null in those fields."""
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional
 
 from app.core.database import SessionLocal
@@ -148,12 +148,12 @@ def _counts():
 
 # --------------------------------------------------------------------------------------------------- detail
 
-def _people(db, row: Dict[str, Any], key: str, quote_rows: List[RfqDB]) -> List[Dict[str, Any]]:
+def _people(db, row: Dict[str, Any], key: str, quote_rows: List[RfqDB], saved: Optional[List[Any]] = None) -> List[Dict[str, Any]]:
     from app.services.contacts import purpose_of
 
     people: Dict[str, Dict[str, Any]] = {}
 
-    def add(name: Any, email: Any, phone: Any, source: str) -> None:
+    def add(name: Any, email: Any, phone: Any, source: str, note: Any = None) -> None:
         e = str(email or "").strip().lower()
         k = e or str(name or "").strip().casefold()
         if not k:
@@ -163,6 +163,8 @@ def _people(db, row: Dict[str, Any], key: str, quote_rows: List[RfqDB]) -> List[
         p["email"] = p["email"] or (e or None)
         p["phone"] = p["phone"] or (str(phone).strip() if phone else None)
         p["purpose"] = p["purpose"] or (purpose_of(e) or None)
+        if note and "quote" in str(note).casefold():
+            p["role"] = "quote contact"                                    # saved on purpose as the person to write to about quotes
         if source not in p["sources"]:
             p["sources"].append(source)
 
@@ -171,13 +173,59 @@ def _people(db, row: Dict[str, Any], key: str, quote_rows: List[RfqDB]) -> List[
         add(None, row["quote_email"], None, "quote contact")
     if row.get("shipping_email"):
         add(None, row["shipping_email"], None, "shipping contact")
-    for c in db.query(VendorContactDB).filter(VendorContactDB.company.isnot(None)).limit(5000):
+    for c in (saved if saved is not None else db.query(VendorContactDB).filter(VendorContactDB.company.isnot(None)).limit(5000)):
         if _canon_key(c.company) == key:
-            add(c.name, c.email, c.phone, "vendor contacts")
+            add(c.name, c.email, c.phone, "vendor contacts", c.notes)
     for r in quote_rows:
         if r.contact_email:
             add(None, r.contact_email, None, "quote request")
     return sorted(people.values(), key=lambda p: ((p["name"] or p["email"] or "").casefold()))
+
+
+def annotate_roles(rows: List[Dict[str, Any]]) -> None:
+    """Give each customer row of the Contacts list the SAME primary_contact, accounts_email, shipping_email and "no quote contact" note the company page shows: one function (contact_roles) over the
+    same people, read fresh from the saved contacts and the quote requests (no cache), so saving a quote contact shows in both at once."""
+    from app.services.contacts import purpose_of
+
+    if not rows:
+        return
+    with SessionLocal() as db:
+        saved = list(db.query(VendorContactDB).filter(VendorContactDB.company.isnot(None)).limit(5000))
+        rfqs_by: Dict[str, List[RfqDB]] = {}
+        for r in db.query(RfqDB).filter(RfqDB.retired_at.is_(None)).all():
+            rfqs_by.setdefault(_canon_key(r.customer), []).append(r)
+        for row in rows:
+            key = _canon_key(row.get("name"))
+            people = _people(db, row, key, rfqs_by.get(key, []), saved)
+            roles = contact_roles(row, people)
+            row.update(primary_contact=roles["primary_contact"], accounts_email=roles["accounts_email"], shipping_email=roles["shipping_email"], people_count=len(people))
+            row["accounts_contact"] = row.get("contact") or ""                                              # the person the master list names (usually accounts), kept apart
+            pc = roles["primary_contact"]
+            row["contact"] = (pc.get("name") or pc.get("email") or "") if pc else ""                      # the Contact column: the quote/sales person first
+            only_accounts = bool(roles["accounts_email"]) and roles["primary_contact"] is None
+            row["quote_contact_note"] = "No quote contact on file: only an accounts address is known." if only_accounts else None
+
+
+def contact_roles(row: Dict[str, Any], people: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """{primary_contact, accounts_email, shipping_email} for a company header. The person to write to about quotes and sales comes first: an explicit quote contact, then an address that
+    is for quotes, then a named person or a quote-request sender; an accounts/billing address is NEVER the primary contact, it is only the invoice contact (accounts_email)."""
+    def pick(p, why):
+        return {"name": p.get("name"), "email": p.get("email"), "phone": p.get("phone"), "why": why} if p else None
+
+    live = [p for p in people if p.get("email") or p.get("name")]
+    not_acct = [p for p in live if p.get("purpose") != "invoices" and p.get("purpose") != "shipping"]
+    quote_email = str(row.get("quote_email") or "").strip().lower()
+    chosen = (pick(next((p for p in not_acct if p.get("role") == "quote contact"), None), "saved as the quote contact")
+              or pick(next((p for p in not_acct if quote_email and p.get("email") == quote_email), None), "the quote contact on file")
+              or pick(next((p for p in not_acct if p.get("purpose") == "quotes"), None), "an address for quotes and sales")
+              or pick(next((p for p in not_acct if p.get("name") and "quote request" in p.get("sources", [])), None), "sent us a quote request")
+              or pick(next((p for p in not_acct if p.get("name")), None), "a named contact")
+              or pick(next((p for p in not_acct if "quote request" in p.get("sources", [])), None), "sent us a quote request")
+              or pick(next(iter(not_acct), None), "the only contact on file"))
+    acct = next((p["email"] for p in live if p.get("purpose") == "invoices" and p.get("email")), None)
+    ship = str(row.get("shipping_email") or "").strip().lower() or next((p["email"] for p in live if p.get("purpose") == "shipping" and p.get("email")), None)
+    return {"primary_contact": chosen, "accounts_email": acct, "shipping_email": ship or None,
+            "primary_contact_note": None if chosen else ("Only an accounts address is on file: add someone to write to about quotes." if acct else "No contact is on file.")}
 
 
 def _plants(customer_ref: str, customer_name: str) -> List[Dict[str, Any]]:
@@ -206,10 +254,15 @@ def detail(account: str, user: Dict[str, Any]) -> Dict[str, Any]:
     out: Dict[str, Any] = {"id": account_id(kind, row["ref"]), "kind": kind, "name": row["name"], "email": row.get("email") or None, "phone": row.get("phone") or None,
                            "last_order_at": row.get("last_order_at"), "open_orders": row.get("open_orders", 0), "people": [], "open_jobs": [], "open_quotes": [], "open_orders_list": [],
                            "open_purchase_orders": [], "open_shipments": [], "plants": [], "can_see_money": _manager(user)}
+    if kind == "customer":
+        from app.services import customer_invoicing
+
+        out.update(customer_invoicing.of_row(row))
     with SessionLocal() as db:
         if kind == "customer":
             quote_rows = [r for r in db.query(RfqDB).filter(RfqDB.retired_at.is_(None)).all() if _canon_key(r.customer) == key]
             out["people"] = _people(db, row, key, quote_rows)
+            out.update(contact_roles(row, out["people"]))
             for j in db.query(JobDB).filter(JobDB.closed_at.is_(None), JobDB.retired_at.is_(None)).order_by(JobDB.id.desc()).all():
                 if _canon_key(j.customer) == key:
                     o = db.query(OrderDB).filter(OrderDB.sales_order_number == j.sales_order_number).first() if j.sales_order_number else None
@@ -316,6 +369,57 @@ def _mail_is_theirs(text: str, emails: List[str], domains: List[str]) -> bool:
     return False
 
 
+def _first_name(email: Any) -> str:
+    local = str(email or "someone").split("@")[0]
+    return local.replace(".", " ").title() or "Someone"
+
+
+NOTE_KINDS = ("call", "note", "meeting")
+NOTE_FEATURE = "account_note"
+MAX_NOTE = 4000
+
+
+def _note_text(text: str, user: Dict[str, Any]) -> str:
+    """The note as this person may read it: a manager sees it whole; anyone else gets amounts and prices taken out."""
+    if _manager(user):
+        return text
+    from app.services import my_day
+
+    return str(my_day._no_money(text))
+
+
+def add_note(account: str, kind: str, text: Any, when: Any, user: Dict[str, Any]) -> Dict[str, Any]:
+    """A typed call, note or meeting on a company's page (staff only). Stored with the company's id, audited, shown in its timeline; nothing is sent to anyone."""
+    from app.core.audit import audit_log
+
+    kind = str(kind or "").strip().lower()
+    if kind not in NOTE_KINDS:
+        raise AccountError(422, "Say what this is: " + ", ".join(NOTE_KINDS) + ".")
+    if not isinstance(text, str) or not text.strip():
+        raise AccountError(422, "Write what happened.")
+    body = text.strip()
+    if len(body) > MAX_NOTE:
+        raise AccountError(422, f"Keep it under {MAX_NOTE:,} characters.")
+    at = datetime.now(timezone.utc)
+    if when not in (None, ""):
+        try:
+            at = datetime.fromisoformat(str(when).replace("Z", "+00:00"))
+        except ValueError:
+            raise AccountError(422, "Give the time as a date or date and time, like 2026-12-05 or 2026-12-05T14:30.") from None
+        at = at if at.tzinfo else at.replace(tzinfo=timezone.utc)
+        if at > datetime.now(timezone.utc) + timedelta(days=1):
+            raise AccountError(422, "A call or meeting that already happened cannot be in the future.")
+    d = detail(account, user)                                    # unknown company: AccountError 404
+    with SessionLocal() as db:
+        row = AiSuggestionDB(feature=NOTE_FEATURE, status="INFO", title=kind, reference=d["id"], provider="manual", needs_review=False,
+                             input={"kind": kind, "text": body, "when": at.isoformat()}, created_at=at, created_by=user.get("email", ""))
+        db.add(row)
+        db.commit()
+        nid = row.id
+    audit_log(action="ACCOUNT_NOTE_ADDED", resource_type="ACCOUNT", resource_id=d["id"][:60], actor_email=user.get("email", ""), actor_role=user.get("role", ""), detail=f"{kind}, {len(body)} characters")
+    return {"id": nid, "account_id": d["id"], "name": d["name"], "kind": kind, "text": _note_text(body, user), "when": at.isoformat(), "by": user.get("email", ""), "message": "Saved to the company timeline. Nothing was sent."}
+
+
 def timeline(account: str, user: Dict[str, Any], limit: int = 50, kinds: str = "", include_maybe: bool = False) -> Dict[str, Any]:
     kind, ref = _split(account)
     d = detail(account, user)
@@ -353,7 +457,8 @@ def timeline(account: str, user: Dict[str, Any], limit: int = 50, kinds: str = "
                 add(row.last_update_at or row.created_at, "shipment", f"Shipment {s['reference'] or s['id']}", str(s["status"] or ""), "/shipments", ref_=str(s["id"]))
             for p in d["plants"]:
                 if p["due_soon"]:
-                    add(None, "reorder", f"{p['due_soon']} part(s) due for replacement at {p['plant']}", f"soonest in {p['soonest_days']} days", f"/accounts/{d['id']}", upcoming=True)
+                    from urllib.parse import quote as _q
+                    add(None, "reorder", f"{p['due_soon']} part(s) due for replacement at {p['plant']}", f"soonest in {p['soonest_days']} days", f"/jobs?q={_q(p['plant'])}", upcoming=True)
         elif kind == "vendor":
             for p in db.query(PurchaseOrderDB).order_by(PurchaseOrderDB.id.desc()).limit(3000):
                 if _canon_key(p.vendor) == key:
@@ -395,6 +500,12 @@ def timeline(account: str, user: Dict[str, Any], limit: int = 50, kinds: str = "
                 if m.message_id not in have and d["id"] in mail_accounts.classify(m.sender, m.sender_name, m.subject, maps)["candidates"]:
                     have.add(m.message_id)
                     add(m.received_at or m.created_at, "email", m.subject or "(no subject)", "maybe this company: a person should confirm", None, ref_=m.message_id)
+        # typed calls, notes and meetings
+        for a in db.query(AiSuggestionDB).filter(AiSuggestionDB.feature == NOTE_FEATURE, AiSuggestionDB.reference == d["id"]).order_by(AiSuggestionDB.id.desc()).limit(500):
+            data = a.input or {}
+            k = str(data.get("kind") or "note")
+            who = _first_name(a.created_by)
+            add(data.get("when") or a.created_at, "call" if k == "call" else "note", f"{who} logged a {k}", _note_text(str(data.get("text") or ""), user)[:200], None, ref_=str(a.id))
         # calls: call summaries whose title or reference names the company
         for a in db.query(AiSuggestionDB).filter(AiSuggestionDB.feature == "call_summary").order_by(AiSuggestionDB.id.desc()).limit(1000):
             if key and (key in _canon_key(a.reference or "") or key in _canon_key(a.title or "")):

@@ -1,5 +1,7 @@
 'use client';
 
+import { FirstDay } from './first-day';
+import { WhatsNew } from './whats-new';
 import Link from 'next/link';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -29,25 +31,25 @@ const TASKS: Task[] = [
   },
   {
     title: 'Start a job',
-    how: 'Open the quote request and press Open the job. Or press New, then Job.',
+    how: 'Open the quote request and press Make the job. Or press New, then Job.',
     href: '/boards?board=jobs',
     words: 'job project new start customer po',
   },
   {
     title: 'Make a sales order or a purchase order',
-    how: 'Press New, then choose Sales order or Purchase order. The app checks the parts first and writes nothing until you confirm.',
+    how: 'Press New, then New order, or open the job and press Make the sales order. Vendor orders are made from the job. The app checks the parts first and writes nothing until you confirm.',
     href: '/orders',
     words: 'order po purchase sales customer vendor',
   },
   {
-    title: 'Approve the vendor’s shop drawing (Gate 1)',
-    how: 'Open the job. In Production gates, a named engineer presses Approve. Nobody else can.',
+    title: 'Approve the vendor’s shop drawing (engineer check 1)',
+    how: 'Open the job. In Engineer checks, a named engineer presses Approve. Nobody else can.',
     href: '/boards?board=jobs',
     words: 'gate approve drawing shop engineer athish',
   },
   {
-    title: 'Approve the measurement photos (Gate 2)',
-    how: 'Open the job. In Production gates, the named engineer approves Gate 2 before the 50% payment and pickup.',
+    title: 'Approve the measurement photos (engineer check 2)',
+    how: 'Open the job. In Engineer checks, the named engineer approves check 2 before the 50% payment and pickup.',
     href: '/boards?board=jobs',
     words: 'gate 2 photos pics measurement approve',
   },
@@ -65,7 +67,7 @@ const TASKS: Task[] = [
   },
   {
     title: 'Compare two drawing versions',
-    how: 'Open Toolkit, Compare drawings. It shows what changed in red and blue.',
+    how: 'Press + New in the top bar, then Compare two drawings. It shows what changed in red and blue.',
     href: '/toolkit?tab=compare',
     words: 'compare drawing revision change',
   },
@@ -83,7 +85,7 @@ const TASKS: Task[] = [
   },
   {
     title: 'See what is late',
-    how: 'Open Boards, then Late or urgent. It lists late orders, stuck jobs and quotes with no answer.',
+    how: 'Open Jobs, then Late or urgent. It lists late orders, stuck jobs and quotes with no answer.',
     href: '/boards?view=late',
     words: 'late overdue urgent behind',
   },
@@ -95,13 +97,13 @@ const TASKS: Task[] = [
   },
   {
     title: 'Find out where an order is',
-    how: 'Open Toolkit, Where is my order? Type the order number.',
+    how: 'Open Today, Where is a customer’s order? Type the order number.',
     href: '/toolkit?tab=status',
     words: 'status where order track',
   },
   {
     title: 'Translate a message',
-    how: 'Open Toolkit, Translate. English, Vietnamese and Chinese.',
+    how: 'Open Admin, Tools, Translate. English, Vietnamese and Chinese.',
     href: '/toolkit?tab=translate',
     words: 'translate vietnamese chinese mandarin',
   },
@@ -135,8 +137,8 @@ const WORDS: [string, string][] = [
   ['Customer PO#', 'The number on the customer’s own order. It ties the vendor orders to one job.'],
   ['RFQ', 'A request for a quote: a customer asking for a price.'],
   [
-    'Engineer check (Gate 1 / Gate 2)',
-    'Two checks by an engineer. Gate 1: the vendor’s shop drawing. Gate 2: the measurement photos. A job cannot move on without them, unless a manager passes it with a written reason.',
+    'Engineer checks (1 and 2)',
+    'Two checks by an engineer. Check 1: the vendor’s shop drawing. Check 2: the measurement photos. A job cannot move on without them, unless a manager passes it with a written reason.',
   ],
   ['Deposit, 50%, 20%', 'The payment parts a vendor is paid in, for example payment 1 of 3. Some vendors want 100% up front.'],
   ['Practice mode', 'Nothing is written into Sage. You download files and import them into Sage yourself.'],
@@ -152,7 +154,7 @@ const WORDS: [string, string][] = [
 
 const PEOPLE: [string, string][] = [
   ['Doug Hamlin', 'Founder and CEO'],
-  ['Athish Singh', 'Solutions engineer. Approves Gate 1 and Gate 2.'],
+  ['Athish Singh', 'Solutions engineer. Approves engineer checks 1 and 2.'],
   ['Karissa M. Rakestraw', 'Office manager, and the sales rep on customer records'],
   ['Engineers', 'Allen Steeves, Erin Smith, Paul Wang, Quan Tran, Shane Flaherty, Shawn Bettencourt, Taras Zhurakovskyi'],
 ];
@@ -200,6 +202,8 @@ export function HelpHome() {
 
   return (
     <div className="grid max-w-4xl gap-6">
+      <FirstDay />
+      <WhatsNew />
       <div className="grid gap-2">
         <p className="text-sm text-muted-foreground">
           Tell us what you want to do. Each answer opens the right screen. Nothing on this page changes anything.
@@ -343,7 +347,7 @@ export function HelpHome() {
         <ul className="mt-1 grid list-disc gap-1 pl-5 text-[13px] text-muted-foreground">
           <li>Problems show on Today, in the list of what is waiting on you.</li>
           <li>Tell a manager what you pressed and what you saw. A photo of the screen helps.</li>
-          <li>Press Ctrl+K to search for anything. On a phone, use the search box at the top.</li>
+          <li>Use the search box at the top to find a customer, job, PO, part or email.</li>
           <li>The language can be changed from your account menu: English, Vietnamese or Chinese.</li>
         </ul>
       </section>

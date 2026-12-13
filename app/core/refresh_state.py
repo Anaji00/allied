@@ -139,7 +139,7 @@ def end_sessions(email: str, exact: bool = False) -> None:
             if row is None:
                 db.add(RefreshStateDB(user_email=email, latest_jti=None, latest_exp=None, revoked_before=cut, updated_at=time.time()))
             else:
-                row.revoked_before, row.prev_jti, row.updated_at = cut, None, time.time()
+                row.revoked_before, row.prev_jti, row.latest_jti, row.latest_exp, row.updated_at = cut, None, None, None, time.time()
             db.commit()
     except SQLAlchemyError as exc:
         logger.info(f"Sessions not ended ({type(exc).__name__})")

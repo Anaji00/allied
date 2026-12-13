@@ -201,3 +201,37 @@ def test_weight_and_a_typed_freight_come_back_in_the_get_and_survive_an_item_edi
     clear = [{**i, "freight_override": None} for i in after["items"]]
     assert client.put(f"/api/v1/quote-sheets/{sid}", json={"items": clear}, headers=H("OPERATOR")).status_code == 200
     assert client.get(f"/api/v1/quote-sheets/{sid}", headers=H("MANAGER")).json()["items"][0]["freight_override"] is None
+
+
+# ---- PATCH one item (versioned)
+def test_one_item_can_be_changed_with_a_version_and_the_prices_follow(client):
+    made = _make(client)
+    sid, ver = made["id"], made["version"]
+    url = f"/api/v1/quote-sheets/{sid}/items/1"
+    assert client.patch(url, json={"weight": "60"}, headers=H("MANAGER")).status_code == 428                         # no version
+    ok = client.patch(url, json={"version": ver, "weight": "60", "freight_override": "250", "freight_note": "forwarder quote"}, headers=H("MANAGER"))
+    assert ok.status_code == 200 and ok.json()["items"][0]["freight_override"] == "250" and ok.json()["version"] != ver
+    assert client.patch(url, json={"version": ver, "weight": "70"}, headers=H("MANAGER")).status_code == 409           # the old version is stale
+    assert client.patch(f"/api/v1/quote-sheets/{sid}/items/9", json={"version": ok.json()["version"], "weight": "1"}, headers=H("MANAGER")).status_code == 404
+    assert client.patch(url, json={"version": ok.json()["version"], "picks": {}}, headers=H("MANAGER")).status_code == 422   # only the listed fields
+    assert client.patch(url, json={"version": ok.json()["version"]}, headers=H("MANAGER")).status_code == 422
+
+
+def test_a_person_who_cannot_see_costs_cannot_change_a_cost_figure_and_the_scrub_still_applies(client):
+    made = _make(client)
+    url = f"/api/v1/quote-sheets/{made['id']}/items/2"
+    assert client.patch(url, json={"version": made["version"], "unit_cost": "1"}, headers=H("OPERATOR")).status_code == 403
+    r = client.patch(url, json={"version": made["version"], "description": "Bracket from NIBROCK for $40"}, headers=H("MANAGER"))
+    assert r.status_code == 422                                                                                       # a vendor name or a cost never reaches a customer-facing description
+    ok = client.patch(url, json={"version": made["version"], "quantity": "5"}, headers=H("OPERATOR"))
+    assert ok.status_code == 200 and ok.json()["items"][1]["quantity"] in ("5", 5)
+
+
+def test_a_markup_is_chosen_only_by_an_approver_with_the_floors_and_the_sheet_freezes_once_approved(client):
+    made = _make(client)
+    url = f"/api/v1/quote-sheets/{made['id']}/items/1"
+    assert client.patch(url, json={"version": made["version"], "markup": {"multiplier": "2.0"}}, headers=H("MANAGER")).status_code == 403
+    ok = client.patch(url, json={"version": made["version"], "markup": {"multiplier": "2.0"}}, headers=H("OPERATOR", APPROVER))
+    assert ok.status_code == 200 and ok.json()["items"][0]["picked"] == "2.0"
+    low = client.patch(url, json={"version": ok.json()["version"], "markup": {"multiplier": "2.0", "price": "1", "note": "a long enough reason"}}, headers=H("OPERATOR", APPROVER))
+    assert low.status_code == 422 and "below" in low.json()["detail"].lower()                                         # below cost: only an administrator, with a reason

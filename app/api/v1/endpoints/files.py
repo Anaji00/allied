@@ -5,6 +5,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import Body, APIRouter, Depends, File, Form, HTTPException, Path, Query, UploadFile, status
 from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
 
 from app.config import settings
 from app.core.security import require_operator, require_viewer
@@ -78,3 +79,38 @@ def mark_design(file_id: int, body: Dict[str, Any] = Body(...), user: dict = Dep
         return files.set_design(file_id, bool(body.get("design")), user)
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+
+
+class ClassifyBody(BaseModel):
+    file_id: Optional[int] = None
+    filename: str = ""
+    content_type: str = ""
+    text: str = Field("", max_length=20000, description="optional: a few lines from the file; improves the guess")
+
+
+@router.post("/classify", summary="A DRAFT kind for a file (drawing, po, invoice, delivery_paper, photo, other) with confidence and why. Rules first; nothing is filed or shown to anyone")
+def classify_file(body: ClassifyBody, user: dict = Depends(require_operator)) -> Dict[str, Any]:
+    from app.services import file_classifier
+
+    try:
+        return file_classifier.draft(user, body.file_id, body.filename, body.content_type, body.text)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
+class ClassifyConfirm(BaseModel):
+    kind: str
+
+
+@router.post("/classify/{sid}/confirm", summary="A person confirms or corrects the kind. Records the kind only; never files it")
+def confirm_classification(sid: int, body: ClassifyConfirm, user: dict = Depends(require_operator)) -> Dict[str, Any]:
+    from app.services import file_classifier
+
+    try:
+        return file_classifier.confirm(sid, body.kind, user)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))

@@ -3,7 +3,9 @@
 import { useSyncExternalStore } from 'react';
 import { usePathname } from 'next/navigation';
 import { X } from 'lucide-react';
+import { T } from '@/components/t';
 import { useAuth } from '@/context/AuthContext';
+import { translate, useLanguage } from '@/lib/language';
 import { pageFor } from '@/lib/nav';
 
 const KEY = 'allied.hints.dismissed';
@@ -38,6 +40,7 @@ function dismiss(id: string) {
 export function PageHint() {
   const pathname = usePathname();
   const { employeeEmail } = useAuth();
+  const { language } = useLanguage();
   const page = pageFor(pathname);
   const id = `${employeeEmail || 'anyone'}|${pathname.split('/').slice(0, 3).join('/')}`;
   const closed = useSyncExternalStore(
@@ -46,14 +49,17 @@ export function PageHint() {
     () => true,
   );
   if (closed || !page.description) return null;
+  // On desktop the title and crisp subtitle live in the top bar; keep PageHint only for narrow mobile screens.
   return (
-    <p className="mb-4 flex items-start gap-2 text-sm text-muted-foreground 2xl:hidden">
-      <span className="min-w-0 flex-1">{page.description}</span>
+    <p className="mb-3 flex items-start gap-2 text-xs text-muted-foreground sm:hidden">
+      <span className="min-w-0 flex-1">
+        <T>{page.description}</T>
+      </span>
       <button
         type="button"
         onClick={() => dismiss(id)}
-        aria-label="Hide this note"
-        title="Hide this note"
+        aria-label={translate('Hide this note', language)}
+        title={translate('Hide this note', language)}
         className="grid size-6 shrink-0 place-items-center rounded-md hover:bg-muted hover:text-foreground"
       >
         <X className="size-3.5" />

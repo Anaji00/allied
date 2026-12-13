@@ -18,7 +18,7 @@ export function PhoneTabBar() {
   const { openMobile, setOpenMobile } = useSidebar();
   const { language } = useLanguage();
   // Same queries as the sidebar badge, so the count costs no extra requests.
-  const { count: waitingCount, critical } = useNeedAction();
+  const { count: waitingCount, critical, notReady } = useNeedAction();
   const onTab = PHONE_TABS.some((item) => isActive(item.href, pathname));
 
   return (
@@ -40,16 +40,16 @@ export function PhoneTabBar() {
                 <item.icon />
               </span>
               <span className="truncate">{navLabel(item.href, item.label, language)}</span>
-              {item.href === '/inbox' && waitingCount > 0 && (
+              {item.href === '/inbox' && (waitingCount > 0 || notReady) && (
                 <span
                   className={cn(
                     'absolute top-1.5 left-1/2 ml-2 min-w-5 rounded-full px-1 text-center text-xs leading-5 font-semibold tabular-nums',
                     critical ? 'bg-bad text-white' : 'bg-foreground text-background',
                   )}
                   role="img"
-                  aria-label={`${waitingCount} waiting`}
+                  aria-label={notReady ? 'Counting' : `${waitingCount} waiting`}
                 >
-                  {waitingCount > 99 ? '99+' : waitingCount}
+                  {notReady ? '…' : waitingCount > 99 ? '99+' : waitingCount}
                 </span>
               )}
             </Link>

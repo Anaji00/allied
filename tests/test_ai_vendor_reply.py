@@ -74,7 +74,7 @@ def test_unknown_order_unknown_kind_and_missing_address_are_plain_errors(client)
     assert client.post("/api/v1/ai/vendor-reply-draft", json={"vendor_job_id": jid, "kind": "bribe"}, headers=H()).status_code == 422
     nov = _job(vendor="Nobody Known Ltd")
     r = client.post("/api/v1/ai/vendor-reply-draft", json={"vendor_job_id": nov, "kind": "new_date"}, headers=H())
-    assert r.status_code == 422 and "email address" in r.json()["detail"]
+    assert r.status_code == 200 and r.json()["needs_address"] is True and r.json()["drafted"] is False      # a missing address is a flag the screen answers with an address box, not an error
 
 
 @pytest.mark.parametrize("question", ["What about the $48,000 on SO 12889?", "37.5% margin ok on 1,234.56 USD?", "Customer PO 45009 total 12k", "send to a@b.com", "is it Net 30?"])
@@ -92,7 +92,7 @@ def test_the_guard_refusing_a_draft_is_a_plain_422_not_a_500(client, monkeypatch
         raise ValueError("This email to a vendor names the customer. Take the name out.")
 
     monkeypatch.setattr(agent, "_propose", refuse)
-    jid = _job()
+    jid = _job(po="9283")                                                                  # its own PO number: an earlier test's waiting draft for PO 9282 is not this order's
     r = client.post("/api/v1/ai/vendor-reply-draft", json={"vendor_job_id": jid, "kind": "photos"}, headers=H())
     assert r.status_code == 422 and "names the customer" in r.json()["detail"]
 
@@ -109,3 +109,18 @@ def test_a_huge_reply_paste_is_read_only_as_far_as_the_cap_and_the_pattern_is_bo
 def test_a_viewer_cannot_draft(client):
     jid = _job()
     assert client.post("/api/v1/ai/vendor-reply-draft", json={"vendor_job_id": jid, "kind": "photos"}, headers=H("VIEWER")).status_code == 403
+
+
+def test_a_close_vendor_name_in_the_list_comes_back_as_a_one_call_action(client, monkeypatch):
+    from app.services import master_vendors
+
+    monkeypatch.setattr(master_vendors, "suggest", lambda name, limit=5: [{"vendor_id": "V-9", "vendor_name": "Nibrock, Inc.", "email": "dparker@nibrock-inc.test", "reason": "same first word"}])
+    jid = _job(vendor="Zzqx Fabrication Unlisted", po="9284")
+    got = client.post("/api/v1/ai/vendor-reply-draft", json={"vendor_job_id": jid, "kind": "new_date"}, headers=H()).json()
+    assert got["needs_address"] is True
+    use = got["use_actions"][0]
+    assert use["label"] == "Use dparker@nibrock-inc.test (Nibrock, Inc.)" and use["method"] == "POST" and use["body"]["use_vendor_id"] == "V-9"
+    done = client.post(use["path"], json=use["body"], headers=H()).json()
+    assert done["drafted"] is True and "dparker@nibrock-inc.test" in str(done["to"])
+    bad = client.post("/api/v1/ai/vendor-reply-draft", json={"vendor_job_id": _job(vendor="Zzqx Fabrication Unlisted", po="9285"), "kind": "new_date", "use_vendor_id": "V-other"}, headers=H())
+    assert bad.status_code == 422

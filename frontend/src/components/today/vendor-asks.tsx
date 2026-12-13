@@ -1,5 +1,6 @@
 'use client';
 
+import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { toast } from 'sonner';
@@ -11,6 +12,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { useAuth } from '@/context/AuthContext';
 import { authFetch } from '@/lib/api';
 import { day } from '@/lib/format';
+import { T } from '@/components/t';
 
 type Ask = {
   vendor_job_id: number;
@@ -30,6 +32,7 @@ export function VendorAsks() {
   const { hasRole } = useAuth();
   const [replying, setReplying] = useState<Ask | null>(null);
   const [text, setText] = useState('');
+  const router = useRouter();
   const q = useQuery({
     queryKey: ['follow-ups', 'vendor-asks'],
     enabled: hasRole('OPERATOR'),
@@ -47,11 +50,19 @@ export function VendorAsks() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ vendor_job_id: a.vendor_job_id, kind: 'needs_info', question: text.trim() }),
       });
-      const body = (await res.json().catch(() => null)) as { detail?: unknown } | null;
+      const body = (await res.json().catch(() => null)) as { detail?: unknown; already_waiting?: boolean; message?: string } | null;
       if (!res.ok) throw new Error(typeof body?.detail === 'string' ? body.detail : `That didn’t work (${res.status}).`);
       return body;
     },
-    onSuccess: () => {
+    onSuccess: (r) => {
+      if (r?.already_waiting) {
+        toast.info('A draft to this vendor is already waiting', {
+          description: r.message,
+          action: { label: 'Review it', onClick: () => router.push('/secretary/mail?tab=drafts') },
+        });
+        setReplying(null);
+        return;
+      }
       toast.success('Reply drafted', { description: 'It is in Email, waiting for your OK. Nothing was sent.' });
       setReplying(null);
       void q.refetch();
@@ -83,7 +94,7 @@ export function VendorAsks() {
                   setText(a.question ?? '');
                 }}
               >
-                Draft a reply
+                <T>Draft a reply</T>
               </Button>
             </div>
             {a.question && <p>{a.question}</p>}
@@ -117,7 +128,7 @@ export function VendorAsks() {
             </Field>
             <DialogFooter>
               <Button variant="ghost" onClick={() => setReplying(null)}>
-                Cancel
+                <T>Cancel</T>
               </Button>
               <Button disabled={!text.trim() || make.isPending} onClick={() => make.mutate(replying)}>
                 {make.isPending && <Loader2 className="animate-spin" />} Make the draft

@@ -39,5 +39,10 @@ def send_nudge(body: NudgeIn, user: dict = Depends(require_operator)) -> Dict[st
 @router.get("", summary="Recent nudges: your own, or everyone's for an admin")
 def nudge_history(limit: int = Query(100, ge=1, le=500), user: dict = Depends(require_operator)) -> Dict[str, Any]:
     if not nudges.may_send(user):
+        if str(user.get("role") or "").upper() == "MANAGER":                   # a manager sees the Admin page: say who can send, show nothing of anyone's history
+            from app.services import staff_names
+
+            who = [staff_names.name_of(e) for e in nudges.senders()] + ["administrators"]
+            return {"can_send": False, "senders_set": bool(nudges.senders()), "who_can": who, "history": []}
         raise HTTPException(status_code=403, detail="Only the people named to send nudges, and admins, can see this.")
-    return {"can_send": True, "senders_set": bool(nudges.senders()), "history": nudges.history(user, limit)}
+    return {"can_send": True, "who_can": [], "senders_set": bool(nudges.senders()), "history": nudges.history(user, limit)}

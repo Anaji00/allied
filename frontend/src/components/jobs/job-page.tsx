@@ -1,10 +1,17 @@
 'use client';
 
+import { Fragment } from 'react';
+import { JobChecklist } from './job-checklist';
+import { MarkSentButton, SendPoButton } from './po-send';
+import { useLocalFlag } from '@/hooks/use-local-flag';
+import { CompanyLink } from '@/components/data/company-link';
 import { ask } from '@/lib/ask';
+import { rememberRecent } from '@/lib/recent';
+import { markStep } from '@/lib/firstday';
 import { authFetch } from '@/lib/api';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { ArrowLeft, Check, Loader2 } from 'lucide-react';
@@ -29,15 +36,17 @@ import { RedactionPanel } from './redaction-panel';
 import { AutomationLog } from './automation-log';
 import { PacketRead } from './packet-read';
 import { PrepDialog } from './prep-dialog';
-import { STAGES, downloadBlob, jobsCall, stageLabel, type Job } from './job-types';
+import { STAGES, downloadBlob, isStale, jobsCall, stageLabel, type Job } from './job-types';
 import { AddJobShipment } from './add-shipment';
 import { JobPacket } from './job-packet';
 import { VendorQuoteButton } from './vendor-quote';
 import { PurchaseOrders } from './po-card';
 import { QuoteSheetCard } from './quote-sheet';
 import { OrderJourney } from './order-journey';
+import { SoInfoSheetButton } from './so-info-sheet';
 import { ThreadSummary } from './thread-summary';
 import { AskVendorsForPrice } from './ask-vendors';
+import { JobStory } from './job-story';
 import { SeenBefore } from './seen-before';
 import { ResearchCard, SalesOrderCard } from './sales-research';
 
@@ -70,43 +79,108 @@ function Card({ title, children, empty }: { title: string; children?: React.Reac
   );
 }
 
-/** Where the job is, left to right: finished steps are filled, the current one is marked. */
+const PHASES: [string, number, number][] = [
+  ['Quote', 0, 5],
+  ['Order', 6, 8],
+  ['Shipped', 9, 9],
+  ['Closed', 10, 10],
+];
+
+/** An approved purchase order that has not really gone to the vendor yet. The job must not read as if the vendor has it. */
+function poWaiting(job: Job) {
+  const pos = job.purchase_orders ?? [];
+  return pos.some((p) => p.status === 'APPROVED') && !pos.some((p) => p.status === 'SENT' || p.status === 'ACKNOWLEDGED');
+}
+
+/** Four phases first, with the step the job is on named; one tap shows all eleven steps. */
 function StageBar({ job }: { job: Job }) {
+  const [all, setAll] = useLocalFlag('allied.job.allSteps');
+  const at = Math.max(
+    0,
+    STAGES.findIndex(([k]) => k === job.stage),
+  );
+  return (
+    <div className="grid gap-2">
+      <ol className="grid grid-cols-4 gap-1.5" aria-label="Phases of the job">
+        {PHASES.map(([label, from, to]) => {
+          const done = at > to;
+          const current = at >= from && at <= to;
+          return (
+            <li
+              key={label}
+              aria-current={current ? 'step' : undefined}
+              className={cn(
+                'grid rounded-lg border px-2.5 py-2 text-xs',
+                done && 'border-transparent bg-ok-soft text-ok',
+                current && 'border-foreground font-medium text-foreground shadow-sm',
+                !done && !current && 'text-muted-foreground',
+              )}
+            >
+              <span>
+                {done ? '✓ ' : ''}
+                {label}
+              </span>
+              {current && (
+                <span className="text-xs font-normal text-muted-foreground">
+                  {job.stage === 'PO_ISSUED' && poWaiting(job) ? 'Waiting to send the purchase order' : stageLabel(job.stage)}
+                </span>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+      <button
+        type="button"
+        aria-expanded={all}
+        onClick={() => setAll(!all)}
+        className="justify-self-start text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground"
+      >
+        {all ? 'Hide the steps' : 'Show every step'}
+      </button>
+      {all && <StageSteps job={job} />}
+    </div>
+  );
+}
+
+/** Every step, left to right: finished steps are filled, the current one is marked. */
+function StageSteps({ job }: { job: Job }) {
   const done = new Set(job.done ?? []);
   const at = STAGES.findIndex(([k]) => k === job.stage);
   const history = new Map((job.stages ?? []).map((s) => [s.stage, s]));
   return (
-    <ol className="grid grid-cols-2 gap-1.5 sm:grid-cols-4 lg:grid-cols-6" aria-label="Stages of the job">
+    <ol className="flex gap-1.5 overflow-x-auto sm:grid sm:grid-cols-4 lg:grid-cols-6" aria-label="Stages of the job">
       {STAGES.map(([key, label], i) => {
         const current = job.stage === key;
         const finished = done.has(key);
         // A step the job moved past without it being recorded: shown dashed, not as unfinished work.
         const info = history.get(key);
-        const skipped = !finished && !current && at > i && !info?.done;
+        const unsent = key === 'PO_ISSUED' && poWaiting(job);
+        const skipped = info?.skipped || (!finished && !current && at > i && !info?.done);
         return (
           <li
             key={key}
             aria-current={current ? 'step' : undefined}
             className={cn(
-              'flex items-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs',
-              (finished || info?.done) && 'border-transparent bg-ok-soft text-ok',
+              'flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs max-sm:min-w-36 sm:shrink',
+              (finished || info?.done) && !unsent && 'border-transparent bg-ok-soft text-ok',
+              unsent && 'border-warn text-warn',
               info?.blocked_reason && 'border-warn',
               current && 'border-foreground bg-card font-medium text-foreground shadow-sm',
               !finished && !current && 'text-muted-foreground',
               skipped && 'border-dashed',
             )}
           >
-            {finished || info?.done ? (
+            {(finished || info?.done) && !unsent ? (
               <Check className="size-3.5 shrink-0" aria-hidden="true" />
             ) : (
               <span className={cn('size-2 shrink-0 rounded-full', current ? 'bg-foreground' : 'bg-border')} aria-hidden="true" />
             )}
             <span className="grid min-w-0">
-              <span>{label}</span>
+              <span>{unsent ? 'Approved: waiting to send' : label}</span>
               {info?.entered_at && <span className="text-xs font-normal text-muted-foreground">{day(info.entered_at)}</span>}
               {info?.blocked_reason && <span className="text-xs font-normal text-warn">{info.blocked_reason}</span>}
             </span>
-            {skipped && <span className="sr-only"> (skipped)</span>}
+            {skipped && <span className="text-xs font-normal">(skipped)</span>}
           </li>
         );
       })}
@@ -121,13 +195,25 @@ export function JobPage() {
   const client = useQueryClient();
   const id = decodeURIComponent(String(ref ?? ''));
   const q = useQuery({ queryKey: ['jobs', id], queryFn: () => jobsCall<Job>(`/${encodeURIComponent(id)}`), retry: false });
+  const openedRef = q.data?.ref;
+  const openedTitle = q.data?.title;
+  useEffect(() => {
+    if (openedRef) markStep('job');
+    if (openedRef) rememberRecent({ label: openedTitle || openedRef, href: `/jobs/${encodeURIComponent(openedRef)}`, kind: 'Job' });
+  }, [openedRef, openedTitle]);
   const approve = useMutation({
-    mutationFn: () => jobsCall<Job>(`/${encodeURIComponent(id)}/design/approve`, 'POST'),
+    mutationFn: () =>
+      jobsCall<Job>(`/${encodeURIComponent(id)}/design/approve`, 'POST', q.data?.version != null ? { version: q.data.version } : undefined),
     onSuccess: () => {
       toast.success('Design approved. Purchase orders for this job can now go out.');
       void client.invalidateQueries({ queryKey: ['jobs'] });
     },
-    onError: (e) => toast.error('The design wasn’t approved', { description: e.message }),
+    onError: (e) => {
+      if (isStale(e)) void client.invalidateQueries({ queryKey: ['jobs'] });
+      toast.error(isStale(e) ? 'Someone changed this job' : 'The design wasn’t approved', {
+        description: isStale(e) ? 'It has been reloaded. Look it over and try again.' : e.message,
+      });
+    },
   });
 
   const doAction = useMutation({
@@ -146,25 +232,64 @@ export function JobPage() {
       toast.success('Done');
       void client.invalidateQueries({ queryKey: ['jobs'] });
     },
-    onError: (e) => toast.error('That didn’t work', { description: e.message }),
+    onError: (e) => {
+      if (isStale(e)) void client.invalidateQueries({ queryKey: ['jobs'] });
+      toast.error(isStale(e) ? 'Someone changed this job' : 'That didn’t work', {
+        description: isStale(e) ? 'It has been reloaded. Look it over and try again.' : e.message,
+      });
+    },
   });
   const [comparing, setComparing] = useState(false);
   const [prepping, setPrepping] = useState(false);
   const [noting, setNoting] = useState(false);
   const [packet, setPacket] = useState(false);
   const [showOverseas, setShowOverseas] = useState(false);
-  const [section, setSection] = useState<'overview' | 'engineering' | 'purchasing' | 'shipping'>('overview');
+  type Section = 'overview' | 'engineering' | 'purchasing' | 'shipping';
+  // A link such as /jobs/<ref>?tab=pricing opens that section; a section the person picks by hand wins until the link changes.
+  const tabParam = useSearchParams().get('tab');
+  const fromLink = (
+    {
+      overview: 'overview',
+      engineering: 'engineering',
+      files: 'engineering',
+      purchasing: 'purchasing',
+      pricing: 'purchasing',
+      costs: 'purchasing',
+      shipping: 'shipping',
+      docs: 'shipping',
+    } as Record<string, Section>
+  )[tabParam ?? ''];
+  const [picked, setPicked] = useState<{ from: string | null; to: Section } | null>(null);
+  const section: Section = picked && picked.from === tabParam ? picked.to : (fromLink ?? 'overview');
+  const setSection = (to: Section) => setPicked({ from: tabParam, to });
+  // A button inside a card (e.g. "Record the deposit payment") can ask the page to open another section and scroll to a box in it.
+  useEffect(() => {
+    const open = (e: Event) => {
+      const { section: to, target } = (e as CustomEvent<{ section: typeof section; target?: string }>).detail ?? {};
+      if (!to) return;
+      setPicked({ from: tabParam, to });
+      window.setTimeout(() => document.getElementById(target ?? '')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 150);
+    };
+    window.addEventListener('allied:job-section', open);
+    return () => window.removeEventListener('allied:job-section', open);
+  }, [tabParam]);
   if (q.isPending) return <RowsSkeleton rows={6} />;
   if (q.isError) return <ErrorState error={q.error} onRetry={() => void q.refetch()} />;
   const job = q.data;
-  if (!job) return <EmptyState title="Job not found">It may not exist, or jobs aren’t switched on yet.</EmptyState>;
+  if (!job)
+    return (
+      <EmptyState title="Job not found">
+        It may have been removed, or the link is wrong. Go back to the Jobs list and pick it there.
+      </EmptyState>
+    );
 
+  const pos = job.purchase_orders ?? [];
   const approved = Boolean(job.design?.approved_at);
   /**
    * The first thing to do on this job, as one button. A step the server gives a ready-made action for is done right here; the ones
    * that need a form or a choice take you to the box that has it.
    */
-  const NextButton = ({ step }: { step: NonNullable<Job['next_steps']>[number] }) => {
+  const nextButton = (step: NonNullable<Job['next_steps']>[number]) => {
     const go = (to: typeof section) => (
       <Button
         size="sm"
@@ -176,6 +301,14 @@ export function JobPage() {
         {to === 'purchasing' ? 'Open the purchase orders' : to === 'shipping' ? 'Open shipping' : 'Open it'}
       </Button>
     );
+    if (step.locked_reason) return <span className="text-xs text-muted-foreground">{step.locked_reason}</span>;
+    // Sending needs a look at the email first, so these two go through their own steps and not the one-press action.
+    const poId = /purchase-orders\/(\d+)\//.exec(step.action?.path ?? '')?.[1];
+    if (poId && step.key === 'send_po') {
+      const vendor = pos.find((p) => String(p.id) === poId)?.vendor ?? 'the vendor';
+      return <SendPoButton poId={poId} vendor={vendor} onDone={() => void q.refetch()} />;
+    }
+    if (poId && step.key === 'mark_po_sent') return <MarkSentButton poId={poId} onDone={() => void q.refetch()} />;
     if (step.action) {
       const a = step.action;
       return (
@@ -209,10 +342,15 @@ export function JobPage() {
     if (step.key === 'ship') return go('shipping');
     return null;
   };
-  const pos = job.purchase_orders ?? [];
   const drafts = job.drafts ?? [];
   const ships = job.shipments ?? [];
+  const shipOptions = ships
+    .filter((s) => Number.isFinite(Number(s.id)))
+    .map((s) => ({ id: Number(s.id), label: String(pick(s, ['reference', 'container', 'booking', 'tracking']) || `Shipment ${s.id}`) }));
   const isDomestic = job.fulfilment_path === 'US_OFFICE_PARCEL' || job.fulfilment_path === 'US_MOUNTAIN_MOVERS';
+  // Asking vendors for a price is for the quote stages; once the customer has ordered it only gets in the way.
+  const hasChecklist = (job.checklist?.length ?? 0) > 0;
+  const beforeOrder = ['RFQ', 'RESEARCH', 'ENGINEERING', 'DESIGN_APPROVED', 'VENDOR_QUOTE', 'CUSTOMER_QUOTED'].includes(job.stage);
   const showGatesAndPayments = !isDomestic || showOverseas;
 
   return (
@@ -224,11 +362,20 @@ export function JobPage() {
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <h2 className="text-xl font-semibold tracking-tight">{job.title}</h2>
           <span className="font-mono text-xs text-muted-foreground">{job.ref}</span>
-          <ToneBadge tone="info">{stageLabel(job.stage)}</ToneBadge>
+          <ToneBadge tone={job.stage === 'PO_ISSUED' && poWaiting(job) ? 'warn' : 'info'}>
+            {job.stage === 'PO_ISSUED'
+              ? (job.po_chip ?? (poWaiting(job) ? 'Waiting to send' : stageLabel(job.stage)))
+              : stageLabel(job.stage)}
+          </ToneBadge>
           {job.fulfilment_path && <ToneBadge tone="neutral">{PATH_LABEL[job.fulfilment_path] ?? words(job.fulfilment_path)}</ToneBadge>}
+          {hasRole('OPERATOR') && (
+            <span className="ml-auto">
+              <SoInfoSheetButton job={job} />
+            </span>
+          )}
         </div>
         <p className="text-sm text-muted-foreground">
-          {job.customer || 'Customer not named'}
+          {job.customer ? <CompanyLink name={job.customer} /> : 'Customer not named'}
           {job.sales_order?.customer_reference || job.customer_reference
             ? ` · their reference ${job.sales_order?.customer_reference || job.customer_reference}`
             : ''}
@@ -274,6 +421,8 @@ export function JobPage() {
       {prepping && <PrepDialog kind="job" refId={job.ref} onClose={() => setPrepping(false)} />}
 
       <StageBar job={job} />
+      <OrderJourney job={job} />
+      {job.waiting_line && <p className="text-[13px] text-muted-foreground">{job.waiting_line}</p>}
 
       {(job.checks?.length ?? 0) > 0 && (
         <ul className="grid gap-1.5" aria-label="Checks">
@@ -291,7 +440,25 @@ export function JobPage() {
         </ul>
       )}
 
-      {(job.next_steps?.length ?? 0) > 0 && (
+      <JobChecklist
+        job={job}
+        stepExtras={
+          beforeOrder
+            ? {
+                ask_vendors: <AskVendorsForPrice job={job} primary={job.next_steps?.[0]?.key === 'ask_vendor'} />,
+                vendor_prices: <VendorQuoteButton job={job} />,
+              }
+            : undefined
+        }
+      />
+      {hasChecklist && job.next_steps?.[0] && job.next_steps[0].key !== 'ask_vendor' && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border bg-card px-3 py-2 text-[13px]" aria-label="What now">
+          <span className="font-medium">What now</span>
+          <span>{job.next_steps[0].text}</span>
+          <span className="ml-auto">{nextButton(job.next_steps[0])}</span>
+        </div>
+      )}
+      {!hasChecklist && (job.next_steps?.length ?? 0) > 0 && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border bg-card px-3 py-2 text-[13px]" aria-label="What now">
           <span className="font-medium">What now</span>
           <ul className="flex flex-wrap gap-x-4 gap-y-1">
@@ -302,20 +469,24 @@ export function JobPage() {
             ))}
           </ul>
           <span className="ml-auto flex flex-wrap items-center gap-2">
-            {job.next_steps!.slice(0, 1).map((s) => (
-              <NextButton key={s.key} step={s} />
-            ))}
-            {job.next_steps!.some((s) => s.key === 'ask_vendor') && <VendorQuoteButton job={job} />}
-            <AskVendorsForPrice job={job} />
+            {job.next_steps![0]?.key === 'ask_vendor' ? (
+              <>
+                <AskVendorsForPrice job={job} primary />
+                <VendorQuoteButton job={job} />
+              </>
+            ) : (
+              <>
+                {job.next_steps!.slice(0, 1).map((s) => (
+                  <Fragment key={s.key}>{nextButton(s)}</Fragment>
+                ))}
+                {beforeOrder && <AskVendorsForPrice job={job} />}
+              </>
+            )}
           </span>
         </div>
       )}
 
-      {(job.next_steps?.length ?? 0) === 0 && (
-        <div>
-          <AskVendorsForPrice job={job} />
-        </div>
-      )}
+      {!hasChecklist && (job.next_steps?.length ?? 0) === 0 && <div>{beforeOrder && <AskVendorsForPrice job={job} />}</div>}
 
       <SectionTabs
         label="Job sections"
@@ -332,6 +503,7 @@ export function JobPage() {
       {section === 'overview' && (
         <>
           <RecordFields kind="job" refId={job.ref} title="Details (click to change)" />
+          <JobStory job={job} />
           <GoTo
             links={[
               {
@@ -345,7 +517,14 @@ export function JobPage() {
             ]}
           />
           <div className="grid gap-4 lg:grid-cols-2">
-            <Card title="Waiting on" empty="Nothing is waiting right now.">
+            <Card
+              title="Waiting on"
+              empty={
+                (job.purchase_orders ?? []).some((p) => String(p.status ?? '').toUpperCase() !== 'DRAFT')
+                  ? 'No approvals or replies are waiting. See "Where each vendor order stands" above for the next step.'
+                  : 'Nothing is waiting right now.'
+              }
+            >
               {(job.waiting?.length ?? 0) > 0 ? (
                 <ul className="grid gap-2 text-[13px]">
                   {job.waiting!.map((w, i) => (
@@ -363,7 +542,20 @@ export function JobPage() {
                 </ul>
               ) : undefined}
             </Card>
-            <OrderJourney job={job} />
+            {(job.making ?? []).some((m) => m.sentence) && (
+              <Card title="Being made">
+                <ul className="grid gap-1 text-[13px]">
+                  {job
+                    .making!.filter((m) => m.sentence)
+                    .map((m, i) => (
+                      <li key={i}>
+                        <span className="font-medium">{m.vendor ?? 'Vendor'}</span>
+                        {m.po_number ? ` · PO ${m.po_number}` : ''}: {m.sentence}
+                      </li>
+                    ))}
+                </ul>
+              </Card>
+            )}
             <ThreadSummary job={job} />
             <Card title="Drafts & waiting changes" empty="No drafts or waiting changes yet.">
               {drafts.length > 0 ? (
@@ -391,12 +583,18 @@ export function JobPage() {
               <UpdatesPanel
                 itemType={job.thread.entity === 'rfq' ? 'rfq' : (job.thread.entity as 'order')}
                 itemRef={String(job.thread.id)}
+                shipments={shipOptions}
               />
             </div>
           ) : null}
           <Tags kind="job" refId={job.ref} />
-          <SinceStrip kind="job" refId={job.ref} />
-          <AutomationLog jobRef={job.ref} />
+          <details className="rounded-lg border bg-card/60 px-3 py-2">
+            <summary className="cursor-pointer text-xs font-medium text-muted-foreground">Technical log &amp; history</summary>
+            <div className="mt-3 grid gap-3">
+              <SinceStrip kind="job" refId={job.ref} />
+              <AutomationLog jobRef={job.ref} />
+            </div>
+          </details>
         </>
       )}
 
@@ -455,7 +653,7 @@ export function JobPage() {
                 <RedactionPanel job={job} />
               </>
             ) : (
-              <Card title="Gates & drawing redaction">
+              <Card title="Engineer checks & drawings">
                 <p className="text-xs text-muted-foreground">
                   Hidden for {PATH_LABEL[job.fulfilment_path ?? ''] ?? 'US'} shipments so the screen stays focused.
                 </p>
@@ -472,6 +670,7 @@ export function JobPage() {
               <UpdatesPanel
                 itemType={job.thread.entity === 'rfq' ? 'rfq' : (job.thread.entity as 'order')}
                 itemRef={String(job.thread.id)}
+                shipments={shipOptions}
               />
             </div>
           ) : null}
@@ -480,7 +679,9 @@ export function JobPage() {
 
       {section === 'purchasing' && (
         <div className="grid gap-4 lg:grid-cols-2">
-          <QuoteSheetCard job={job} />
+          <div className="lg:col-span-2">
+            <QuoteSheetCard job={job} />
+          </div>
           <PurchaseOrders job={job} />
           {showGatesAndPayments ? (
             <PaymentsCard job={job} />

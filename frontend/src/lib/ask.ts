@@ -1,4 +1,10 @@
-export type AskOptions = { yes?: string; no?: string; title?: string };
+export type AskOptions = {
+  yes?: string;
+  no?: string;
+  title?: string;
+  /** Lines shown under the question in a folded list, e.g. what would be made and what is skipped. */
+  details?: { heading: string; lines: string[] }[];
+};
 type Pending = { message: string; options: AskOptions; resolve: (yes: boolean) => void };
 
 let listener: ((p: Pending) => void) | null = null;

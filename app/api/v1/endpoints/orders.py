@@ -111,6 +111,9 @@ def list_orders(
     from app.core.money_view import hide_orders
 
     hide_orders(page["items"], _user)
+    from app.services import row_rules
+
+    row_rules.decorate("order", page["items"], _user)
     return OrderPage(total=page["total"], limit=limit, offset=offset, min_margin_pct=floor, items=page["items"])
 
 

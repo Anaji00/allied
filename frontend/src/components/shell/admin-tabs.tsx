@@ -13,7 +13,7 @@ const TABS: { href: string; label: string; minRole?: 'OPERATOR' | 'MANAGER' }[] 
   { href: '/quality', label: 'Material test papers' },
   { href: '/alerts', label: 'People & alerts' },
   { href: '/orders?tab=sage', label: 'Sage & imports', minRole: 'MANAGER' },
-  { href: '/admin/audit', label: 'Audit trail', minRole: 'MANAGER' },
+  { href: '/admin/audit', label: 'Activity history', minRole: 'MANAGER' },
   { href: '/admin/names', label: 'Names to tidy', minRole: 'OPERATOR' },
   { href: '/toolkit', label: 'Tools', minRole: 'OPERATOR' },
 ];
@@ -23,7 +23,7 @@ export function AdminTabs() {
   const pathname = usePathname();
   const { hasRole } = useAuth();
   return (
-    <nav aria-label="Admin" className="mb-4 flex gap-1 overflow-x-auto border-b">
+    <nav aria-label="Admin" className="mb-4 flex flex-wrap gap-x-1 border-b md:flex-nowrap md:overflow-x-auto">
       {TABS.filter((t) => !t.minRole || hasRole(t.minRole)).map((t) => {
         const on = t.href === '/admin' ? pathname === '/admin' : pathname === t.href || pathname.startsWith(`${t.href}/`);
         return (

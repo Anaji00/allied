@@ -63,96 +63,29 @@ export async function authFetch(url, options = {}) {
       res = await send(refreshed);
     }
   }
+  // A new or reset account must choose its own password first: tell the shell, which shows that screen instead of a wall of errors.
+  if (res.status === 403 && res.headers.get('X-Auth-Code') === 'must_change_password' && typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('allied:must-change-password'));
+  }
+  // A change that worked tells the screens to re-read, so a new item shows at once and not on the next visit.
+  if (res.ok && own_api(url) && !/^(GET|HEAD)$/i.test(String(options.method || 'GET')) && typeof window !== 'undefined') {
+    window.dispatchEvent(new Event('allied:changed'));
+  }
   return res;
+}
+
+function own_api(url) {
+  try {
+    const u = new URL(String(url), window.location.href);
+    return u.origin === window.location.origin && u.pathname.startsWith('/api/') && !u.pathname.startsWith('/api/v1/auth/');
+  } catch {
+    return false;
+  }
 }
 
 /**
  * Health & Diagnostics
  */
-export async function fetchHealth() {
-  const res = await authFetch(`${API_BASE}/health`, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to fetch system diagnostics');
-  return res.json();
-}
-
-// Public: answers before sign-in, and says only whether the service is up.
-export async function fetchLiveness() {
-  const res = await fetch(`${API_BASE}/health/live`, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Service not answering');
-  return res.json();
-}
-
-/**
- * Direct Dual-Sided Order Processing
- */
-export async function processOrder(payload) {
-  const res = await authFetch(`${API_BASE}/orders/process`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Order processing failed');
-  }
-  return res.json();
-}
-
-/**
- * Dry-Run Order Simulation Preview
- */
-export async function dryRunOrder(payload) {
-  const res = await authFetch(`${API_BASE}/orders/dry-run`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Dry run validation failed');
-  }
-  return res.json();
-}
-
-/**
- * Master Data & Batch Order CSV Imports API
- */
-/**
- * @param {string | object} importTypeOrPayload
- * @param {string | null} [csvText]
- */
-export async function importCSVData(importTypeOrPayload, csvText = null) {
-  const body = csvText !== null ? { import_type: importTypeOrPayload, csv_text: csvText } : importTypeOrPayload;
-  const res = await authFetch(`${API_BASE}/csv/import`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'CSV import failed');
-  }
-  return res.json();
-}
-
-export async function uploadCSVFile(fileOrFormData, importType = 'ITEMS') {
-  let body = fileOrFormData;
-  if (fileOrFormData instanceof File) {
-    body = new FormData();
-    body.append('file', fileOrFormData);
-    body.append('import_type', importType);
-  }
-  const res = await authFetch(`${API_BASE}/csv/upload`, {
-    method: 'POST',
-    body,
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'CSV file upload failed');
-  }
-  return res.json();
-}
-
 export async function fetchCSVTemplates() {
   const res = await authFetch(`${API_BASE}/csv/templates`, { cache: 'no-store' });
   if (!res.ok) throw new Error('Failed to fetch CSV templates');
@@ -162,45 +95,6 @@ export async function fetchCSVTemplates() {
 /**
  * Enterprise RAG Knowledge Copilot API
  */
-export async function queryRAGChat(payload) {
-  const res = await authFetch(`${API_BASE}/chat/query`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'RAG Copilot query failed');
-  }
-  return res.json();
-}
-
-export async function fetchRAGSources() {
-  const res = await authFetch(`${API_BASE}/chat/sources`, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to fetch knowledge base sources');
-  return res.json();
-}
-
-export async function fetchRAGTemplates() {
-  const res = await authFetch(`${API_BASE}/chat/templates`, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to fetch RAG prompt templates');
-  return res.json();
-}
-
-export async function uploadChatPDF(file) {
-  const formData = new FormData();
-  formData.append('file', file);
-  const res = await authFetch(`${API_BASE}/chat/upload-pdf`, {
-    method: 'POST',
-    body: formData,
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'PDF upload failed');
-  }
-  return res.json();
-}
-
 export async function executeSystemAction(actionType, payload) {
   const res = await authFetch(`${API_BASE}/chat/execute-action`, {
     method: 'POST',
@@ -216,89 +110,6 @@ export async function executeSystemAction(actionType, payload) {
 
 /**
  * In-Memory Fast Context Cache API
- */
-export async function fetchCacheSummary() {
-  const res = await authFetch(`${API_BASE}/cache/summary`, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to fetch cache summary');
-  return res.json();
-}
-
-export async function searchCachedOrders(params = {}) {
-  const query = new URLSearchParams();
-  if (params.q) query.set('q', params.q);
-  if (params.customer) query.set('customer', params.customer);
-  if (params.vendor) query.set('vendor', params.vendor);
-
-  const url = `${API_BASE}/cache/orders${query.toString() ? `?${query.toString()}` : ''}`;
-  const res = await authFetch(url, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to search cached orders');
-  return res.json();
-}
-
-/** Every supplier profile, keyed by supplier id (NIBROCK, ZIBO, KWS, STOCK). */
-export async function fetchVendors() {
-  const res = await authFetch(`${API_BASE}/cache/vendors`, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Could not load the supplier list');
-  return res.json();
-}
-
-export async function fetchCachedVendor(vendorId) {
-  const res = await authFetch(`${API_BASE}/cache/vendors/${encodeURIComponent(vendorId)}`, { cache: 'no-store' });
-  if (!res.ok) throw new Error(`Failed to fetch vendor ${vendorId}`);
-  return res.json();
-}
-
-/**
- * Compliance, MTRs & CofC API
- */
-export async function fetchMTR(heatNumber) {
-  const res = await authFetch(`${API_BASE}/compliance/mtr/${encodeURIComponent(heatNumber)}`, { cache: 'no-store' });
-  if (!res.ok) throw new Error(`MTR for ${heatNumber} not found`);
-  return res.json();
-}
-export const fetchMTRByHeat = fetchMTR;
-
-export async function fetchCofC(soNumber, params = {}) {
-  const query = new URLSearchParams();
-  if (params.customer_id) query.set('customer_id', params.customer_id);
-  if (params.customer_name) query.set('customer_name', params.customer_name);
-  if (params.customer_po_number) query.set('customer_po_number', params.customer_po_number);
-  if (params.heat_numbers) query.set('heat_numbers', params.heat_numbers);
-
-  const url = `${API_BASE}/compliance/cofc/${encodeURIComponent(soNumber)}${query.toString() ? `?${query.toString()}` : ''}`;
-  const res = await authFetch(url, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to generate Certificate of Conformance');
-  return res.json();
-}
-
-/**
- * Sales Pipeline, Predictive Wear & Surcharges API
- */
-export async function fetchPredictiveWear(customerId = null) {
-  const url = customerId
-    ? `${API_BASE}/sales/predictive-wear?customer_id=${encodeURIComponent(customerId)}`
-    : `${API_BASE}/sales/predictive-wear`;
-  const res = await authFetch(url, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to fetch predictive equipment wear');
-  return res.json();
-}
-
-export async function draftQuoteFromWear(payload) {
-  const res = await authFetch(`${API_BASE}/sales/predictive-wear/draft-quote`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Failed to draft quote');
-  }
-  return res.json();
-}
-
-/**
- * Packing slip PDF. Fetched with the sign-in token and handed over as a file;
- * a plain link to the route would arrive without the token and be refused.
  */
 export async function downloadPackingSlip(soNumber) {
   const res = await authFetch(`${API_BASE}/orders/${encodeURIComponent(soNumber)}/packing-slip`, { cache: 'no-store' });
@@ -443,15 +254,22 @@ export async function downloadSageCsv(kind, params = {}) {
   }
   const marked = (res.headers.get('X-Sage-Exported-Orders') || '').split(',').filter(Boolean);
   saveBlob(await res.blob(), kind === 'sales-orders' ? 'SO_IMPORT.CSV' : 'PO_IMPORT.CSV');
-  return marked;
+  // The exact file taken, when the server says which (X-Batch-Id); without it the orders alone identify what to put back.
+  const batch = Number(res.headers.get('X-Batch-Id'));
+  return { orders: marked, batchId: Number.isInteger(batch) && batch > 0 ? batch : null };
 }
 
-/** Puts orders back into the next Sage file, when a downloaded file never saved. */
-export async function unmarkSageExport(kind, salesOrderNumbers) {
+/**
+ * Puts orders back into the next Sage file, when a downloaded file never saved. With the file's id the whole exact file goes back.
+ * @param {string} kind
+ * @param {string[]} salesOrderNumbers
+ * @param {number | null | undefined} [batchId]
+ */
+export async function unmarkSageExport(kind, salesOrderNumbers, batchId) {
   const res = await authFetch(`${API_BASE}/sage/export/unmark`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ kind, sales_order_numbers: salesOrderNumbers }),
+    body: JSON.stringify(batchId ? { batch_id: batchId } : { kind, sales_order_numbers: salesOrderNumbers }),
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
@@ -462,44 +280,6 @@ export async function unmarkSageExport(kind, salesOrderNumbers) {
 
 /**
  * Operations Exceptions & Discrepancies Queue API
- */
-export async function fetchExceptions(statusFilter = null) {
-  const url = statusFilter ? `${API_BASE}/exceptions?status_filter=${statusFilter}` : `${API_BASE}/exceptions`;
-  const res = await authFetch(url, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to fetch exceptions');
-  return res.json();
-}
-
-export async function resolveException(exceptionId, payload) {
-  const res = await authFetch(`${API_BASE}/exceptions/${exceptionId}/resolve`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Failed to resolve exception');
-  }
-  return res.json();
-}
-
-/**
- * Monday.com Simulation Triggers API
- */
-export async function simulateMondayStatusTrigger(pulseId, statusLabel) {
-  const res = await authFetch(
-    `${API_BASE}/webhooks/monday/simulate-trigger?pulse_id=${pulseId}&status_label=${encodeURIComponent(statusLabel)}`,
-    { method: 'POST' },
-  );
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Failed to trigger Monday simulation');
-  }
-  return res.json();
-}
-
-/**
- * Authentication & RBAC API
  */
 export async function loginUser(email, password) {
   const res = await authFetch(`${API_BASE}/auth/login`, {
@@ -547,34 +327,6 @@ export async function refreshAccessToken(refreshToken) {
   return res.json();
 }
 
-export async function fetchUserProfile() {
-  const res = await authFetch(`${API_BASE}/auth/profile`, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to fetch user profile');
-  return res.json();
-}
-
-/**
- * Lead Generation & Sales Intelligence API
- */
-export async function fetchTargetAccounts() {
-  const res = await authFetch(`${API_BASE}/leads/targets`, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to fetch target accounts');
-  return res.json();
-}
-
-export async function calculateWearROI(payload) {
-  const res = await authFetch(`${API_BASE}/leads/roi-calculator`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Failed to compute ROI');
-  }
-  return res.json();
-}
-
 export async function generateLeadOutreach(profile) {
   const res = await authFetch(`${API_BASE}/leads/outreach`, {
     method: 'POST',
@@ -590,48 +342,6 @@ export async function generateLeadOutreach(profile) {
 
 /**
  * Quality & Compliance NCR API
- */
-export async function fetchNCRs(statusFilter = null) {
-  const url = statusFilter ? `${API_BASE}/compliance/ncr?status_filter=${statusFilter}` : `${API_BASE}/compliance/ncr`;
-  const res = await authFetch(url, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to fetch NCRs');
-  return res.json();
-}
-
-export async function fetchNCRById(ncrId) {
-  const res = await authFetch(`${API_BASE}/compliance/ncr/${ncrId}`, { cache: 'no-store' });
-  if (!res.ok) throw new Error(`Failed to fetch NCR ${ncrId}`);
-  return res.json();
-}
-
-export async function dispositionNCR(ncrId, payload) {
-  const res = await authFetch(`${API_BASE}/compliance/ncr/${ncrId}/disposition`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Failed to disposition NCR');
-  }
-  return res.json();
-}
-
-/**
- * Enterprise Audit Trail API
- */
-export async function fetchAuditLog(resourceType = null, limit = 50) {
-  let url = `${API_BASE}/audit?limit=${limit}`;
-  if (resourceType) url += `&resource_type=${resourceType}`;
-  const res = await authFetch(url, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to fetch audit log');
-  return res.json();
-}
-
-/**
- * Dispatches an order: packing list, customs papers if cross-border, carrier
- * and customer notice. `details` takes carrier_name, origin_facility,
- * tracking_number, recipient_email, freight_terms and currency.
  */
 export async function dispatchOrder(soNumber, details = {}) {
   const res = await authFetch(`${API_BASE}/orders/${encodeURIComponent(soNumber)}/dispatch`, {
@@ -653,18 +363,6 @@ export async function dispatchOrder(soNumber, details = {}) {
  * has written. Everything else reports on records; this reports on the
  * automation itself.
  */
-export async function fetchAutomationStatus() {
-  const res = await authFetch(`${API_BASE}/automation/status`, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to fetch automation status');
-  return res.json();
-}
-
-export async function fetchOutbox(limit = 50) {
-  const res = await authFetch(`${API_BASE}/automation/outbox?limit=${limit}`, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to fetch the outbox');
-  return res.json();
-}
-
 export async function pollMailboxNow() {
   const res = await authFetch(`${API_BASE}/automation/mailbox/poll`, { method: 'POST' });
   if (!res.ok) throw new Error('Could not check the mailbox');
@@ -677,26 +375,6 @@ export async function pollMailboxNow() {
  * Every webhook the board sent, what it was routed to, and whether it is
  * stuck. Replay re-runs an event once the board item has been fixed.
  */
-export async function fetchMondayEvents({ limit = 50, status } = {}) {
-  const query = new URLSearchParams({ limit: String(limit) });
-  if (status) query.set('status', status);
-  const res = await authFetch(`${API_BASE}/webhooks/monday/events?${query}`, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to fetch monday events');
-  return res.json();
-}
-
-export async function fetchMondaySetup() {
-  const res = await authFetch(`${API_BASE}/webhooks/monday/setup`, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to fetch monday setup');
-  return res.json();
-}
-
-export async function replayMondayEvent(eventId) {
-  const res = await authFetch(`${API_BASE}/webhooks/monday/events/${eventId}/replay`, { method: 'POST' });
-  if (!res.ok) throw new Error('Could not replay the event');
-  return res.json();
-}
-
 export async function simulateMondayStatus(pulseId, statusLabel, pulseName) {
   const query = new URLSearchParams({ pulse_id: String(pulseId), status_label: statusLabel });
   if (pulseName) query.set('pulse_name', pulseName);
@@ -734,15 +412,6 @@ async function aiCall(path, { method = 'GET', json, form } = {}) {
   return res.json();
 }
 
-export const fetchAiStatus = () => aiCall('/status');
-export const fetchAiSuggestions = ({ feature, status, limit = 50 } = {}) => {
-  const q = new URLSearchParams({ limit: String(limit) });
-  if (feature) q.set('feature', feature);
-  if (status) q.set('status', status);
-  return aiCall(`/suggestions?${q}`);
-};
-export const reviewAiSuggestion = (id, approve, note = '') =>
-  aiCall(`/suggestions/${id}/review`, { method: 'POST', json: { approve, note } });
 export const aiTranslate = (text, source, target) => aiCall('/translate', { method: 'POST', json: { text, source, target } });
 export const aiTriageEmail = (sender, subject, body) => aiCall('/email/triage', { method: 'POST', json: { sender, subject, body } });
 export const aiDraftEmail = (kind, facts, language, recipient) =>
@@ -750,27 +419,12 @@ export const aiDraftEmail = (kind, facts, language, recipient) =>
 export const aiSummarizeCall = (transcript, fromNumber) =>
   aiCall('/calls', { method: 'POST', json: { transcript, from_number: fromNumber } });
 export const aiSuggestItem = (rawText) => aiCall('/items/suggest', { method: 'POST', json: { raw_text: rawText } });
-export const aiExplainException = (id) => aiCall(`/exceptions/${encodeURIComponent(id)}/explain`, { method: 'POST' });
 export function aiCompareDrawings(masterFile, supplierFile) {
   const form = new FormData();
   form.append('master', masterFile);
   form.append('supplier', supplierFile);
   return aiCall('/drawings/compare', { method: 'POST', form });
 }
-export function aiTranscribe(file, language) {
-  const form = new FormData();
-  form.append('file', file);
-  if (language) form.append('language', language);
-  return aiCall('/transcribe', { method: 'POST', form });
-}
-
-/**
- * Projects, design-doc submissions, shipments and staff alerts.
- *
- * Projects and milestones come from the monday projects board; this system
- * checks the schedule and sends every alert. Errors carry the server's
- * plain-language detail.
- */
 async function call(path, { method = 'GET', json, form } = {}) {
   const options = { method, cache: 'no-store' };
   if (json !== undefined) {
@@ -800,8 +454,6 @@ async function call(path, { method = 'GET', json, form } = {}) {
   return res.json();
 }
 
-export const fetchProjects = () => call('/projects');
-export const syncProjects = () => call('/projects/sync', { method: 'POST' });
 export function submitDesignDocs(milestoneItemId, files, note, answers, templateId) {
   const form = new FormData();
   for (const f of files) form.append('files', f);
@@ -832,18 +484,3 @@ export async function downloadSubmissionFile(id, index, name) {
   if (!res.ok) throw new Error('Could not download the file');
   saveBlob(await res.blob(), name);
 }
-
-export const fetchShipments = (includeFinished = true) => call(`/shipments?include_finished=${includeFinished}`);
-export const addShipment = (data) => call('/shipments', { method: 'POST', json: data });
-export const updateShipment = (id, data) => call(`/shipments/${id}`, { method: 'PATCH', json: data });
-export const readForwarderEmail = (sender, subject, body) =>
-  call('/shipments/forwarder-email', { method: 'POST', json: { sender, subject, body } });
-
-export const fetchAlerts = ({ openOnly = false, everyone = false } = {}) => call(`/alerts?open_only=${openOnly}&everyone=${everyone}`);
-export const acknowledgeAlert = (id) => call(`/alerts/${id}/acknowledge`, { method: 'POST' });
-export const fetchContacts = () => call('/alerts/contacts');
-export const saveContact = (contact) => call('/alerts/contacts', { method: 'PUT', json: contact });
-export const sendTestAlert = (severity = 'warning') => call(`/alerts/test?severity=${severity}`, { method: 'POST' });
-export const fetchSummary = () => call('/alerts/summary');
-export const sendSummaryNow = () => call('/alerts/summary/send', { method: 'POST' });
-export const runChecksNow = () => call('/alerts/check-now', { method: 'POST' });

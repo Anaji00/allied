@@ -76,18 +76,18 @@ def test_packing_slip_serves_a_real_slip(client):
 
 
 def test_production_refuses_default_or_empty_secrets():
-    defaults = Settings(_env_file=None, APP_ENV="production")
+    defaults = Settings(_env_file=None, AUTH_DEV_BYPASS=False, APP_ENV="production")
     with pytest.raises(RuntimeError) as exc:
         defaults.assert_production_secrets()
     for name in ("SECRET_KEY", "JWT_SECRET_KEY", "ADMIN_PASSWORD"):
         assert name in str(exc.value)
 
-    blank = Settings(_env_file=None, APP_ENV="production", SECRET_KEY="", JWT_SECRET_KEY="x" * 40, ADMIN_PASSWORD="y" * 20)
+    blank = Settings(_env_file=None, AUTH_DEV_BYPASS=False, APP_ENV="production", SECRET_KEY="", JWT_SECRET_KEY="x" * 40, ADMIN_PASSWORD="y" * 20)
     with pytest.raises(RuntimeError, match="SECRET_KEY"):
         blank.assert_production_secrets()
 
     strong = Settings(
-        _env_file=None, APP_ENV="production",
+        _env_file=None, AUTH_DEV_BYPASS=False, APP_ENV="production",
         SECRET_KEY="a" * 40, JWT_SECRET_KEY="b" * 40, ADMIN_PASSWORD="c" * 20,
     )
     strong.assert_production_secrets()

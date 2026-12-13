@@ -3,7 +3,7 @@
 Written 1 Dec 2026 by the frontend-research session. Research only: no app code, shell, nav or layout files were touched, nothing was rebuilt or committed, no real data was read or changed.
 
 ## How this was done, and what I could not see
-- **Read:** `ALLIED_CONTEXT.md`, `SYSTEM_WALKTHROUGH.md`, `BUILD_LIST.md`, and the current screens in `frontend/src` (contacts, company page, today, chase, boards, secretary tabs, assistant chat, nav).
+- **Read:** `docs/ALLIED_CONTEXT.md`, `SYSTEM_WALKTHROUGH.md`, `BUILD_LIST.md`, and the current screens in `frontend/src` (contacts, company page, today, chase, boards, secretary tabs, assistant chat, nav).
 - **Not done:** I did not open `http://127.0.0.1:3010`. It needs a sign-in and I had no credentials, so every finding about screens comes from the code, not from clicking. Run the checklist at the end on the live app before acting.
 - **Facts about Allied used here:** about 6 staff; design-only, outside makers, mostly China; Owens Corning sites are 49% of the 2026 order board (132 of 269 items); 52 old quotes without an outcome; 49 jobs awaiting invoice; the Daily Work Schedule board has 5 items last touched in August and Project Follow Up has 3 items never closed.
 

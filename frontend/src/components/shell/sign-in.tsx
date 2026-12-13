@@ -4,7 +4,9 @@ import { useState, type FormEvent } from 'react';
 import { Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { T } from '@/components/t';
 import { useAuth } from '@/context/AuthContext';
+import { FALLBACK, setDeviceLanguage, translate, useLanguage } from '@/lib/language';
 import { BrandMark } from './brand-mark';
 
 /**
@@ -13,6 +15,7 @@ import { BrandMark } from './brand-mark';
  */
 export function SignIn() {
   const { loginEmployee } = useAuth();
+  const { language } = useLanguage();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   // Why they were signed out (for example the password was changed on another device), kept until they sign in.
@@ -51,15 +54,36 @@ export function SignIn() {
         <div className="grid justify-items-center gap-3 text-center">
           <BrandMark className="size-10" />
           <div className="grid gap-1">
-            <h1 className="text-xl font-semibold tracking-tight text-balance">Sign in to Allied Operations</h1>
-            <p className="text-sm text-muted-foreground">Use your work email and password.</p>
+            <h1 className="text-xl font-semibold tracking-tight text-balance">
+              <T>Sign in to Allied Operations</T>
+            </h1>
+            <p className="text-sm text-muted-foreground">
+              <T>Use your work email and password.</T>
+            </p>
           </div>
         </div>
 
+        <div role="group" aria-label="Language" className="flex items-center justify-center gap-1">
+          <span className="text-xs text-muted-foreground">
+            <T>Language</T>:
+          </span>
+          {FALLBACK.map((o) => (
+            <Button
+              key={o.code}
+              type="button"
+              size="sm"
+              variant={language === o.code ? 'default' : 'outline'}
+              aria-pressed={language === o.code}
+              onClick={() => setDeviceLanguage(o.code, true)}
+            >
+              {o.label}
+            </Button>
+          ))}
+        </div>
         <form onSubmit={submit} className="grid gap-4 rounded-xl border bg-card p-6 shadow-sm">
           <div className="grid gap-1.5">
             <label htmlFor="allied-email" className="text-sm font-medium">
-              Work email
+              <T>Work email</T>
             </label>
             <Input
               id="allied-email"
@@ -73,7 +97,7 @@ export function SignIn() {
           </div>
           <div className="grid gap-1.5">
             <label htmlFor="allied-password" className="text-sm font-medium">
-              Password
+              <T>Password</T>
             </label>
             <Input
               id="allied-password"
@@ -87,12 +111,12 @@ export function SignIn() {
           </div>
           {error && (
             <p role="alert" className="rounded-md bg-bad-soft px-3 py-2 text-sm text-bad">
-              {error}
+              {translate(error, language)}
             </p>
           )}
           <Button type="submit" disabled={busy} className="w-full">
             {busy && <Loader2 className="animate-spin" />}
-            {busy ? 'Signing in…' : 'Sign in'}
+            {busy ? <T>Signing in…</T> : <T>Sign in</T>}
           </Button>
         </form>
       </div>

@@ -41,6 +41,34 @@ def read_vendor_quote(body: TextBody, _user: dict = Depends(require_operator)) -
     return quote_inputs.read_vendor_lines(body.text)
 
 
+@router.post("/read-vendor-quote-ai", summary="An editable PROPOSAL of the vendor quote's items, freight, currency and lead time, read by the free AI with names and amounts masked (rules only when AI is off). Never saved; says where each figure came from")
+def read_vendor_quote_ai(body: Dict[str, Any] = Body(...), user: dict = Depends(require_operator)) -> Dict[str, Any]:
+    from app.services import quote_ai
+
+    sid = body.get("sheet_id")
+    try:
+        return quote_ai.read_vendor_quote(str(body.get("text") or "")[:60000], user, int(sid) if str(sid or "").isdigit() else None)
+    except quote_ai.QuoteAiError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc))
+
+
+@router.post("/{sheet_id}/forwarder-request", summary="A DRAFT to the freight forwarder with the items' weights (no prices, no customer, no vendor name); a manager approves it, nothing is sent. Body {to, note?}")
+def forwarder_request(sheet_id: int, body: Dict[str, Any] = Body(...), user: dict = Depends(require_operator)) -> Dict[str, Any]:
+    from app.services import quote_ai
+
+    try:
+        return quote_ai.forwarder_request(sheet_id, body.get("to"), user, body.get("note"))
+    except quote_ai.QuoteAiError as exc:
+        raise HTTPException(status_code=exc.status, detail=str(exc))
+
+
+@router.post("/read-request", summary="What a customer's request says it wants, read by rules only: item lines to confirm, or `nothing_to_read` (type the items in) for a bare inquiry or drawings. Body {text, attachments?:[{name, text}]}; nothing is saved")
+def read_request(body: Dict[str, Any] = Body(...), user: dict = Depends(require_operator)) -> Dict[str, Any]:
+    from app.services import quote_ai
+
+    return quote_ai.read_request(str(body.get("text") or ""), body.get("attachments"), user)
+
+
 @router.post("/read-freight", summary="Read the forwarder's quoted freight amount out of a reply; chosen only when it is the only one or the only total, else the candidates are listed")
 def read_freight(body: TextBody, _user: dict = Depends(require_operator)) -> Dict[str, Any]:
     return quote_inputs.read_freight(body.text)
@@ -79,6 +107,14 @@ def one(sheet_id: int, user: dict = Depends(require_operator)) -> Dict[str, Any]
 def update(sheet_id: int, body: Dict[str, Any] = Body(...), user: dict = Depends(require_operator)) -> Dict[str, Any]:
     try:
         return svc.update(sheet_id, {k: body[k] for k in ("items", "freight", "note", "vendor_quote_ref") if k in body}, user)
+    except QuoteError as exc:
+        _fail(exc)
+
+
+@router.patch("/{sheet_id}/items/{item}", summary="Change ONE item of a draft sheet (weight, freight override, quantity, cost, description, origin) and/or choose its markup; `version` from the sheet is required (428 missing, 409 stale)")
+def patch_item(sheet_id: int, item: int, body: Dict[str, Any] = Body(...), user: dict = Depends(require_operator)) -> Dict[str, Any]:
+    try:
+        return svc.patch_item(sheet_id, item, body, user)
     except QuoteError as exc:
         _fail(exc)
 

@@ -4,14 +4,16 @@ import { useId } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { NativeSelect } from '@/components/data/filters';
 import { Input } from '@/components/ui/input';
+import { useAuth } from '@/context/AuthContext';
 import { authFetch } from '@/lib/api';
 import { withEngineers } from '@/lib/engineers';
 
 export type AppPerson = { email: string; name: string; role: string; label: string };
 
 /** Everyone the app knows by name: the alert contacts (with their role) and every user. */
-export async function fetchAppPeople(): Promise<AppPerson[]> {
-  const contacts = await authFetch('/api/v1/alerts/contacts', { cache: 'no-store' })
+export async function fetchAppPeople(withContacts = true): Promise<AppPerson[]> {
+  // The alert contacts list is for managers; below that it is skipped so no request is refused.
+  const contacts = await (withContacts ? authFetch('/api/v1/alerts/contacts', { cache: 'no-store' }) : Promise.reject(new Error('skip')))
     .then((r) =>
       r.ok ? (r.json() as Promise<{ contacts?: { email: string; name?: string; role_tag?: string; active?: boolean }[] }>) : null,
     )
@@ -33,7 +35,9 @@ export async function fetchAppPeople(): Promise<AppPerson[]> {
 }
 
 export function useAppPeople() {
-  return useQuery({ queryKey: ['people', 'all'], queryFn: fetchAppPeople, staleTime: 60_000, retry: false });
+  const { hasRole } = useAuth();
+  const full = hasRole('MANAGER');
+  return useQuery({ queryKey: ['people', 'all', full], queryFn: () => fetchAppPeople(full), staleTime: 60_000, retry: false });
 }
 
 /** A person chosen from the list by name; engineers come first. Falls back to a plain email box if the app knows nobody. */
@@ -135,15 +139,60 @@ export function SuggestInput({
 
 /** Customer names the app has seen on orders. */
 export function useKnownCustomers() {
+  const { hasRole } = useAuth();
+  const canList = hasRole('OPERATOR');
   return useQuery({
-    queryKey: ['known', 'customers'],
+    queryKey: ['known', 'customers', canList],
     queryFn: async (): Promise<string[]> => {
-      const res = await authFetch('/api/v1/orders?view=all&limit=200&offset=0', { cache: 'no-store' });
-      if (!res.ok) return [];
-      const body = (await res.json()) as { items?: { customer_name?: string | null }[] };
-      return [...new Set((body.items ?? []).map((o) => o.customer_name ?? '').filter(Boolean))];
+      // Every customer on the list, plus names that only appear on orders, so a typed name finds the one that already exists.
+      const [orders, accounts, rfqs] = await Promise.all([
+        authFetch('/api/v1/orders?view=all&limit=200&offset=0', { cache: 'no-store' }).catch(() => null),
+        canList ? authFetch('/api/v1/accounts?kind=customer&limit=1000', { cache: 'no-store' }).catch(() => null) : Promise.resolve(null),
+        authFetch('/api/v1/rfqs?limit=200', { cache: 'no-store' }).catch(() => null),
+      ]);
+      const names: string[] = [];
+      if (accounts?.ok) {
+        const body = (await accounts.json().catch(() => null)) as { items?: { name?: string | null }[] } | null;
+        names.push(...(body?.items ?? []).map((a) => a.name ?? ''));
+      }
+      // Customers who so far only exist on a quote request, so the same name is not typed twice.
+      if (rfqs?.ok) {
+        const body = (await rfqs.json().catch(() => null)) as { rfqs?: { customer?: string | null }[] } | null;
+        names.push(...(body?.rfqs ?? []).map((r) => r.customer ?? ''));
+      }
+      if (orders?.ok) {
+        const body = (await orders.json().catch(() => null)) as { items?: { customer_name?: string | null }[] } | null;
+        names.push(...(body?.items ?? []).map((o) => o.customer_name ?? ''));
+      }
+      return [...new Set(names.filter(Boolean))].sort((a, b) => a.localeCompare(b));
     },
     staleTime: 5 * 60_000,
     retry: false,
+  });
+}
+
+export type CustomerSuggestion = {
+  id: string;
+  name: string;
+  source: 'account' | 'quote_request' | 'job' | string;
+  in_accounts?: boolean;
+  email?: string | null;
+  known_as?: string | null;
+  add_to_contacts?: { label: string; method: string; path: string; body?: Record<string, unknown> } | null;
+};
+
+/** Names that match what is being typed: the customer list, other spellings, quote requests and jobs. Waits for two letters. */
+export function useCustomerSuggest(text: string) {
+  const q = text.trim();
+  return useQuery({
+    queryKey: ['customers', 'suggest', q],
+    enabled: q.length >= 2,
+    staleTime: 60_000,
+    retry: false,
+    queryFn: async (): Promise<CustomerSuggestion[]> => {
+      const res = await authFetch(`/api/v1/customers/suggest?q=${encodeURIComponent(q)}&limit=8`, { cache: 'no-store' }).catch(() => null);
+      if (!res?.ok) return [];
+      return ((await res.json().catch(() => null)) as { items?: CustomerSuggestion[] } | null)?.items ?? [];
+    },
   });
 }

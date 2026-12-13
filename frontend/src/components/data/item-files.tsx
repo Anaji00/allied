@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { useAuth } from '@/context/AuthContext';
 import { authFetch } from '@/lib/api';
 import { cn } from '@/lib/utils';
+import { TakePhoto } from './take-photo';
 import type { ItemType } from './updates-panel';
 
 export type ItemFile = {
@@ -83,7 +84,9 @@ export function useAllowedFiles() {
   });
 }
 export const allowedHelp = (a?: Allowed | null) =>
-  a ? `Up to ${a.max_per_item} files, ${a.max_mb} MB each. ${a.extensions.map((e) => e.replace(/^\./, '')).join(', ')}.` : '';
+  a
+    ? `Up to ${a.max_per_item} files, ${a.max_mb} MB each — PDFs, drawings (DWG, DXF, STEP), spreadsheets, Office docs, and photos.`
+    : '';
 
 /** One file: its name and size, and a tap to download it. */
 export function FileChip({ file, onRemove }: { file: ItemFile; onRemove?: () => void }) {
@@ -126,7 +129,15 @@ export function FileChip({ file, onRemove }: { file: ItemFile; onRemove?: () => 
 }
 
 /** Every file on one item, with a place to drop or choose more. Says nothing until the server has file sharing. */
-export function FilesStrip({ itemType, itemRef }: { itemType: ItemType; itemRef: string }) {
+export function FilesStrip({
+  itemType,
+  itemRef,
+  shipments,
+}: {
+  itemType: ItemType;
+  itemRef: string;
+  shipments?: { id: number; label: string }[];
+}) {
   const { hasRole, employeeEmail } = useAuth();
   const client = useQueryClient();
   const input = useRef<HTMLInputElement>(null);
@@ -206,11 +217,16 @@ export function FilesStrip({ itemType, itemRef }: { itemType: ItemType; itemRef:
         </PanelHeading>
         {canWrite && (
           <>
+            {allowed.data?.extensions.some((e) => /^\.?jpe?g$/.test(e)) && (
+              <span className="ml-auto">
+                <TakePhoto itemType={itemType} itemRef={itemRef} maxMb={allowed.data.max_mb} shipments={shipments} />
+              </span>
+            )}
             <Button
               type="button"
               size="xs"
               variant="outline"
-              className="ml-auto"
+              className={allowed.data?.extensions.some((e) => /^\.?jpe?g$/.test(e)) ? undefined : 'ml-auto'}
               disabled={add.isPending}
               onClick={() => input.current?.click()}
             >
